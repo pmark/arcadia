@@ -124,6 +124,14 @@
         "pr": "https://github.com/pmark/arcadia/pull/3952",
         "proof": "apps/web/server/decisionBreak.test.tsx, tests/loop-decision-break.test.ts and tests/loop-off-duty.test.ts; seen in the installed app on a copy of the real records, 2026-12-29"
       }
+    },
+    {
+      "id": "NB-only-you-voice-everywhere",
+      "asked": "Today's brief and Catch me up are read by the host's voice as audio that plays on the device in hand, never through the Mac's speakers.",
+      "askedSource": "Plan only-you, task \"Make Catch me up cover every project, in Arcadia's voice\", criterion 2",
+      "built": "Catch me up and the brief's Hear it button play Arcadia's own voice (the host's /speech route) on the device that pressed them; when that voice can't be reached the words stay on screen and the screen says so.",
+      "missing": "With voice mode on, opening #/brief and the spoken \"brief me\" command still read the brief with the voice mode's own reader (the device's speech), not the host's voice.",
+      "status": "open"
     }
   ],
   "reviewed": [

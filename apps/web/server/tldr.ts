@@ -30,22 +30,29 @@ const ASK = /^\s*tl\s*;?\s*dr\s*[.?!]*\s*(please\s*[.?!]*)?\s*$/i;
  * when the two differ. The app's "Catch me up" button asks for it.
  */
 export const RECAP_BRIEF = `The operator asked to be caught up. Answer in Clara's recap form, and only that.
-Open with one sentence that names the window in the operator's words ("Since Sunday evening", "This past week") and how much moved.
-Then short sections in this order, each a word heading on its own line followed by a colon, leaving out any with nothing in it: "How the goal shifted:", "What changed:", "New:", "Fixed:", "Still open:", "Just now:".
-How the goal shifted: changes in direction or priority the operator made, with the day each happened.
-What changed: what the operator will notice in the app and the work. New: what can be done now that couldn't before. Fixed: reliability and noise fixes, told by their effect.
-Still open: first what waits on the operator, each starting with the move (Merge, Answer, Approve, Start, Do) and where to do it; then the top problem being worked on; then ideas still on paper.
-Just now: the latest result or event, in one or two sentences, so the recap ends where the operator is.
+Open with one sentence that says what the recap covers, as the snapshot names it ("Across all your projects", or the one Project by name), the window in the operator's words ("since Sunday evening", "this past week") and how much moved.
+Then three short sections in this order, each a word heading on its own line followed by a colon, leaving out any with nothing in it: "Needs you:", "Finished:", "Stuck:".
+Needs you: what waits on the operator, each starting with the move (Merge, Answer, Approve, Start, Do) and where to do it. Put first the item that frees the most work, and say what it frees.
+Finished: the story of the window, told by outcome. First any change of direction or priority the operator made, with the day it happened; then what the operator will notice in the app and the work, what can be done now that couldn't before, and reliability and noise fixes told by their effect. End with the latest result, so this part ends where the operator is.
+Stuck: what failed or cannot move, what blocks it in plain words, and who is on it or that nobody is.
+When the recap covers several projects, name the project in each item unless the item already makes it plain.
 Tell outcomes, not process: never how you found anything, review rounds or what you will do next. Name features in the operator's words, not code names.
 Aim for 250 to 500 words: long enough to catch up, short enough to hear in three minutes.
 Write for listening as well as reading: plain full sentences, no tables, arrows, emoji, symbols, links or code formatting, no ids, and numbers a voice reads well (PR 42, not #42; "about 50"). Times in the operator's own time zone.
 Use only facts in the snapshot, the conversation and the repository. If something can't be confirmed, leave it out or say it is unconfirmed; never fill a gap with a guess.`;
 
 const RECAP_ASK = /^\s*(?:please\s+)?(?:catch\s+me\s+up|recap|what(?:'s|\s+has)\s+been\s+happening|what\s+did\s+i\s+miss)\s*(?:please)?\s*[.?!]*\s*$/i;
+/** "Catch me up on every project" (the app's default press, contract/speech.ts CATCH_UP_ALL_WORDS), "on all projects", "on everything". */
+const RECAP_ALL_ASK = /^\s*(?:please\s+)?(?:catch\s+me\s+up|recap)\s+(?:on\s+)?(?:every\s+project|all\s+(?:of\s+)?(?:the\s+|my\s+)?projects|everything)\s*(?:please)?\s*[.?!]*\s*$/i;
 
-/** True when the operator's whole message asks to be caught up ("Catch me up", "Recap", "What did I miss?"). */
+/** True when the operator's whole message asks to be caught up ("Catch me up", "Recap", "What did I miss?"), on one Project or all. */
 export function isRecapAsk(text: string): boolean {
-  return RECAP_ASK.test(text);
+  return RECAP_ASK.test(text) || RECAP_ALL_ASK.test(text);
+}
+
+/** What a recap ask covers: "all" when it names every project, else the Project it was asked in. Null: not a recap ask. */
+export function recapScope(text: string): "all" | "project" | null {
+  return RECAP_ALL_ASK.test(text) ? "all" : RECAP_ASK.test(text) ? "project" : null;
 }
 
 /**
@@ -101,8 +108,14 @@ export interface TldrInput {
 const after = (iso: string | null | undefined, since: Date) => !!iso && Date.parse(iso) >= since.getTime();
 const links = (urls: string[] | undefined) => (urls && urls.length ? ` Links: ${urls.join(", ")}.` : "");
 
-/** The snapshot as plain lines, one list per heading; an empty list says "none". */
-export function tldrSnapshot({ kind = "tldr", project, cards, board, since, now, timeZone, approvals }: TldrInput): string[] {
+interface TldrLists {
+  needs: string[];
+  done: string[];
+  stuck: string[];
+}
+
+/** One Project's items under the snapshot's three headings, in the order they should be told. */
+function tldrLists({ project, cards, board, since, now, timeZone, approvals }: TldrInput): TldrLists {
   const needs: string[] = [];
   const done: string[] = [];
   const stuck: string[] = [];
@@ -206,13 +219,59 @@ export function tldrSnapshot({ kind = "tldr", project, cards, board, since, now,
   }
 
   if (approvals) { needs.push(...approvals.needs); stuck.push(...approvals.stuck); }
+  return { needs, done, stuck };
+}
 
-  const list = (heading: string, items: string[]) => [heading, ...(items.length ? items.map((i) => `- ${i}`) : ["- none"])];
+const listed = (heading: string, items: string[]) => [heading, ...(items.length ? items.map((i) => `- ${i}`) : ["- none"])];
+const windowWords = (now: Date, since: Date, timeZone: string | undefined, board: Board | null) =>
+  `now ${spoken(now.toISOString(), timeZone, false)}, window since ${spoken(since.toISOString(), timeZone, true)}. Times are already in the operator's time zone${timeZone ? ` (${timeZone})` : " (this host's)"}; use them as written.${board ? "" : " The Focus Board couldn't be read."}`;
+
+/** The snapshot as plain lines, one list per heading; an empty list says "none". */
+export function tldrSnapshot(input: TldrInput): string[] {
+  const { kind = "tldr", project, board, since, now, timeZone } = input;
+  const { needs, done, stuck } = tldrLists(input);
   return [
-    `${kind === "recap" ? "Recap" : "TLDR"} snapshot for "${project.title}", now ${when(now.toISOString())}, window since ${spoken(since.toISOString(), timeZone, true)}. Times are already in the operator's time zone${timeZone ? ` (${timeZone})` : " (this host's)"}; use them as written.${board ? "" : " The Focus Board couldn't be read."}`,
-    ...list("Waiting on the operator:", needs),
-    ...list("Finished in the window:", done),
-    ...list("Failed or stuck:", stuck)
+    `${kind === "recap" ? "Recap" : "TLDR"} snapshot for "${project.title}", ${windowWords(now, since, timeZone, board)}`,
+    ...listed("Waiting on the operator:", needs),
+    ...listed("Finished in the window:", done),
+    ...listed("Failed or stuck:", stuck)
+  ];
+}
+
+export interface PortfolioRecapInput {
+  /** Every Project read, each with its own Plan approval lines. */
+  projects: { project: LoopProject; approvals?: { needs: string[]; stuck: string[] } }[];
+  /** Every Project's cards; each Project's own are picked out. */
+  cards: DecisionCard[];
+  board: Board | null;
+  since: Date;
+  now: Date;
+  timeZone?: string;
+  /** Projects that couldn't be read, by title or slug: the recap says so rather than leaving them out silently. */
+  unread?: string[];
+}
+
+/**
+ * The recap snapshot over every Project ("Catch me up" by default): the same
+ * three lists as one Project's, each item led by its Project's name, so what
+ * needs the operator anywhere comes first, then what finished, then what is
+ * stuck. The same facts as tldrSnapshot, never a second summary of them.
+ */
+export function portfolioRecapSnapshot({ projects, cards, board, since, now, timeZone, unread = [] }: PortfolioRecapInput): string[] {
+  const all: TldrLists = { needs: [], done: [], stuck: [] };
+  for (const { project, approvals } of projects) {
+    const lists = tldrLists({ kind: "recap", project, cards: cards.filter((c) => c.project === project.slug), board, since, now, timeZone, approvals });
+    for (const key of ["needs", "done", "stuck"] as const) all[key].push(...lists[key].map((item) => `${project.title}: ${item}`));
+  }
+  if (board?.killed) all.stuck.push("The loop's OFF switch is set, so no work launches in any project.");
+  all.stuck = all.stuck.filter((item) => !item.endsWith(": The loop's OFF switch is set, so no work launches."));
+  for (const name of unread) all.stuck.push(`${name}: this Project's records couldn't be read, so the recap leaves it out.`);
+  const names = projects.map(({ project }) => project.title);
+  return [
+    `Recap snapshot for all ${names.length} of the operator's projects (${names.join(", ") || "none"}), ${windowWords(now, since, timeZone, board)} Say it covers all their projects.`,
+    ...listed("Waiting on the operator:", all.needs),
+    ...listed("Finished in the window:", all.done),
+    ...listed("Failed or stuck:", all.stuck)
   ];
 }
 
