@@ -379,7 +379,8 @@ function Voice({ children }: { children: ReactNode }) {
           const top = priority?.ranked[0];
           const live = !overHttp || homeReadsLive();
           if (live && top?.target.kind === "card") setFocusCardId(top.target.id);
-          const lead = top && top.target.kind !== "card" ? { sentence: "There’s a next step.", line: zenWords(top.title, p.projects) ?? "There’s work ready to review." } :
+          // As Zen shows it: "There's a next step" only when nothing counts as needing the operator.
+          const lead = top && top.target.kind !== "card" && zen.asks.length + zen.steps.length === 0 ? { sentence: "There’s a next step.", line: zenWords(top.title, p.projects) ?? "There’s work ready to review." } :
             held.length > 0 && zen.sentence === "All calm." ? { sentence: "Open requests are waiting for verification.", line: "" } : zen;
           // Hearing the summary acknowledges nothing: only an explicit "Got it" does.
           return say(`${live ? "" : "Saved status. "}${tellMe(lead, finishedLine(p.projects, lastLooked(now), now))}`);
@@ -391,8 +392,9 @@ function Voice({ children }: { children: ReactNode }) {
         // Reading changes nothing, so it never waits for a yes (docs/design/calm/README.md §3.6).
         if (!source.brief) return say("This host can't compose the morning brief yet.", "refused");
         const brief = await source.brief();
-        if (brief.needYou[0]) setFocusCardId(brief.needYou[0].id);
-        return say(brief.spoken + (brief.needYou.length ? " Say read the card to hear it." : ""));
+        const firstCard = brief.needYou[0]?.kind === "card" ? brief.needYou[0] : undefined;
+        if (firstCard) setFocusCardId(firstCard.id);
+        return say(brief.spoken + (firstCard ? " Say read the card to hear it." : ""));
       }
       case "project-summary": {
         const slug = cmd.slug ?? currentSlug();

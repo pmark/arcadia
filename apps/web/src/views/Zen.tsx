@@ -144,17 +144,22 @@ export function Zen() {
   const awaiting = held.length > 0 && state.sentence === "All calm.";
   const first = state.asks[0];
   const opensCard = first?.kind === "fix-it" || first?.kind === "product-outage";
+  const stopped = state.steps[0];
   const showHref = recommendation && (recommendation.target.kind !== "card" || !first || opensCard) ? priorityHref(recommendation) :
-    opensCard ? href({ name: "board", step: null, focus: { kind: "card", id: first.id } }) : null;
+    opensCard ? href({ name: "board", step: null, focus: { kind: "card", id: first.id } }) :
+    !first && stopped ? href({ name: "board", step: null, focus: { kind: "step", id: stopped.code } }) : null;
+  // The one number (design/attention.ts): the asks and the plans stopped at the operator.
+  const counted = state.asks.length + state.steps.length;
   return (
     <ZenHome
       sentence={!live ? connected ? "Checking for current work." : "Arcadia can't be reached right now."
-        : recommendation && recommendation.target.kind !== "card" ? "There’s a next step." : awaiting ? heldLine : state.sentence}
+        : recommendation && recommendation.target.kind !== "card" && counted === 0 ? "There’s a next step." : awaiting ? heldLine : state.sentence}
       // What was calm when it was last read says nothing about now.
       line={!live && !recommendation && state.asks.length === 0 ? "" : recommendation && recommendation.target.kind !== "card" ? zenWords(recommendation.title, p.projects) ?? "There’s work ready to review." : awaiting ? "" : state.line}
       heldLine={awaiting && !recommendation ? "" : heldLine}
       priorityNotice={priority.state === "error" && currentPriority ? PRIORITY_STALE : currentPriority ? "" : PRIORITY_UNAVAILABLE}
       asks={state.asks}
+      amber={counted > 0}
       projects={p.projects}
       onShow={() => {
         if (overHttp && !homeReadsLive()) return;
@@ -177,6 +182,7 @@ function ZenHome({
   sentence,
   line,
   asks,
+  amber,
   projects,
   onShow,
   live,
@@ -192,6 +198,7 @@ function ZenHome({
   sentence: string;
   line: string;
   asks: DecisionCard[];
+  amber: boolean;
   projects: ProjectSummary[];
   onShow: () => void;
   live: boolean;
@@ -217,7 +224,7 @@ function ZenHome({
   // What Arcadia finished without the operator since they last looked, from the triage record.
   const handled = useHandled(lastLooked(now));
   const handledWords = handledLine(handled, now) ?? "";
-  const asking = new Set(asks.map((card) => card.project));
+  const asking = new Set([...asks.map((card) => card.project), ...projects.filter((project) => project.yourSteps?.length).map((project) => project.slug)]);
   const shown = open ? projects.find((project) => project.slug === open) : undefined;
   const canSpeak = speechAvailable();
   const tell = () => {
@@ -232,7 +239,7 @@ function ZenHome({
       <div className="panel zen-panel stack">
         {!live && <p className="t-small" role="status">Saved status. Refresh before acting on it.</p>}
         <h1 id="zen-sentence" className="t-display zen-sentence" ref={heading} tabIndex={-1}>
-          {live && asks.length > 0 && (
+          {live && amber && (
             <span className="zen-amber" aria-hidden="true">
               ▲{" "}
             </span>
@@ -256,7 +263,7 @@ function ZenHome({
               Show me
             </button>
           ))}
-          <a className={`btn btn-large zen-start${asks.length > 0 || recommendation ? "" : " btn-primary"}`} href={href({ name: "board", step: null, home: "start" })}>
+          <a className={`btn btn-large zen-start${amber || recommendation ? "" : " btn-primary"}`} href={href({ name: "board", step: null, home: "start" })}>
             {hasKeptDraft(START_DRAFT) ? "Resume draft" : "Start something"}
           </a>
           <button type="button" className="btn btn-quiet zen-tell" onClick={tell}>Catch me up</button>
