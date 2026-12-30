@@ -1,12 +1,11 @@
 import { execFile } from "node:child_process";
-import { openSync, closeSync, constants, fstatSync, readFileSync } from "node:fs";
+import { openSync, closeSync, constants, fstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { delimiter, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { secretsFilePath } from "../../../src/loop/push.js";
-import { OperatorError } from "../src/contract/operator.ts";
-import { writeWhole } from "./labSite.ts";
-import { addressProblem, fetchPublic, type FetchOptions } from "./publicFetch.ts";
+import { secretsFilePath } from "../../../../src/loop/push.js";
+import { OperatorError } from "../../src/contract/operator.ts";
+import { addressProblem, fetchPublic, type FetchOptions } from "../publicFetch.ts";
 
 const ADDRESS_HELP = "Enter the site's full HTTPS address using your workers.dev subdomain or a domain already on your Cloudflare account.";
 export const LOGIN_HELP = "Connect Cloudflare on the Operator host by signing in to Wrangler or adding a Cloudflare API token to Arcadia's owner-only keys file.";
@@ -98,31 +97,59 @@ async function putBack(run: Wrangler, name: string, dir: string, env: NodeJS.Pro
   return "Arcadia couldn't confirm the old site is back; choose the previous version under this Worker's Deployments in Cloudflare.";
 }
 
-export const versionMarker = (id: string) => `<!-- arcadia-lab-build:${id} -->`;
+/** Goes at the end of the site's index.html: the new version is live once the address answers with it. */
+export const versionMarker = (id: string) => `<!-- arcadia-site-build:${id} -->`;
 
-/** Only the old Worker served experiment.json directly at the experiment's public address. */
-export async function legacyPieces(address: URL, names: string[], network?: FetchOptions): Promise<{ names: string[]; uncertain: boolean }> {
-  const shown: string[] = [];
-  let uncertain = false;
-  for (let i = 0; i < names.length; i += 12) {
-    const found = await Promise.all(names.slice(i, i + 12).map(async (name) => {
-      try {
-        const result = await fetchPublic(new URL(`${name}/experiment.json`, address).href, { ...network, maxRedirects: 0, maxBytes: 32_000, timeoutMs: 2500 });
-        return result.type === "application/json" ? name : null;
-      } catch (error) {
-        if (!/ answered 404\.$/.test(error instanceof Error ? error.message : "")) uncertain = true;
-        return null;
-      }
-    }));
-    shown.push(...found.filter((name) => name !== null));
-  }
-  return { names: shown, uncertain };
+/**
+ * What the site's own Worker needs beyond its files, written into the Wrangler config as given. Omitted, the
+ * site is plain files from ./public-site. Never put Cloudflare keys here: this is the site's, and the Worker's.
+ */
+export interface SiteWorker {
+  main?: string;
+  assets?: Record<string, unknown>;
+  vars?: Record<string, string>;
+  durable_objects?: Record<string, unknown>;
+  migrations?: Record<string, unknown>[];
+}
+
+function writeWhole(file: string, bytes: string): void {
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, bytes);
+  renameSync(tmp, file);
 }
 
 /** About a minute: a new address can take that long to start answering, and giving up now takes the new version down. */
 const VERIFY_TRIES = 12;
 
-export async function sendSite(input: { dir: string; id: string; name: string; address: URL; readKey: string; published: boolean; known: boolean; onFirst: () => void; env: NodeJS.ProcessEnv; network?: FetchOptions; wrangler?: Wrangler }): Promise<void> {
+export interface SendSiteInput {
+  /** Holds the built site in public-site/, with any Worker files `worker` names; wrangler.jsonc is written here. */
+  dir: string;
+  /** The build's id: its index.html must hold versionMarker(id). */
+  id: string;
+  /** The Cloudflare Worker's name. */
+  name: string;
+  address: URL;
+  /** This host has published this site before, so Cloudflare must already have it. */
+  published: boolean;
+  /** `address` is already this site's own address, so sending there turns no other address off. */
+  known: boolean;
+  /** How the project records its address, said when a site already live elsewhere is refused. */
+  addressHint?: string;
+  worker?: SiteWorker;
+  /** Called just before a site's first send, so an unconfirmed first Publish can be tried again at the same address. */
+  onFirst: () => void;
+  env: NodeJS.ProcessEnv;
+  network?: FetchOptions;
+  wrangler?: Wrangler;
+}
+
+/**
+ * Sends one built site to Cloudflare and returns once the address answers with that build: it reads which
+ * version is live first, deploys, confirms the new one at the address, and on any failure puts the old one
+ * back and says which is live. Knows nothing of any one project; the caller builds and checks the site.
+ */
+export async function sendSite(input: SendSiteInput): Promise<void> {
   const { dir, id, name, address, network } = input;
   const workers = address.hostname.endsWith(".workers.dev");
   if (workers && !new RegExp(`^${name}\\.[a-z0-9-]+\\.workers\\.dev$`).test(address.hostname)) {
@@ -140,20 +167,19 @@ export async function sendSite(input: { dir: string; id: string; name: string; a
   // A site published from here has a version. None means the sign-in is for another account, where sending would create a stray site.
   if (before === "none" && input.published) throw fail(`The connected Cloudflare account has no site named ${name}, so nothing was sent; connect the account you published from.`);
   // Sending to a new domain turns the old address off, and putting a version back doesn't bring an address back.
-  if (before !== "none" && !workers && !input.known) throw fail(`${name} is already live in Cloudflare at another address, so nothing was sent; publish to that address, or put it in the Lab's lab.json as "url" first.`);
+  if (before !== "none" && !workers && !input.known) throw fail(`${name} is already live in Cloudflare at another address, so nothing was sent; publish to that address${input.addressHint ? `, or ${input.addressHint}` : ""}.`);
   const failed = async (message: string) => fail(`${message} ${await putBack(run, name, dir, env, before)}`);
 
-  // The original Lab Worker already has this migration tag. The counter uses
-  // a separate object in the same class, while the old saves remain untouched.
+  const worker = input.worker ?? {};
   writeWhole(join(dir, "wrangler.jsonc"), JSON.stringify({
     name,
-    main: "worker.mjs",
+    main: worker.main,
     compatibility_date: "2025-11-01",
-    assets: { directory: "./public-site", binding: "ASSETS", run_worker_first: ["/_lab/plays", "/hot.json"] },
+    assets: worker.assets ?? { directory: "./public-site" },
     observability: { enabled: false },
-    vars: { PLAY_READ_KEY: input.readKey },
-    durable_objects: { bindings: [{ name: "STORE", class_name: "LabStore" }] },
-    migrations: [{ tag: "v1", new_sqlite_classes: ["LabStore"] }],
+    vars: worker.vars,
+    durable_objects: worker.durable_objects,
+    migrations: worker.migrations,
     workers_dev: workers,
     preview_urls: false,
     ...(workers ? {} : { routes: [{ pattern: address.hostname, custom_domain: true }] })

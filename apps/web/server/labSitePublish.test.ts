@@ -14,7 +14,7 @@ import { LAB_SITE_PATH, LAB_SITE_PREVIEW_PATH, LAB_SITE_PUBLISH_PATH, changeLine
 import { operatorAppHandler } from "./host.ts";
 import { copyTemplate, createLab, type LabOptions } from "./lab.ts";
 import { BUILDS, OUT, expected, unexpected } from "./labSitePublish.ts";
-import { LOGIN_HELP } from "./siteDelivery.ts";
+import { LOGIN_HELP } from "./publishing/site.ts";
 import { WEB_TYPES, labSiteFixture, listFiles } from "../../../tests/fixtures/labSiteFixture.mjs";
 
 const template = fileURLToPath(new URL("../../../templates/lab/", import.meta.url));
