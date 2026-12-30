@@ -10,6 +10,7 @@ import type { AnswerMilestone, ReviewSuggestion, SaveVision } from "./vision.ts"
 import type { FocusRequest } from "./operator.ts";
 import { AGENT_SPLITS, DIGEST_MAX_MINUTES, DRAWN_MARK, INSTRUCTIONS_MAX, OperatorError, PLAN_DRAFT_LIMITS, PLAN_MOVES, PERSONA_IDS, PUSH_CHANNELS, SETTINGS_KEYS, TASK_WORKERS, type OperatorSource, type PersonaId, type PlanMove, type PortfolioSettingsPatch, type SettingsPatch, type StepPatch, type ParkWake } from "./operator.ts";
 import { MAX_PARK_WHY, wakeRefusal } from "../../../../src/loop/backBurner.ts";
+import { ASIDE_REASONS, asideScopeRefusal, type AsideReason, type AsideScope } from "../../../../src/loop/setAside.ts";
 import { MAX_FIT_MINUTES, validFitRequest } from "../../../../src/loop/dayFit.ts";
 import type { OffDutyException } from "../../../../src/loop/offDuty.ts";
 import { checkTradeOffChange, TradeOffRefusal } from "../../../../src/loop/tradeOffShape.ts";
@@ -566,6 +567,19 @@ export const ROUTES = {
       return s.scheduledWork();
     }
   },
+  changeSchedule: {
+    method: "POST", path: "/projects/:slug/scheduled/:id/change",
+    call: (s, pr, _q, input) => {
+      if (!s.changeSchedule) throw new OperatorError("unavailable", "Scheduled work needs a connected host.");
+      const { action, revision } = (input ?? {}) as Record<string, unknown>;
+      if (typeof revision !== "number" || !Number.isSafeInteger(revision) || (action !== "pause" && action !== "resume" && action !== "change")) {
+        throw new OperatorError("invalid", "Invalid schedule change.");
+      }
+      return s.changeSchedule(p(pr, "slug"), p(pr, "id"), action === "change"
+        ? { action, revision, day: str(input, "day", 10), clock: str(input, "clock", 5) }
+        : { action, revision }).then(() => ({ changed: true }));
+    }
+  },
   stopSchedule: {
     method: "POST", path: "/projects/:slug/scheduled/:id/stop",
     call: (s, pr) => {
@@ -798,6 +812,43 @@ export const ROUTES = {
     const key = optStr(b, "requestKey", 64);
     return key === undefined ? s.launchStep(p(pr, "code"), optStr(b, "expectedRevision", 64)) : s.launchStep(p(pr, "code"), optStr(b, "expectedRevision", 64), key);
   } },
+  setAsideSteps: {
+    method: "POST",
+    path: "/board/aside",
+    call: (s, _pr, _q, b) => {
+      if (!s.setAsideSteps) throw new OperatorError("unavailable", "This host can't set steps aside; update Arcadia.");
+      const body = (b ?? {}) as Record<string, unknown>;
+      if (typeof body.project !== "string" || !body.project || body.project.length > 80) throw new OperatorError("invalid", "project must name a project");
+      const wrong = asideScopeRefusal(body.scope);
+      if (wrong) throw new OperatorError("invalid", wrong);
+      if (!ASIDE_REASONS.includes(body.reason as AsideReason)) throw new OperatorError("invalid", `reason must be one of ${ASIDE_REASONS.join(", ")}`);
+      if (body.why !== undefined && (typeof body.why !== "string" || body.why.length > MAX_PARK_WHY)) throw new OperatorError("invalid", `why must be text of at most ${MAX_PARK_WHY} characters`);
+      const scope = body.scope as Record<string, string>;
+      const clean: AsideScope = scope.kind === "plan" ? { kind: "plan", plan: scope.plan } : scope.kind === "launch" ? { kind: "launch", group: scope.group } : { kind: "project" };
+      return s.setAsideSteps({ project: body.project, scope: clean, reason: body.reason as AsideReason, ...(typeof body.why === "string" ? { why: body.why } : {}) });
+    }
+  },
+  bringBackSteps: {
+    method: "POST",
+    path: "/board/aside/back",
+    call: (s, _pr, _q, b) => {
+      if (!s.bringBackSteps) throw new OperatorError("unavailable", "This host can't bring set-aside steps back; update Arcadia.");
+      const key = (b as Record<string, unknown> | null)?.key;
+      if (typeof key !== "string" || !key || key.length > 400) throw new OperatorError("invalid", "key must name the set-aside group");
+      return s.bringBackSteps(key);
+    }
+  },
+  answerAsideAsk: {
+    method: "POST",
+    path: "/board/aside/answer",
+    call: (s, _pr, _q, b) => {
+      if (!s.answerAsideAsk) throw new OperatorError("unavailable", "This host can't answer that question; update Arcadia.");
+      const body = (b ?? {}) as Record<string, unknown>;
+      if (typeof body.key !== "string" || !body.key || body.key.length > 400) throw new OperatorError("invalid", "key must name the question's group");
+      if (body.answer !== "set-aside" && body.answer !== "keep") throw new OperatorError("invalid", "answer must be set-aside or keep");
+      return s.answerAsideAsk(body.key, body.answer);
+    }
+  },
   setUpProject: {
     method: "POST",
     path: "/board/projects/:slug/set-up",

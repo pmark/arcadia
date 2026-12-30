@@ -103,7 +103,12 @@ up when you need it.
   as in “Daily, check the builds.” Messages like “Every Monday we meet”
   and “Remind me what we decided” go to Rowan as regular conversation.
   Projects › Scheduled work lists the next time and
-  last result for every Project. Stop cancels future runs. A scheduled job
+  last result for every Project. Pause skips upcoming runs. Change edits
+  the day and time in the Project's time zone. Resume starts at the next
+  scheduled time. Stop cancels future runs and lets active work finish.
+  Results appear in the Project conversation and the brief. A check that
+  finds nothing new updates only the list. Three failures in a row pause
+  the schedule and raise one question about resuming it. A scheduled job
   can search the web by itself, and asks before it opens a page. The loop must be
   enabled for a due job to run.
 - **Changing triage.** In the Operator app, open Projects › Settings ›
@@ -163,6 +168,8 @@ On a desktop, open **More** on the calm screen and choose **Pair a phone**. A pl
 
 When the host has `ARCADIA_PREPARED_STEPS=1`, **Open it** keeps your step on the calm screen. Read the instructions and share any prepared message there. **Done** finishes the step, **Not now** lets you choose when it comes back, and **Another way** offers help in place. After finishing or putting it off, **Undo** brings the step back.
 
+When a launch or a whole project is handled somewhere else, or a step's plan is set aside or replaced, open one of its steps and choose **Handled elsewhere, or no longer applies**. Its waiting steps leave your list together. Focus then shows one line saying which steps left and why, with **Bring back**. Nothing is marked done or deleted, and no agent work starts because of it. When Arcadia only suspects some steps are out of date, for example because their project is paused, Focus asks you once about the whole group and recommends what to do. Nothing leaves your list until you answer. Arcadia never asks just because a step is old.
+
 After you answer a request on the calm screen, it says who has the work now and when to expect news. The time comes from how long the same kind of work took in that project lately; when nothing like it has finished recently, it says no time is known instead of guessing. In the list, running work shows **Late** once that time has passed, with what Arcadia is doing about it.
 
 While you type or dictate in the calm screen's box, nothing new moves in front of you. Requests that arrive wait behind a small count above the box, such as **2 new requests**; tap it to see them, and your words stay where they are. They also come forward once you send or leave the box. Only an urgent request is named there, beside your message and never over it. A request counts as urgent when Arcadia's triage says harm is happening now, or its deadline is within 12 hours. What you write stays with the thing it is about, so two open tabs about different things never swap words, and a reload, a dropped connection or an app update brings your words back.
@@ -206,6 +213,8 @@ When a milestone is verified, one screen may celebrate it quietly: the project b
 To rehearse the glance test without real projects, open `?source=fixtures&projects=100&seed=2612&urgent=97#/display`: 100 seeded projects, with the only one that needs you at place 97.
 
 ## The Focus Board: launch work from one screen
+
+Open your step in a plan to see what to do, how long it takes, what it frees up and where to go. Arcadia shows its recommendation with the reason when both are recorded. **Plan and time waiting** holds the original checks. A plan can still be saved with gaps. The save reply names them.
 
 When a task fails, Arcadia tries again by itself first. **Needs you** shows only what it couldn't clear or what only you can do. The next check also restores missing failure cards from earlier runs. Choose **Try again** to make the task ready or **Skip it** to let dependent steps proceed. For a blocked task, retry only after fixing the blocker, or choose **Escalate the blocker** to have Arcadia put a fresh worker on it.
 

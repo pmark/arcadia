@@ -1,6 +1,6 @@
 import { localDay } from "./rails.js";
 
-const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+export const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const DAY = 86_400_000;
 export const SCHEDULE_QUESTION = "When should it run? Give a weekday, a date, or a time with AM or PM. For repeating work, you can say daily or every Monday.";
 
@@ -108,5 +108,7 @@ export function readSchedule(words: string, now: Date, timeZone: string, clarifi
   const next = nextOccurrence(time, now) ?? (cadence === "once" && (weekday >= 0 || !named)
     ? occurrence(isoDay(first + (weekday >= 0 ? 7 : 1) * DAY), time).toISOString()
     : null);
+  // Keep the resolved day for a one-off moved to tomorrow or next week.
+  if (next && cadence === "once") time.day = localDay(new Date(next), timeZone);
   return next ? { reminder, title, time, nextAt: next } : { question: SCHEDULE_QUESTION };
 }

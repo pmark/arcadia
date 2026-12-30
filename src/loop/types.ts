@@ -100,6 +100,8 @@ export interface LoopPlan {
 }
 
 export interface TaskAttempt {
+  /** The scheduled check verified there was nothing to report. */
+  quietSchedule?: true;
   /** This completed attempt verified every check on explicitly requested work. */
   verifiedPreparationAt?: string;
   /** A hand-launched shared-host release is driven by the loop, without a worker session. */
@@ -273,6 +275,9 @@ export type TaskOwner = "agent" | "operator";
  */
 export interface StepInstruction {
   text: string;
+  /** Advice for this part. Show it only with its recorded reason. */
+  recommendation?: string;
+  reason?: string;
   /** Something to type or paste, shown with a Copy button. */
   command?: string;
   /** Where to do it: an https URL. */

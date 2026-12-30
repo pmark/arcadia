@@ -1,5 +1,6 @@
-import { addPlan, addTask, newId } from "./model.js";
-import { readSchedule, scheduleMoment, type ScheduleTime } from "./recurringTime.js";
+import { raiseCard } from "./cards.js";
+import { addPlan, addTask, newId, settlePlanIfComplete } from "./model.js";
+import { DAYS, nextOccurrence, readSchedule, scheduleMoment, type ScheduleTime } from "./recurringTime.js";
 import type { LoopStore } from "./store.js";
 import type { LoopProject } from "./types.js";
 
@@ -13,6 +14,10 @@ export interface Schedule {
   time: ScheduleTime;
   nextAt: string | null;
   stopped?: true;
+  paused?: true;
+  failures?: number;
+  pauseQuestion?: string;
+  revision?: number;
   latestTask?: string;
 }
 
@@ -38,33 +43,120 @@ export function saveSchedule(store: LoopStore, slug: string, requestId: string, 
 export function scheduledWork(project: LoopProject) {
   return (project.schedules ?? []).map((job) => {
     const runs = project.tasks.filter((task) => task.scheduleId === job.id).reverse();
-    const task = runs.find((run) => run.attempts.some(({ endedAt }) => endedAt !== null)) ?? runs[0];
+    const task = runs.find((run) => run.attempts.some(({ endedAt }) => endedAt !== null));
     const attempt = task?.attempts.slice().reverse().find(({ endedAt }) => endedAt !== null);
     return {
       id: job.id, project: project.slug, projectTitle: project.title, title: job.title, reminder: job.reminder,
       cadence: job.time.cadence, timeZone: job.time.timeZone, nextAt: job.nextAt, stopped: !!job.stopped,
-      last: task ? { id: task.id, status: task.status, summary: attempt?.summary ?? null } : null
+      paused: !!job.paused, revision: job.revision ?? 0, failures: job.failures ?? 0,
+      time: job.time, running: runs[0]?.status === "running",
+      last: task && attempt ? { id: task.id, status: attempt.outcome, quiet: !!attempt.quietSchedule, summary: attempt.summary } : null
     };
   });
 }
 
 export type ScheduledWork = ReturnType<typeof scheduledWork>[number];
 
-export function stopSchedule(store: LoopStore, slug: string, id: string, now: Date): void {
-  store.updateProject(slug, (project) => {
+export type ScheduleChange = { revision: number } & (
+  | { action: "pause" | "resume" }
+  | { action: "change"; day: string; clock: string }
+);
+
+function resume(job: Schedule, now: Date) {
+  const next = nextOccurrence(job.time, now);
+  if (!next) throw new Error("Change the reminder to a future date before resuming.");
+  job.nextAt = next;
+  delete job.paused;
+  delete job.pauseQuestion;
+  job.failures = 0;
+}
+
+export function changeSchedule(store: LoopStore, slug: string, id: string, change: ScheduleChange | { action: "stop" }, now: Date): void {
+  const question = store.updateProject(slug, (project) => {
     const job = project.schedules?.find((item) => item.id === id);
     if (!job) throw new Error("That schedule doesn't exist.");
-    job.stopped = true;
-    job.nextAt = null;
+    if (change.action === "stop" && job.stopped) return;
+    if (job.stopped || (!job.paused && !job.nextAt)) throw new Error("That schedule has ended.");
+    const previous = job.pauseQuestion;
+    if (change.action !== "stop" && change.revision !== (job.revision ?? 0)) throw new Error("The schedule changed. Refresh and try again.");
+    if (change.action === "stop") {
+      job.stopped = true;
+      delete job.paused;
+      delete job.pauseQuestion;
+      job.nextAt = null;
+    } else if (change.action === "pause") {
+      job.paused = true;
+      job.nextAt = null;
+    } else if (change.action === "resume" && job.paused) {
+      resume(job, now);
+    } else if (change.action === "change") {
+      const { day, clock } = change;
+      const once = job.time.cadence === "once";
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(clock) ||
+          !(once ? /^\d{4}-\d{2}-\d{2}$/.test(day) : day === "day" || DAYS.includes(day))) {
+        throw new Error("Choose a valid day and time.");
+      }
+      const when = `${once ? "Remind me" : "Every"} ${day} at ${clock}`;
+      const parsed = readSchedule(`${when}, check`, now, job.time.timeZone);
+      if (!parsed || "question" in parsed) throw new Error("Choose a future date and time.");
+      job.time = parsed.time;
+      job.nextAt = job.paused ? null : parsed.nextAt;
+      job.words = `${job.reminder && !once ? "Remind me " : ""}${when}, ${job.title}`;
+      delete job.clarification;
+    } else throw new Error("Invalid schedule change.");
+    job.revision = (job.revision ?? 0) + 1;
+    // A deferred claim must not run on the old clock after an edit.
     const task = project.tasks.find((item) => item.id === job.latestTask);
-    if (task?.status === "ready" && !task.attempts.length) task.status = "skipped";
+    if (task?.status === "ready" && !task.attempts.length) {
+      task.status = "skipped";
+      settlePlanIfComplete(project, task.planId, now);
+    }
+    return previous && !job.pauseQuestion ? previous : undefined;
   }, now);
+  if (question) store.updateCards((file) => {
+    const card = file.cards.find((c) => c.project === slug && c.questionKey === question && !c.answer);
+    if (card) card.answer = { by: "arcadia", optionId: null, answeredAt: now.toISOString(), note: "Changed in Scheduled work." };
+  });
+}
+
+export function stopSchedule(store: LoopStore, slug: string, id: string, now: Date): void {
+  changeSchedule(store, slug, id, { action: "stop" }, now);
+}
+
+/** A durable key per failure streak. Reconcile on restart between the project and card writes. */
+export function reconcileScheduleQuestions(store: LoopStore, project: LoopProject, now: Date) {
+  for (const job of project.schedules ?? []) {
+    const key = job.pauseQuestion;
+    if (!key) continue;
+    const task = project.tasks.find((t) => t.id === job.latestTask);
+    if (!task) continue;
+    const existing = store.readCards().cards.find((c) => c.project === project.slug && c.questionKey === key);
+    if (!existing) {
+      store.updateCards((file) => raiseCard(file, {
+        project: project.slug, taskId: task.id, kind: "needs-you", questionKey: key,
+        title: `Resume “${job.title}”?`,
+        body: `Paused after three failures in a row. ${task.attempts.at(-1)?.summary ?? ""}`,
+        recommended: "pause", options: [
+          { id: "pause", label: "Keep paused", consequence: "No more runs until you resume in Scheduled work." },
+          { id: "resume", label: "Resume", consequence: "Run at the next scheduled time." }
+        ]
+      }, now));
+    } else if (existing.answer) {
+      store.updateProject(project.slug, (fresh) => {
+        const current = fresh.schedules?.find((j) => j.pauseQuestion === key);
+        if (!current) return;
+        if (existing.answer?.by === "operator" && existing.answer.optionId === "resume") resume(current, now);
+        delete current.pauseQuestion;
+        current.revision = (current.revision ?? 0) + 1;
+      }, now);
+    }
+  }
 }
 
 /** Materialize one occurrence. Its durable task id is reused until its first claim. */
 export function queueScheduled(project: LoopProject, at: Date): string | null {
   const now = at.toISOString();
-  const jobs = (project.schedules ?? []).filter((job) => !job.stopped);
+  const jobs = (project.schedules ?? []).filter((job) => !job.stopped && !job.paused);
   const runnable = (task: LoopProject["tasks"][number]) => project.plans.some((plan) => plan.id === task.planId && plan.status === "approved" && !plan.parked);
   const ready = project.tasks.find((task) => jobs.some((job) => job.id === task.scheduleId) && task.status === "ready" && !task.onHold && !task.withdrawn && runnable(task));
   if (ready) return ready.id;

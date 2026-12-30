@@ -10,7 +10,7 @@
 import { activeTasks, recentTasks, triesOf } from "../src/design/activeTasks.ts";
 import { cardSelectionRevision } from "../../../src/loop/cards.ts";
 import { troublesOf } from "../../../src/loop/trouble.ts";
-import type { ScheduledWork } from "../../../src/loop/recurring.ts";
+import type { ScheduleChange, ScheduledWork } from "../../../src/loop/recurring.ts";
 import { calculatePriority } from "./priority.ts";
 import type { HostWorkPriority } from "../../../src/loop/workStatus.ts";
 import { activityHistory } from "../src/design/activityHistory.ts";
@@ -75,7 +75,10 @@ import {
   type DirectSessionsView,
   type SessionAgent,
   type SessionLink,
-  type YourStep
+  type YourStep,
+  type AsideReceipt,
+  type AsideReason,
+  type AsideScope
 } from "../src/contract/operator.ts";
 import { projectHealth } from "../src/design/status.ts";
 import { needsYouCount, needsYouNow, stepsNeedingYou } from "../src/design/attention.ts";
@@ -178,6 +181,10 @@ export interface LoopApiLike {
   board?(): Omit<Board, "launch" | "refresh" | "refreshedAt" | "refreshError"> & { refreshedAt?: string | null; refreshError?: string | null };
   boardSteps?(): Omit<BoardStep, never>[];
   markBoardStep?(code: string, patch: StepPatch): unknown;
+  /** Setting aside a group of the operator's steps (src/loop/setAside.ts). Optional, so an older loop still serves the rest. */
+  setAsideSteps?(input: { project: string; scope: AsideScope; reason: AsideReason; why?: string }): AsideReceipt;
+  bringBackSteps?(key: string): AsideReceipt;
+  answerAsideAsk?(key: string, answer: "set-aside" | "keep"): AsideReceipt;
   /** Board projects' set-up (src/loop/setUpBoard.ts). Optional, so an older loop still serves the rest. */
   setUpBoardProject?(slug: string, folder?: string | null): ProjectSetUp;
   autoSetUpBoard?(): unknown;
@@ -190,6 +197,7 @@ export interface LoopApiLike {
   /** The settings every project shares (src/loop/api.ts). Optional, so an older loop still serves the rest. */
   portfolioSettings?(): PortfolioSettings & { autopilot?: unknown };
   scheduledWork?(): ScheduledWork[];
+  changeSchedule?(slug: string, id: string, change: ScheduleChange): void;
   stopSchedule?(slug: string, id: string): void;
   captureSchedule?(slug: string, requestId: string, words: string, clarification?: string): string | null;
   updatePortfolioSettings?(patch: PortfolioSettingsPatch): PortfolioSettings & { autopilot?: unknown };
@@ -300,6 +308,8 @@ export interface LoopSourceOptions {
     weather?: () => Promise<SystemWeather | null>;
     portfolio?: () => Promise<Portfolio | null>;
   };
+  /** The Arcadia Way report, made off the event loop (hostReads.ts). Absent: made in place. */
+  way?: () => Promise<WayStatus>;
   /** Reads the board's pull requests now (LoopApi.refreshBoard with the host's reader). Present only when refreshing is on. */
   refresh?: () => Promise<unknown>;
   refreshEveryMinutes?: number;
@@ -363,6 +373,21 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
   };
 
   const project = (slug: string): LoopProject => guard(() => api.getProject(slug));
+  // Cards already carry successes, reminders and the pause question. The
+  // earlier failures need a report, but no card, push or coordinator turn.
+  const messagesFor = (p: LoopProject, cards: DecisionCard[]) => {
+    const messages = conversations.read(p.slug);
+    const asked = new Set(cards.filter((c) => c.questionKey.startsWith("schedule:")).map((c) => c.taskId));
+    for (const task of p.tasks) {
+      const run = task.attempts.at(-1);
+      if (!task.scheduleId || task.status !== "skipped" || run?.outcome !== "failed" || !run.endedAt || asked.has(task.id)) continue;
+      messages.push({
+        id: `schedule-${run.id}`, project: p.slug, at: run.endedAt, from: { kind: "persona", persona: "rowan" },
+        about: { kind: "task", id: task.id }, parts: [{ kind: "text", text: `“${task.title}” failed. ${run.summary ?? ""}` }]
+      });
+    }
+    return withCards(messages, cards, p.slug);
+  };
   // Plans stopped at the operator's own step; a loop that can't say adds none, and a read that fails hides nothing else.
   const stops = (): YourStep[] => {
     try {
@@ -577,8 +602,9 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
           const p = project(s.slug);
           const active = p.plans.filter((pl) => pl.status === "approved").sort((a, b) => a.priority - b.priority)[0];
           const wait = !p.settings.paused && active && s.counts.ready > 0 ? s.blockedBy : null;
-          const times = p.tasks.map((t) => t.updatedAt ?? "").filter(Boolean).sort();
-          const read = p.tasks.map(withProgress);
+          const visible = p.tasks.filter((t) => !t.attempts.at(-1)?.quietSchedule);
+          const times = visible.map((t) => t.updatedAt ?? "").filter(Boolean).sort();
+          const read = visible.map(withProgress);
           return {
             slug: s.slug,
             title: s.title,
@@ -592,12 +618,12 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
             counts: s.counts,
             paused: p.settings.paused,
             lastActivityAt: times.at(-1) ?? null,
-            activeTasks: activeTasks(read, p.settings).map((t) => ({ ...t, agent: agentOf(p.tasks, t.id), ranOn: ranOnOf(p.tasks, t.id) })),
-            recentTasks: recentTasks(p.tasks, now().getTime()).map((t) => ({ ...t, agent: agentOf(p.tasks, t.id), ranOn: ranOnOf(p.tasks, t.id) })),
-            tries: triesOf(p.tasks),
+            activeTasks: activeTasks(read, p.settings).map((t) => ({ ...t, agent: agentOf(visible, t.id), ranOn: ranOnOf(visible, t.id) })),
+            recentTasks: recentTasks(visible, now().getTime()).map((t) => ({ ...t, agent: agentOf(visible, t.id), ranOn: ranOnOf(visible, t.id) })),
+            tries: triesOf(visible),
             troubles: troublesOf(p as Parameters<typeof troublesOf>[0], failedCards.get(p.slug) ?? [], loopOn),
             plans: planCounts(p),
-            lastDone: lastFinished(p.tasks),
+            lastDone: lastFinished(visible),
             milestoneEvidence: api.visionCheckpoints?.milestoneEvidence(s.slug) ?? { status: "unknown" },
             yourSteps: stopped.filter((step) => step.project === s.slug)
           };
@@ -620,7 +646,8 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
           return null;
         }
       } : undefined;
-      return activityHistory(projects, api.listCards({ project: query.project }), query, now(), agentOfTask, progress);
+      const visible = projects.map((p) => ({ ...p, tasks: p.tasks.filter((t) => !t.attempts.at(-1)?.quietSchedule) }));
+      return activityHistory(visible, api.listCards({ project: query.project }), query, now(), agentOfTask, progress);
     }),
 
     project: (slug) =>
@@ -644,7 +671,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         Promise.resolve().then(() => {
           const p = project(slug);
           const cards = api.listCards({ project: slug });
-          return { messages: withCards(conversations.read(slug), cards, slug), tasks: p.tasks, cards, steps: projectSteps(slug) };
+          return { messages: messagesFor(p, cards), tasks: p.tasks, cards, steps: projectSteps(slug) };
         }),
       events: () => threads.read(),
       append: (event) => threads.append(event),
@@ -657,7 +684,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         const cards = api.listCards({ project: slug });
         const marks = threads ? foldMarks(threads.read(), slug) : noMarks();
         // Every message carries its thread, placed over the whole conversation before it is narrowed.
-        let list = withThreads(withCards(conversations.read(slug), cards, slug), { tasks: p.tasks, cards, steps: projectSteps(slug), marks });
+        let list = withThreads(messagesFor(p, cards), { tasks: p.tasks, cards, steps: projectSteps(slug), marks });
         if (o?.about) {
           const key = checkThreadKey(o.about);
           list = list.filter((m) => m.thread?.key === key);
@@ -727,6 +754,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     } : {}),
     workPriority,
     ...(api.scheduledWork ? { scheduledWork: async () => guard(() => api.scheduledWork!()) } : {}),
+    ...(api.changeSchedule ? { changeSchedule: async (slug: string, id: string, change: ScheduleChange) => guard(() => api.changeSchedule!(slug, id, change)) } : {}),
     ...(api.stopSchedule ? { stopSchedule: async (slug: string, id: string) => guard(() => api.stopSchedule!(slug, id)) } : {}),
     ...(api.captureSchedule ? { captureSchedule: (slug: string, id: string, words: string, clarification?: string) => api.captureSchedule!(slug, id, words, clarification) } : {}),
     ...(api.focusChoice && api.setFocusChoice ? {
@@ -960,7 +988,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     way: () =>
       Promise.resolve().then(() => {
         if (!api.wayStatus) throw new OperatorError("unavailable", "This host's loop can't check the Arcadia Way yet; update the Arcadia checkout.");
-        return guard(() => api.wayStatus!());
+        return opts.way ? guardAsync(opts.way) : guard(() => api.wayStatus!());
       }),
     loopSwitch: () =>
       Promise.resolve().then(() => {
@@ -1050,6 +1078,22 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         if (!api.markBoardStep) throw new OperatorError("unavailable", "This loop has no Focus Board.");
         guard(() => api.markBoardStep!(code, patch));
         return stepOf(code);
+      }),
+
+    setAsideSteps: (input) =>
+      Promise.resolve().then(() => {
+        if (!api.setAsideSteps) throw new OperatorError("unavailable", "This loop can't set steps aside; update the Arcadia checkout.");
+        return guard(() => api.setAsideSteps!(input));
+      }),
+    bringBackSteps: (key) =>
+      Promise.resolve().then(() => {
+        if (!api.bringBackSteps) throw new OperatorError("unavailable", "This loop can't bring set-aside steps back; update the Arcadia checkout.");
+        return guard(() => api.bringBackSteps!(key));
+      }),
+    answerAsideAsk: (key, answer) =>
+      Promise.resolve().then(() => {
+        if (!api.answerAsideAsk) throw new OperatorError("unavailable", "This loop can't answer that question; update the Arcadia checkout.");
+        return guard(() => api.answerAsideAsk!(key, answer));
       }),
 
     reviseStep: (code, revision) =>

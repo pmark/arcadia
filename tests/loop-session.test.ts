@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
 import { HIDDEN_ENV_OUTPUT, LAST_OUTPUT_LIMIT, lastOutputOf, operatorWords, OUTPUT_HEAD, OUTPUT_TAIL, progressOf, taskActiveAt, toolTarget, trimOutput, type SessionEntry } from "../src/loop/session.js";
-import { findTranscript, parseChecklist, parseTranscript } from "../src/loop/harness/claudeTranscript.js";
+import { cachedTranscript, findTranscript, parseChecklist, parseTranscript } from "../src/loop/harness/claudeTranscript.js";
 import { resumeBrief } from "../src/loop/tick.js";
 import { CliWorkerLauncher } from "../src/loop/workers.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
@@ -252,6 +252,26 @@ describe("the worker's own checklist", () => {
     vi.spyOn(Date, "now").mockReturnValue(Date.now() + 16_000);
     expect(taskActiveAt(task, { env: { CLAUDE_CONFIG_DIR: late } })).not.toBeNull();
     vi.restoreAllMocks();
+  });
+
+  it("looks less and less often for a transcript that never turns up, and still finds one that comes late", () => {
+    const config = tempDir();
+    const file = path.join(config, "projects", "-work-tree", `${SESSION}.jsonl`);
+    mkdirSync(path.dirname(file), { recursive: true });
+    let at = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => at);
+    try {
+      expect(cachedTranscript(SESSION, config)).toBeNull();
+      at += 15_000;
+      expect(cachedTranscript(SESSION, config)).toBeNull();
+      writeFileSync(file, "{}\n");
+      at += 29_000;
+      expect(cachedTranscript(SESSION, config)).toBeNull();
+      at += 1_000;
+      expect(cachedTranscript(SESSION, config)).toBe(file);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("reads a running worker's last written words for Activity, one redacted line, and nothing once it ended", async () => {

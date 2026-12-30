@@ -3,6 +3,7 @@ import { ActiveWork } from "../components/ActiveWork.tsx";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { SettingsFix } from "../components/SettingsFix.tsx";
 import { OperatorError, type Board, type BoardProject, type BoardStep, type Brand, type DecisionCard, type Digest, type DigestRow, type FocusView, type OperatorSource, type Persona, type Portfolio as PortfolioT, type RankedWork } from "../contract/operator.ts";
+import { AsideNotices } from "../components/SetAside.tsx";
 import { notifyWrote, useOverHttp, useRead, useRefreshEvery, useSourceWithRefresh, useWrite } from "../client/data.tsx";
 import { hostRefused, launchBaseline, launchProgress, mayAskAgain, mayRequestLaunch, newRequestKey, pendingLaunch, sameStep, setLaunchRefusal, settlePendingLaunch, setPendingLaunch, useLaunchRefusal, usePendingLaunch, type LaunchProgress, type PendingLaunch } from "../client/launchProgress.ts";
 import { useAnnouncer } from "../client/announcer.tsx";
@@ -23,6 +24,8 @@ import { Route } from "../components/Route.tsx";
 import { CopyBlock } from "../components/CopyBlock.tsx";
 import { DecisionCardView } from "../components/DecisionCardView.tsx";
 import { StepSheet } from "./StepSheet.tsx";
+import { actionText, StepAdvice } from "../components/StepAdvice.tsx";
+import { instructionMinutes } from "../../../../src/loop/instructions.ts";
 import { OpenStepRecord } from "./WorkingRecord.tsx";
 import { LoopSwitch } from "../components/LoopSwitch.tsx";
 import { Markdown } from "../components/Markdown.tsx";
@@ -224,6 +227,7 @@ export function Focus({ step, focus = null, goal = null, reservation }: { step: 
       {digest.data?.since && <DigestLine digest={digest.data} board={b} brandOf={brandOf} />}
       {open.length > 0 && <WaitingCards cards={open} portfolio={portfolio.data ?? null} unverified={sharedStale} />}
       <Notices board={b} />
+      <AsideNotices board={full} />
 
       {portfolio.data && <PlansWaiting portfolio={portfolio.data} />}
 
@@ -681,6 +685,8 @@ function Stage({
 
   const { card } = stage;
   const step = selection.step ?? stage.step;
+  const part = step.kind === "you" && step.planTask && !step.parked && !card && !isStepDone(step)
+    ? step.instructions?.find((_, i) => !step.checked?.includes(i)) : undefined;
   const project = board.projects.find((p) => p.slug === step.project);
   const brand = brandOf(step.project);
   const done = isStepDone(step);
@@ -699,7 +705,13 @@ function Stage({
               {step.title}
             </h2>
             {/* With a card open, the card is the whole story: the step's own words and the worker's summary would only repeat it. */}
-            {step.detail && !card && !done && (
+            {part ? (
+              <>
+                {part.text !== step.title && <span>{actionText(part)}</span>}
+                <StepAdvice line={part} />
+                {step.frees && <span className="t-small">Frees up <strong>{step.frees}</strong></span>}
+              </>
+            ) : step.detail && !card && !done && (
               <Clamp key={step.code} lines={2}>
                 <Markdown text={step.detail} compact />
               </Clamp>
@@ -1320,7 +1332,8 @@ export function latestLine(step: BoardStep, board: Board, people: Persona[]): st
     const total = step.instructions?.length ?? 0;
     const ticked = step.checked?.length ?? 0;
     if (step.doneAt) return `Done ${ago(step.doneAt)}.`;
-    const time = step.minutes ? `About ${step.minutes} min. ` : "";
+    const subtotal = step.planTask && !step.minutes ? instructionMinutes(step.instructions ?? []) : undefined;
+    const time = step.minutes ? `About ${step.minutes} min. ` : subtotal ? `${subtotal} min for timed parts. ` : "";
     return ticked > 0 ? `${time}${ticked} of ${total} done.` : `${time}${total} ${total === 1 ? "step" : "steps"}.`;
   }
   if (step.doneAt) {

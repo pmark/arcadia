@@ -150,6 +150,60 @@ it("holds a reminder during focus or off duty, then records it once without a wo
   expect(api.scheduledWork()[0]).toMatchObject({ nextAt: null, last: { status: "done" } });
 });
 
+it("edits future wall times, retires deferred claims and refuses stale edits", async () => {
+  const { api, restart, at, deps, start } = host();
+  api.captureSchedule("shop", "1", "Every Monday, check the listing");
+  const [{ id }] = api.scheduledWork();
+  at("2026-12-28T18:00Z");
+  api.store.updateProject("shop", (p) => queueScheduled(p, new Date("2026-12-28T18:00Z")));
+  api.changeSchedule("shop", id, { action: "pause", revision: 0 });
+  expect(() => api.changeSchedule("shop", id, { action: "resume", revision: 0 })).toThrow(/changed/);
+  restart().changeSchedule("shop", id, { action: "change", revision: 1, day: "Tuesday", clock: "11:20" });
+  await restart().pollWorkers(deps);
+  expect(start).not.toHaveBeenCalled();
+  expect(api.scheduledWork()[0]).toMatchObject({ paused: true, nextAt: null, last: null });
+  api.changeSchedule("shop", id, { action: "resume", revision: 2 });
+  expect(restart().scheduledWork()[0]?.nextAt).toBe("2026-12-29T19:20:00.000Z");
+  api.stopSchedule("shop", id);
+  expect(() => api.changeSchedule("shop", id, { action: "resume", revision: 3 })).toThrow(/ended/);
+});
+
+it("keeps a one-off on its resolved day and asks for a new future date if missed while paused", () => {
+  const { api, at } = host();
+  api.captureSchedule("shop", "1", "Remind me Monday at 7 am, check the price");
+  const [{ id }] = api.scheduledWork();
+  api.changeSchedule("shop", id, { action: "pause", revision: 0 });
+  api.changeSchedule("shop", id, { action: "resume", revision: 1 });
+  expect(api.scheduledWork()[0].nextAt).toBe("2027-01-04T15:00:00.000Z");
+  api.changeSchedule("shop", id, { action: "pause", revision: 2 });
+  at("2027-01-05T16:00Z");
+  expect(() => api.changeSchedule("shop", id, { action: "resume", revision: 3 })).toThrow(/future date/);
+  expect(() => api.changeSchedule("shop", id, { action: "change", revision: 3, day: "2027-02-30", clock: "09:00" })).toThrow();
+  api.changeSchedule("shop", id, { action: "change", revision: 3, day: "2027-01-06", clock: "09:00" });
+  api.changeSchedule("shop", id, { action: "resume", revision: 4 });
+  expect(api.scheduledWork()[0].nextAt).toBe("2027-01-06T17:00:00.000Z");
+});
+
+it("counts consecutive occurrences across restarts, asks once and resumes only at the next time", async () => {
+  const { api, restart, at, deps, start, result } = host();
+  api.captureSchedule("shop", "1", "Daily, check the listing");
+  for (const day of [25, 26, 27, 28, 29, 30]) {
+    at(`2027-01-${day}T18:00Z`);
+    result(day === 27 ? { kind: "done", summary: "No change." } : { kind: "failed", summary: "Offline", retryable: true });
+    await restart().pollWorkers(deps);
+    await restart().pollWorkers(deps);
+    expect(api.store.readCards().cards).toHaveLength(day === 30 ? 1 : 0);
+  }
+  at("2027-01-31T18:00Z");
+  await restart().tick(deps);
+  expect(start).toHaveBeenCalledTimes(6);
+  expect(api.scheduledWork()[0]).toMatchObject({ failures: 3, paused: true, nextAt: null, last: { status: "failed" } });
+  const cards = api.store.readCards().cards;
+  expect(cards).toHaveLength(1);
+  restart().answerCard(cards[0].id, { optionId: "resume" });
+  expect(api.scheduledWork()[0]).toMatchObject({ paused: false, failures: 0, nextAt: "2027-02-01T17:00:00.000Z" });
+});
+
 it("asks individually for deploy, publish, spending, deletion and messages on every occurrence", async () => {
   const { api, dir, deps, at } = host();
   const asks = join(dir, "asks");

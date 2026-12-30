@@ -366,7 +366,7 @@ export interface PlanSave {
     title: string;
     outcome: string;
     acceptance: string[];
-    steps: { title: string; acceptance?: string[]; persona?: PersonaId | null; size?: "XS" | "S" | "M" | "L" | "XL" | null; owner?: "agent" | "operator"; instructions?: string[] }[];
+    steps: { title: string; acceptance?: string[]; persona?: PersonaId | null; size?: "XS" | "S" | "M" | "L" | "XL" | null; owner?: "agent" | "operator"; instructions?: (string | BoardInstruction)[] }[];
     inOrder?: boolean;
   };
   /** wake: the back burner's way back ({kind: "date", on} | {kind: "after", plan} | {kind: "room"} | {kind: "someday"}). */
@@ -424,6 +424,7 @@ export interface PlanStart {
 export type TaskStatus = "ready" | "running" | "needs-you" | "done" | "failed" | "skipped";
 
 export interface TaskAttempt {
+  quietSchedule?: true;
   id: string;
   persona: PersonaId;
   workerId?: string | null;
@@ -703,6 +704,8 @@ export type BoardStepKind = "agent" | "agent-mac" | "you";
 /** One line of a "you" step's instructions. */
 export interface BoardInstruction {
   text: string;
+  recommendation?: string;
+  reason?: string;
   /** Something to type or paste, shown with a Copy button. */
   command?: string;
   /** https URL of where to do it. */
@@ -749,6 +752,8 @@ export interface BoardTaskState {
 }
 
 export interface BoardStep {
+  /** First named step still held up by this one, from the live plan. */
+  frees?: string;
   selectionRevision?: string;
   code: string;
   project: string;
@@ -878,6 +883,20 @@ export interface Board {
   launch: { on: boolean; reason: string | null };
   /** Steps arrive prepared (ARCADIA_PREPARED_STEPS=1): messages to share and wording to put back. Off or absent: neither shows. */
   preparedSteps?: boolean;
+  /** Groups of the operator's steps set aside, off `steps` and kept, each with its one line (src/loop/setAside.ts). Absent when none, and from older hosts. */
+  asides?: AsideGroup[];
+  /** Groups Arcadia suspects are out of date: one question each, nothing removed until answered. Absent when none. */
+  asideAsks?: AsideAsk[];
+}
+
+export type { AsideAsk, AsideGroup, AsideReason, AsideScope } from "../../../../src/loop/setAside.ts";
+import type { AsideAsk, AsideGroup, AsideReason, AsideScope } from "../../../../src/loop/setAside.ts";
+
+/** What setAsideSteps, bringBackSteps and answerAsideAsk did: the group and its one line. */
+export interface AsideReceipt {
+  key: string;
+  codes: string[];
+  line: string;
 }
 
 /* ---------- App-owned shapes (not in the loop) ---------- */
@@ -1433,6 +1452,8 @@ export interface Brief {
   headline: string;
   lines: string[];
   spoken: string;
+  /** Other scheduled results from this window, behind the short readout. */
+  moreScheduled?: string[];
   needYou: DigestRow[];
   merged: DigestRow[];
   stuck: DigestRow[];
@@ -1502,11 +1523,12 @@ import type { HelpProjection } from "../../../../src/loop/helpOverTime.ts";
  * Everything the app can read or ask for. Each verb maps to one LoopApi call
  * or to the conversation store; the host adapter must not add authority.
  */
-export type { ScheduledWork } from "../../../../src/loop/recurring.ts";
-import type { ScheduledWork } from "../../../../src/loop/recurring.ts";
+export type { ScheduledWork, ScheduleChange } from "../../../../src/loop/recurring.ts";
+import type { ScheduledWork, ScheduleChange } from "../../../../src/loop/recurring.ts";
 
 export interface OperatorSource {
   scheduledWork?(): Promise<ScheduledWork[]>;
+  changeSchedule?(slug: string, id: string, change: ScheduleChange): Promise<void>;
   stopSchedule?(slug: string, id: string): Promise<void>;
   /** Host-only. The conversation supplies the operator's actual turn, never a model-produced schedule. */
   captureSchedule?(slug: string, requestId: string, words: string, clarification?: string): string | null;
@@ -1671,6 +1693,15 @@ export interface OperatorSource {
   setUpProject(slug: string, folder?: string | null): Promise<ProjectSetUp>;
   /** Ticks a "you" step's instructions, or marks any step done or not done. */
   markStep(code: string, patch: StepPatch): Promise<BoardStep>;
+  /**
+   * Sets aside the operator's waiting steps of a plan, launch or project together: kept, never done
+   * or deleted, and nothing after them starts. Absent from older hosts.
+   */
+  setAsideSteps?(input: { project: string; scope: AsideScope; reason: AsideReason; why?: string }): Promise<AsideReceipt>;
+  /** Brings a set-aside group back onto the list in one tap. */
+  bringBackSteps?(key: string): Promise<AsideReceipt>;
+  /** Answers Arcadia's one question about a group it suspects is out of date. */
+  answerAsideAsk?(key: string, answer: "set-aside" | "keep"): Promise<AsideReceipt>;
   /**
    * Server side only, for the coordinator: rewrites a board step's words
    * (title, detail, instructions), keeping the earlier version on the step so

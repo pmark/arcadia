@@ -117,7 +117,7 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
     autoFix: opts.autoFix,
     autoMerge: opts.autoMerge,
     syncCheckouts: opts.sync ? async () => opts.sync!.map((result) => ({ slug: "storefront", result })) : undefined,
-    wayProblems: opts.way ? () => opts.way! : undefined,
+    wayProblems: opts.way ? async () => opts.way! : undefined,
     files: async () => {
       if (opts.files instanceof Error) throw opts.files;
       return opts.files ?? [{ filename: "src/receipt.ts", additions: 4, deletions: 1 }];

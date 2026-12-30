@@ -11,7 +11,7 @@ import { changeDailyGoal, dailyGoal, type DailyGoal, type DailyGoalChange } from
 import { fitDay, fitStepOf, movedWhy, tomorrowStart, type DayFitChange, type DayFitRecord, type DayFitView, type FitAsk } from "./dayFit.js";
 import { digestBackends } from "./notify.js";
 import { changeOffDuty, offDutyCoverage, offDutyView, type OffDutyChange, type OffDutyCoverage, type OffDutyView } from "./offDuty.js";
-import { saveSchedule, scheduledWork, stopSchedule, type ScheduledWork } from "./recurring.js";
+import { changeSchedule, reconcileScheduleQuestions, saveSchedule, scheduledWork, stopSchedule, type ScheduleChange, type ScheduledWork } from "./recurring.js";
 import { addEntry, checkRecord, checkReturn, checkTarget, parkWhy, removeEntries, sideWorkView, type SideEntry, type SideWork, type SideWorkChange, type SideWorkView } from "./sideWork.js";
 import { randomUUID } from "node:crypto";
 import type { FocusInterruptionChange, FocusRecap, FocusRequest, FocusSubject } from "./focusFirewall.js";
@@ -107,6 +107,7 @@ import { finishedWaiting, type FinishedWaiting } from "./finishedWaiting.js";
 import { closeLiveDeploys, foldDeploySteps, isDeployStep, shipsWithApp, stepDeploys } from "./deployStep.js";
 import { commitIn, readSitePublishes, siteShips } from "./sitePublish.js";
 import { applyOperatorSteps, stoppedAtYou, syncOperatorSteps, type StoppedAtYou } from "./operatorSteps.js";
+import { asideAsks, asideGroups, asideKey, asideLabel, asideMembers, asideStepsOf, bringBackAside, resolveAsideScope, setAside, type AsideReason, type AsideScope } from "./setAside.js";
 import { bringBackPlan, parkPlan } from "./planBurner.js";
 import { planLink } from "./returns.js";
 import { savePlan, savePlanReply, type SavePlanInput, type SavePlanResult } from "./savePlan.js";
@@ -1653,6 +1654,7 @@ export class LoopApi {
       return answered;
     });
     reopenStrandedPlan(this.store, card, at);
+    if (card.questionKey.startsWith("schedule:")) reconcileScheduleQuestions(this.store, this.store.requireProject(card.project), at);
     // The momentum keeper's card: the operator's answer approves the drafted plans it named.
     if (isMomentumCard(card)) {
       const answered = card;
@@ -1977,6 +1979,10 @@ export class LoopApi {
     stopSchedule(this.store, slug, id, this.clock());
   }
 
+  changeSchedule(slug: string, id: string, change: ScheduleChange): void {
+    changeSchedule(this.store, slug, id, change, this.clock());
+  }
+
   /** Polls running workers and settles merges with either switch state; admits due schedules only with the loop on. */
   pollWorkers(deps: Omit<TickDeps, "store" | "env" | "now">): Promise<ProjectTickReport[] | null> {
     return pollWorkers(this.workerDeps(deps));
@@ -2153,7 +2159,7 @@ export class LoopApi {
       this.wakeVerifiedBoard(board, reserved);
       const woke = board.steps.filter((step) => step.parked).length !== parked;
       const sync = applyOperatorSteps(board, [...projects.values()].filter((project) => !excluded.has(project.slug)), now, reserved);
-      return { changed: woke || sync.added.length > 0 || sync.closed.length > 0, result: undefined };
+      return { changed: woke || sync.added.length > 0 || sync.closed.length > 0 || sync.prepared.length > 0, result: undefined };
     };
   }
 
@@ -2183,6 +2189,17 @@ export class LoopApi {
     if (read.unknown) view.unavailable = FOCUS_UNAVAILABLE;
     for (const project of view.projects) if (damaged.has(project.slug)) project.registered = true;
     const steps = view.steps.filter((step) => step.kind === "you" && step.planTask && !step.doneAt);
+    // Project the same live successor as the brief. A renamed or withdrawn
+    // task must never linger in a prepared instruction.
+    for (const slug of new Set(steps.map((step) => step.project))) {
+      const project = projects.get(slug);
+      if (!project || damaged.has(slug)) continue;
+      const rows = steps.filter((step) => step.project === slug);
+      for (const stop of stoppedAtYou(project, rows)) {
+        const row = rows.find((step) => step.planTask === stop.taskId);
+        if (row && stop.waiting.next) row.frees = stop.waiting.next;
+      }
+    }
     if (!waits || steps.length === 0) return view;
     const snapshot = this.workSnapshot(steps.map((step) => step.project));
     const items = new Map(snapshot.projects.flatMap((project) => project.items.map((item) => [item.id, item] as const)));
@@ -2212,7 +2229,7 @@ export class LoopApi {
     return [...projects.values()].flatMap((project) => stoppedAtYou(project, board));
   }
 
-  syncOperatorSteps(projects = this.store.listProjectSlugs().map((slug) => this.store.requireProject(slug))): { added: string[]; closed: string[] } {
+  syncOperatorSteps(projects = this.store.listProjectSlugs().map((slug) => this.store.requireProject(slug))) {
     return syncOperatorSteps(this.store.stateDir, projects, this.clock());
   }
 
@@ -2222,10 +2239,13 @@ export class LoopApi {
    * Done lets the agent steps after it start.
    */
   markOperatorStep(slug: string, taskId: string, done: boolean): LoopTask {
+    // Undo also has to reopen its board row. Refuse before changing the task
+    // if the existing row cannot be checked.
+    if (!done && readWorkBoard(this.store.stateDir).unknown) throw new Error(FOCUS_UNAVAILABLE);
     const task = this.setOperatorTask(slug, taskId, done);
     // The board follows: a done step shows done there too.
-    this.syncOperatorSteps();
-    if (!done) this.reopenOperatorBoardStep(taskId);
+    const sync = this.syncOperatorSteps();
+    if (!done && !sync.unavailable) this.reopenOperatorBoardStep(taskId);
     return task;
   }
 
@@ -2413,6 +2433,68 @@ export class LoopApi {
       if (step.planTask) applyOperatorSteps(board, [...projects.values()].filter((project) => !excluded.has(project.slug))
         .map((project) => project.slug === step.project ? this.store.requireProject(project.slug) : project), now, reserved);
       return { changed: true, result: step };
+    });
+  }
+
+  /**
+   * Sets aside the operator's waiting steps of a plan, launch or project
+   * together (setAside.ts): kept on the board, never done or deleted, their
+   * plan steps untouched, so nothing after them starts. Returns the one line.
+   */
+  setAsideSteps(input: { project: string; scope: AsideScope; reason: AsideReason; why?: string }): { key: string; codes: string[]; line: string } {
+    const { projects, damaged } = this.focusProjects();
+    const project = projects.get(input.project);
+    if (!project) throw new Error(damaged.has(input.project) ? PROJECT_UNAVAILABLE : `There's no project ${input.project}.`);
+    const now = this.clock();
+    const scope = resolveAsideScope(project, input.scope);
+    return updateWorkBoard(this.store.stateDir, now, () => damaged, (board) => {
+      const label = asideLabel(project, scope);
+      const members = asideMembers(board.steps, project, scope);
+      if (!members.length) throw new Error(`Nothing of yours is waiting in ${scope.kind === "project" ? project.title : `“${label}”`}.`);
+      const key = asideKey(project.slug, scope);
+      setAside(members, { key, kind: scope.kind, label, reason: input.reason }, input.why, now.toISOString());
+      const group = asideGroups(board.steps).find((entry) => entry.key === key)!;
+      return { changed: true, result: { key, codes: group.codes, line: group.line } };
+    });
+  }
+
+  /** Brings a set-aside group back onto the operator's list, as it was. */
+  bringBackSteps(key: string): { key: string; codes: string[]; line: string } {
+    const parkedPlan = this.board().asides?.find((group) => group.key === key && group.planParked);
+    if (parkedPlan?.planParked) {
+      // Its steps left with their plan: bringing them back is bringing the plan back, as the Plans page does.
+      this.bringBackPlan(parkedPlan.project, parkedPlan.planParked.plan);
+      return { key, codes: parkedPlan.codes, line: `The plan “${parkedPlan.label}” is back, and ${parkedPlan.codes.length === 1 ? "your step is" : `your ${parkedPlan.codes.length} steps are`} back on your list.` };
+    }
+    const { damaged } = this.focusProjects();
+    return updateWorkBoard(this.store.stateDir, this.clock(), () => damaged, (board) => {
+      const group = asideGroups(board.steps).find((entry) => entry.key === key);
+      if (!group) throw new Error("Those steps aren't set aside any more.");
+      bringBackAside(board.steps, key);
+      const n = group.codes.length;
+      return { changed: true, result: { key, codes: group.codes, line: `${n === 1 ? "Your step is" : `Your ${n} steps are`} back on your list.` } };
+    });
+  }
+
+  /**
+   * Answers Arcadia's one question about a group it suspects is out of date.
+   * "set-aside" sets the group aside as recommended; "keep" leaves it on the
+   * list. Either way it isn't asked again about the same steps.
+   */
+  answerAsideAsk(key: string, answer: "set-aside" | "keep"): { key: string; codes: string[]; line: string } {
+    const { projects, damaged } = this.focusProjects();
+    const now = this.clock();
+    return updateWorkBoard(this.store.stateDir, now, () => damaged, (board) => {
+      const ask = asideAsks(board.steps, [...projects.values()], board.asideAnswers ?? []).find((entry) => entry.key === key);
+      if (!ask) throw new Error("That question is already answered, or no longer applies.");
+      const at = now.toISOString();
+      board.asideAnswers = [...(board.asideAnswers ?? []).filter((entry) => entry.key !== key), { key, codes: ask.codes, answer, at }].slice(-200);
+      if (answer === "keep") return { changed: true, result: { key, codes: ask.codes, line: "Kept on your list. Arcadia won't ask about these again." } };
+      const project = projects.get(ask.project)!;
+      const members = asideMembers(board.steps, project, ask.scope).filter((step) => ask.codes.includes(step.code));
+      setAside(members, { key, kind: ask.scope.kind, label: ask.label, reason: ask.reason }, undefined, at);
+      const group = asideGroups(asideStepsOf(board.steps, key))[0];
+      return { changed: true, result: { key, codes: group?.codes ?? [], line: group?.line ?? "" } };
     });
   }
 
@@ -2832,8 +2914,8 @@ export class LoopApi {
       const next = nextReadyTaskIn(project, planId);
       if (!next) {
         // An operator step first in line goes on the Focus Board now, not at the next tick.
-        this.syncOperatorSteps();
-        return { plan, launch: null, note: nothingToStart(project, planId) };
+        const sync = this.syncOperatorSteps();
+        return { plan, launch: null, note: sync.unavailable ? `Approved. ${FOCUS_UNAVAILABLE}` : nothingToStart(project, planId) };
       }
       if (!deps) return { plan, launch: null, note: "Approved. Launching is off on this host, so the loop starts its steps when it is on." };
       const full = this.workerDeps(deps);

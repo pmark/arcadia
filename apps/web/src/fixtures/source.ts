@@ -50,7 +50,8 @@ import { briefSince, composeBrief } from "../design/brief.ts";
 import { projectHealth } from "../design/status.ts";
 import { needsYouNow } from "../design/attention.ts";
 import { bringBack, followWait, letGo, park, planPark, planWaiting, wakeParked, type ParkFacts } from "../../../../src/loop/backBurner.ts";
-import { keepMessages, nextCheckedAt, ticksAfterRewrite } from "../../../../src/loop/instructions.ts";
+import { asideAsks, asideGroups, asideKey, asideLabel, asideMembers, asideStepsOf, bringBackAside, resolveAsideScope, setAside, type AsideAnswer } from "../../../../src/loop/setAside.ts";
+import { keepMessages, missingAction, missingDetails, nextCheckedAt, prepareInstruction, ticksAfterRewrite } from "../../../../src/loop/instructions.ts";
 import { withCards } from "../contract/conversation.ts";
 import { checkThreadKey, foldMarks, threadVerbs, withThreads, type ThreadEvent } from "../contract/threads.ts";
 import {
@@ -296,13 +297,23 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     },
   };
 
+  // The operator's answers to "still yours to do?", as the host keeps them on its board (src/loop/setAside.ts).
+  const asideAnswers: AsideAnswer[] = [];
+  function asidesView(): Pick<Board, "asides" | "asideAsks"> {
+    const asides = asideGroups(board.steps);
+    const asks = asideAsks(board.steps, [...projects.values()], asideAnswers);
+    return { ...(asides.length ? { asides } : {}), ...(asks.length ? { asideAsks: asks } : {}) };
+  }
+
   function boardView(): Board {
     // The back burner: bring back what's due, as the loop does on each read (src/loop/backBurner.ts).
     wakeParked(board.steps, new Date(now()), parkFacts.done, parkFacts.busy);
     return {
       ...board,
+      ...asidesView(),
       updatedAt: board.asOf,
-      steps: board.steps.map(stepView),
+      // Set aside with its group: kept, off the list (src/loop/setAside.ts).
+      steps: board.steps.filter((step) => !step.parked?.aside).map(stepView),
       killed: false,
       launch: { on: true, reason: null },
       refresh: { on: true, reason: null, everyMinutes: 15 },
@@ -411,7 +422,13 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     let previous: string | null = null;
     steps.forEach((step, i) => {
       const taskId = `${plan.id}-t${i + 1}`;
-      const operator = step.owner === "operator" ? { owner: "operator" as const, instructions: (step.instructions ?? []).map((text) => ({ text })) } : {};
+      const operator = step.owner === "operator" ? {
+        owner: "operator" as const,
+        instructions: (step.instructions?.length ? step.instructions : [step.title]).map((line, index) => {
+          const part = typeof line === "string" ? { text: line } : line;
+          return prepareInstruction(index === 0 && missingAction(part) ? { ...part, text: step.title } : part);
+        })
+      } : {};
       p.tasks.push({ id: taskId, planId: plan.id, title: step.title, acceptance: step.acceptance, persona: step.persona ?? "ellis" /* the loop infers one; the fixture keeps it simple */, status: "ready", dependsOn: draft.inOrder === false || !previous ? [] : [previous], order: i + 1, attempts: [], openCardId: null, ...operator });
       previous = taskId;
     });
@@ -648,9 +665,6 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       const to = save.place?.to;
       if (!["draft", "queued", "first", "back-burner"].includes(to)) throw new OperatorError("invalid", "Nothing was saved. Say where it goes: draft, queued, first, back-burner.");
       if (to === "back-burner" && !save.place.wake) throw new OperatorError("invalid", "Nothing was saved. The back burner needs its way back.");
-      for (const [i, step] of save.plan.steps.entries()) {
-        if (step.owner === "operator" && !step.instructions?.length) throw new OperatorError("invalid", `Nothing was saved. Step ${i + 1} ("${step.title}") is the operator's step; give it at least one instruction.`);
-      }
       const words = save.operatorWords?.trim() ?? "";
       const wantsQueue = to === "queued" || to === "first" || (to === "back-burner" && save.place.comesBackAs === "queued");
       // A draft left in the queue gets its "Start it?" card, as the host's does.
@@ -672,6 +686,11 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         `Saved "${plan.title}" in ${get(slug).title} ${where}.`,
         `Link: #/p/${slug}/plan/${plan.id}`,
         `Agents' steps (${steps.filter((t) => t.owner !== "operator").length}), your steps (${steps.filter((t) => t.owner === "operator").length}).`,
+        ...steps.flatMap((task, i) => {
+          if (task.owner !== "operator") return [];
+          const missing = missingDetails(task.instructions ?? [], i + 1 < steps.length, !missingAction(save.plan.steps[i].instructions?.[0]));
+          return missing.length ? [`  “${task.title}” is missing ${missing.join(", ")}.`] : [];
+        }),
         `Saved at ${new Date(now()).toLocaleString("en-US", { timeZone: "America/Los_Angeles", timeZoneName: "short" })}.`,
         ...(heldAsDraft ? [heldAsDraft] : [])
       ];
@@ -1236,6 +1255,40 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       if (patch.done === true) Object.assign(step, { doneAt: now(), doneBy: "operator", keepOpen: undefined, letGo: undefined });
       else if (patch.done === false) Object.assign(step, { keepOpen: step.doneAt ? true : step.keepOpen, doneAt: null, doneBy: null, letGo: undefined });
       return wait(stepView(step));
+    },
+    setAsideSteps: (input) => {
+      const project = get(input.project);
+      let label: string;
+      let scope: typeof input.scope;
+      try {
+        scope = resolveAsideScope(project, input.scope);
+        label = asideLabel(project, scope);
+      } catch (error) {
+        throw new OperatorError("not_found", (error as Error).message);
+      }
+      const members = asideMembers(board.steps, project, scope);
+      if (!members.length) throw new OperatorError("invalid", `Nothing of yours is waiting in ${scope.kind === "project" ? project.title : `“${label}”`}.`);
+      const key = asideKey(project.slug, scope);
+      setAside(members, { key, kind: scope.kind, label, reason: input.reason }, input.why, now());
+      const group = asideGroups(board.steps).find((entry) => entry.key === key)!;
+      return wait({ key, codes: group.codes, line: group.line });
+    },
+    bringBackSteps: (key) => {
+      const group = asideGroups(board.steps).find((entry) => entry.key === key);
+      if (!group) throw new OperatorError("conflict", "Those steps aren't set aside any more.");
+      bringBackAside(board.steps, key);
+      const n = group.codes.length;
+      return wait({ key, codes: group.codes, line: `${n === 1 ? "Your step is" : `Your ${n} steps are`} back on your list.` });
+    },
+    answerAsideAsk: (key, answer) => {
+      const ask = asideAsks(board.steps, [...projects.values()], asideAnswers).find((entry) => entry.key === key);
+      if (!ask) throw new OperatorError("conflict", "That question is already answered, or no longer applies.");
+      asideAnswers.push({ key, codes: ask.codes, answer, at: now() });
+      if (answer === "keep") return wait({ key, codes: ask.codes, line: "Kept on your list. Arcadia won't ask about these again." });
+      const members = asideMembers(board.steps, get(ask.project), ask.scope).filter((step) => ask.codes.includes(step.code));
+      setAside(members, { key, kind: ask.scope.kind, label: ask.label, reason: ask.reason }, undefined, now());
+      const group = asideGroups(asideStepsOf(board.steps, key))[0];
+      return wait({ key, codes: group?.codes ?? [], line: group?.line ?? "" });
     },
     reviseStep: (code, revision) => {
       const step = findStep(code);

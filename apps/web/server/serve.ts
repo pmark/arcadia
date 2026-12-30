@@ -21,6 +21,8 @@ import { createServer, type Server } from "node:http";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { LoopApi } from "../../../src/loop/api.ts";
+import { createHostReads } from "./hostReads.ts";
 import { createReadThread } from "./readThread.ts";
 import { watchStalls } from "./stalls.ts";
 import { ConversationStore, createLoopSource, type LoopApiLike } from "./loopSource.ts";
@@ -226,8 +228,8 @@ const WAY_FIRST_LOOK_MS = 60_000;
 const WAY_EVERY_MS = 60 * 60_000;
 
 /** The Projects whose Way updates aren't getting through, from the same report Settings shows. */
-function wayProblems(api: unknown): { slug: string | null; line: string }[] {
-  const status = (api as { wayStatus?: () => WayStatus }).wayStatus?.();
+async function wayProblems(way: (() => WayStatus | Promise<WayStatus>) | undefined): Promise<{ slug: string | null; line: string }[]> {
+  const status = await way?.();
   const held = status?.automatic?.problem;
   return [...(held ? [{ slug: null, line: `Arcadia Way updates are held for every project: ${held}` }] : []), ...(status?.projects ?? []).flatMap((p) => (p.updateProblem ? [{ slug: p.projectId, line: p.updateProblem }] : []))];
 }
@@ -313,12 +315,20 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
           },
           logDir: join(opts.stateDir, "web", "dev-services")
         });
-  const askCards = opts.agentAsks ? createAskCards(opts.agentAsks === true ? { read: livePendingAskReader, settle: liveAskSettler } : opts.agentAsks) : null;
+  // The workspace's pending Asks and the Arcadia Way report have held the app up for over a minute on a busy Mac, so they get a thread too.
+  const wayApi = opts.api as unknown as Partial<Pick<LoopApi, "wayStatus" | "readContext">>;
+  const wayInPlace = wayApi.wayStatus?.bind(opts.api);
+  const context = wayApi.readContext?.call(opts.api);
+  const hostReads = opts.agentAsks === true && context && wayInPlace
+    ? createHostReads({ stateDir: context.stateDir, env: context.env, inPlace: { pendingAsks: livePendingAskReader, way: wayInPlace }, log })
+    : null;
+  const wayStatus = hostReads?.way ?? wayInPlace;
+  const askCards = opts.agentAsks ? createAskCards(opts.agentAsks === true ? { read: hostReads?.pendingAsks ?? livePendingAskReader, settle: liveAskSettler } : opts.agentAsks) : null;
   // The home screen's order, the board, the cards and the portfolio each take hundreds of milliseconds of reading on a long-lived loop,
   // and seconds on a busy Mac. They are read on a thread of their own, so nothing else the app serves waits for them.
   const thread = createReadThread({ api: opts.api, launch: !!launch, sessions, asks: () => askCards?.cards() ?? [], log });
   const reads = thread && { ...thread, cards: async (query: { project?: string; open?: boolean }) => [...await thread.cards(query), ...(askCards?.matching(query) ?? [])] };
-  const source = createLoopSource(askCards ? askCards.api(opts.api) : opts.api, { conversationsDir, threadsFile: threadsFile(join(opts.stateDir, "operators")), launch, start, stop, restart, retry, detect, devServices, startPlan, sessions, resume, notes, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes, newProjects: env[NEW_PROJECT_ENV] !== "0", preparedSteps: env[PREPARED_STEPS_ENV] === "1", visitsFile: visitsPath(join(opts.stateDir, "operators")), assetsDir: opts.assetsDir, reads: reads ?? undefined });
+  const source = createLoopSource(askCards ? askCards.api(opts.api) : opts.api, { conversationsDir, threadsFile: threadsFile(join(opts.stateDir, "operators")), launch, start, stop, restart, retry, detect, devServices, startPlan, sessions, resume, notes, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes, newProjects: env[NEW_PROJECT_ENV] !== "0", preparedSteps: env[PREPARED_STEPS_ENV] === "1", visitsFile: visitsPath(join(opts.stateDir, "operators")), assetsDir: opts.assetsDir, reads: reads ?? undefined, way: hostReads?.way });
   askCards?.source(source);
   if (opts.api.visions && opts.api.visionLedger && opts.api.visionTrace && opts.api.recordVision) {
     Object.assign(source, createVisionSource({
@@ -456,7 +466,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
                 return out;
               }
             : undefined,
-          wayProblems: opts.prFlow.waySync ? () => wayProblems(opts.api) : undefined,
+          wayProblems: opts.prFlow.waySync ? () => wayProblems(wayStatus) : undefined,
           files: opts.prFlow.files,
           branchFiles: opts.prFlow.branchFiles,
           log: conversationLog,
@@ -499,6 +509,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   });
   server.once("close", () => channelUpdate?.stop());
   server.once("close", () => thread?.stop());
+  server.once("close", () => hostReads?.stop());
   server.once("close", watchStalls(log));
   closeForRestart = () => {
     server.close();
