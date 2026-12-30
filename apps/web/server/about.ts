@@ -76,8 +76,11 @@ function stepLines(step: BoardStep, at: number | undefined, prepared: boolean): 
       const mark = ticked.has(i) ? " [ticked]" : "";
       const here = i === focus ? "  <- the operator is on this one" : "";
       lines.push(`${i + 1}. ${line.text}${extra ? ` (${extra})` : ""}${mark}${here}`);
+      if (line.minutes) lines.push(`   About ${line.minutes} min.`);
+      if (line.recommendation && line.reason) lines.push(`   Arcadia recommends ${line.recommendation}. ${line.reason}`);
     });
   }
+  if (step.frees) lines.push(`Frees up “${step.frees}”.`);
   if (step.acceptance?.length) lines.push(`Done when: ${step.acceptance.join("; ")}.`);
   if (step.task?.last?.summary) lines.push(`Its task's last attempt: ${clip(step.task.last.summary, 800)}`);
   if (step.prs?.length) lines.push(`Its pull requests: ${step.prs.join(", ")}`);

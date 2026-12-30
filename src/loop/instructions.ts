@@ -11,6 +11,57 @@ export const MAX_INSTRUCTIONS = 100;
 /** The most minutes one instruction may claim: a working day. */
 const MAX_MINUTES = 480;
 
+/** A blank opening can still carry a recorded destination or estimate. */
+export function missingAction(line: unknown): boolean {
+  const action = typeof line === "object" && line !== null ? (line as { text?: unknown }).text : line;
+  return action == null || (typeof action === "string" && !action.trim());
+}
+
+/** Read the same labelled details from chat and older instructions. Never
+ * infer a choice from its position or an estimate from the size of a task.
+ * Unrecognised words stay in the instruction. Structured fields win. */
+export function prepareInstruction(line: StepInstruction): StepInstruction {
+  if (!line.text.includes("|") && !/^Open /i.test(line.text)) return line;
+  const [action, ...fields] = line.text.split(/\s+\|\s+(?=(?:recommend|recommendation|why|reason|minutes|link):)/i);
+  const out = { ...line, text: action };
+  for (const field of fields) {
+    const match = /^(recommend|recommendation|why|reason|minutes|link):\s*(.+)$/i.exec(field);
+    const key = match?.[1].toLowerCase();
+    const value = match?.[2].trim();
+    if (value && (key === "recommend" || key === "recommendation") && !out.recommendation) out.recommendation = value;
+    else if (value && (key === "why" || key === "reason") && !out.reason) out.reason = value;
+    else if (value && key === "minutes" && !out.minutes && /^\d+$/.test(value) && +value > 0 && +value <= MAX_MINUTES) out.minutes = +value;
+    else if (value && key === "link" && !out.link && exactLink(value)) out.link = value;
+    else out.text += ` | ${field}`;
+  }
+  // A single destination given explicitly as "Open https://…" is already on record.
+  const url = /^Open (https:\/\/\S+)$/i.exec(out.text)?.[1];
+  if (!out.link && url && !/[.,;!?)]$/.test(url) && exactLink(url)) out.link = url;
+  return out;
+}
+
+export function exactLink(value: string): URL | null {
+  if (value.length > 500 || !/^https:\/\/[^\s]+$/.test(value)) return null;
+  try {
+    const url = new URL(value);
+    return url.username || url.password ? null : url;
+  } catch {
+    return null;
+  }
+}
+
+/** Gaps in the opening part and whole-step estimate, for the save receipt. */
+export function missingDetails(lines: readonly StepInstruction[], later: boolean, supplied: boolean): string[] {
+  const missing: string[] = [];
+  if (!supplied) missing.push("what to do or decide");
+  if (!lines[0]?.recommendation) missing.push("recommendation");
+  if (!lines[0]?.reason) missing.push("reason");
+  if (!totalInstructionMinutes(lines)) missing.push("minutes");
+  if (!later) missing.push("what it frees");
+  if (!lines[0]?.link || !exactLink(lines[0].link)) missing.push("exact link");
+  return missing;
+}
+
 /** Checks instructions someone wrote: each a string, or { text, command?, link?, minutes?, check?, undo?, materials? } with an https link. */
 export function parseStepInstructions(value: unknown, what: string): StepInstruction[] {
   if (value !== undefined && value !== null && !Array.isArray(value)) throw new Error(`${what} instructions must be a list.`);
@@ -21,6 +72,9 @@ export function parseStepInstructions(value: unknown, what: string): StepInstruc
     if (typeof line === "string") return { text: text(line, label) };
     const entry = (line ?? {}) as Record<string, unknown>;
     const out: StepInstruction = { text: text(entry.text, label) };
+    for (const key of ["recommendation", "reason"] as const) {
+      if (typeof entry[key] === "string" && entry[key].trim()) out[key] = text(entry[key], `${label} ${key}`);
+    }
     const command = optText(entry.command, `${label} command`, 1000);
     const link = optText(entry.link, `${label} link`, 500);
     if (command) out.command = command;
@@ -117,10 +171,14 @@ function sameInstruction(a: StepInstruction, b: StepInstruction): boolean {
   return norm(a) === norm(b);
 }
 
-/** The rough minutes a set of instructions adds up to, or undefined when none says. */
+/** The subtotal of the parts with recorded estimates. */
 export function instructionMinutes(instructions: readonly StepInstruction[]): number | undefined {
-  const given = instructions.filter((line) => typeof line.minutes === "number");
-  return given.length > 0 ? given.reduce((sum, line) => sum + (line.minutes ?? 0), 0) : undefined;
+  return instructions.reduce((sum, line) => sum + (line.minutes ?? 0), 0) || undefined;
+}
+
+/** Only a complete set of estimates says how long the whole step takes. */
+export function totalInstructionMinutes(instructions: readonly StepInstruction[]): number | undefined {
+  return instructions.every((line) => line.minutes && line.minutes > 0) ? instructionMinutes(instructions) : undefined;
 }
 
 function text(value: unknown, what: string, max = 2000): string {

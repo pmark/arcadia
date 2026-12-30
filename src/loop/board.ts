@@ -18,7 +18,7 @@ import { goalMet, type StoreRelease } from "./appStore.js";
 import path from "node:path";
 import { addPlan, addTask, isPersona, requireTask } from "./model.js";
 import { inferPersona } from "./personas.js";
-import { keepMessages, MAX_INSTRUCTIONS, nextCheckedAt, parseStepInstructions, ticksAfterRewrite } from "./instructions.js";
+import { instructionMinutes, keepMessages, MAX_INSTRUCTIONS, nextCheckedAt, parseStepInstructions, ticksAfterRewrite, totalInstructionMinutes } from "./instructions.js";
 import { cleanAllowTools } from "./workers.js";
 import { readPriorJsonForReplacement, withFileLock, writeJsonAtomic } from "./store.js";
 import { cardTaskReady, trackBoardWaitContinuity } from "./waitContinuity.js";
@@ -72,6 +72,8 @@ export interface BoardStep {
    * that task's id. Marking the step done marks the task done; letting it go sets the task aside.
    */
   planTask?: string | null;
+  /** Already checked for recorded instruction details, including when there were none. */
+  preparedAt?: string;
   /** Set when the operator marks the step done by hand. */
   doneAt?: string | null;
   /** First confirmed manual completion of a standalone step. */
@@ -178,6 +180,9 @@ export function reviseStep(step: BoardStep, input: { title?: string; detail?: st
     step.checked = ticksAfterRewrite(earlier.instructions, instructions, step.checked ?? []);
     step.checkedAt = nextCheckedAt(step, now);
     step.instructions = instructions;
+    if (step.planTask && (step.minutes === undefined || step.minutes === instructionMinutes(earlier.instructions))) {
+      step.minutes = totalInstructionMinutes(instructions);
+    }
     followWait(step, earlier, now.toISOString());
   }
   return step;
@@ -259,6 +264,7 @@ export interface BoardTaskState {
 }
 
 export interface BoardStepView extends BoardStep {
+  frees?: string;
   selectionRevision?: string;
   task: BoardTaskState | null;
   wait?: Pick<import("./waitClock.js").WaitTiming, "elapsedMs" | "eligibleMs">;
@@ -487,6 +493,7 @@ export function mergeBoard(existing: BoardFile | null, incoming: BoardFile): { b
     if (step.kind === "you" && step.instructions && old.instructions?.length) kept.instructions = keepMessages(old.instructions, step.instructions);
     if (old.taskId && old.project === step.project) kept.taskId = old.taskId;
     if (old.planTask && old.project === step.project) kept.planTask = old.planTask;
+    if (kept.planTask && old.preparedAt) kept.preparedAt = old.preparedAt;
     if (old.doneAt) {
       kept.doneAt = old.doneAt;
       if (old.doneBy) kept.doneBy = old.doneBy;

@@ -2135,7 +2135,7 @@ export class LoopApi {
       this.wakeVerifiedBoard(board, reserved);
       const woke = board.steps.filter((step) => step.parked).length !== parked;
       const sync = applyOperatorSteps(board, [...projects.values()].filter((project) => !excluded.has(project.slug)), now, reserved);
-      return { changed: woke || sync.added.length > 0 || sync.closed.length > 0, result: undefined };
+      return { changed: woke || sync.added.length > 0 || sync.closed.length > 0 || sync.prepared.length > 0, result: undefined };
     };
   }
 
@@ -2165,6 +2165,17 @@ export class LoopApi {
     if (read.unknown) view.unavailable = FOCUS_UNAVAILABLE;
     for (const project of view.projects) if (damaged.has(project.slug)) project.registered = true;
     const steps = view.steps.filter((step) => step.kind === "you" && step.planTask && !step.doneAt);
+    // Project the same live successor as the brief. A renamed or withdrawn
+    // task must never linger in a prepared instruction.
+    for (const slug of new Set(steps.map((step) => step.project))) {
+      const project = projects.get(slug);
+      if (!project || damaged.has(slug)) continue;
+      const rows = steps.filter((step) => step.project === slug);
+      for (const stop of stoppedAtYou(project, rows)) {
+        const row = rows.find((step) => step.planTask === stop.taskId);
+        if (row && stop.waiting.next) row.frees = stop.waiting.next;
+      }
+    }
     if (!waits || steps.length === 0) return view;
     const snapshot = this.workSnapshot(steps.map((step) => step.project));
     const items = new Map(snapshot.projects.flatMap((project) => project.items.map((item) => [item.id, item] as const)));
@@ -2194,7 +2205,7 @@ export class LoopApi {
     return [...projects.values()].flatMap((project) => stoppedAtYou(project, board));
   }
 
-  syncOperatorSteps(projects = this.store.listProjectSlugs().map((slug) => this.store.requireProject(slug))): { added: string[]; closed: string[] } {
+  syncOperatorSteps(projects = this.store.listProjectSlugs().map((slug) => this.store.requireProject(slug))) {
     return syncOperatorSteps(this.store.stateDir, projects, this.clock());
   }
 
@@ -2204,10 +2215,13 @@ export class LoopApi {
    * Done lets the agent steps after it start.
    */
   markOperatorStep(slug: string, taskId: string, done: boolean): LoopTask {
+    // Undo also has to reopen its board row. Refuse before changing the task
+    // if the existing row cannot be checked.
+    if (!done && readWorkBoard(this.store.stateDir).unknown) throw new Error(FOCUS_UNAVAILABLE);
     const task = this.setOperatorTask(slug, taskId, done);
     // The board follows: a done step shows done there too.
-    this.syncOperatorSteps();
-    if (!done) this.reopenOperatorBoardStep(taskId);
+    const sync = this.syncOperatorSteps();
+    if (!done && !sync.unavailable) this.reopenOperatorBoardStep(taskId);
     return task;
   }
 
@@ -2814,8 +2828,8 @@ export class LoopApi {
       const next = nextReadyTaskIn(project, planId);
       if (!next) {
         // An operator step first in line goes on the Focus Board now, not at the next tick.
-        this.syncOperatorSteps();
-        return { plan, launch: null, note: nothingToStart(project, planId) };
+        const sync = this.syncOperatorSteps();
+        return { plan, launch: null, note: sync.unavailable ? `Approved. ${FOCUS_UNAVAILABLE}` : nothingToStart(project, planId) };
       }
       if (!deps) return { plan, launch: null, note: "Approved. Launching is off on this host, so the loop starts its steps when it is on." };
       const full = this.workerDeps(deps);

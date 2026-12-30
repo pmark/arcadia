@@ -23,7 +23,7 @@ import {
   type TaskSize,
   type WorkReport
 } from "./types.js";
-import { parseStepInstructions } from "./instructions.js";
+import { parseStepInstructions, prepareInstruction } from "./instructions.js";
 
 export function newId(prefix: string): string {
   return `${prefix}_${randomBytes(5).toString("hex")}`;
@@ -366,7 +366,7 @@ export interface NewTaskInput {
 export function operatorInstructions(value: unknown, title: string): StepInstruction[] {
   const instructions = parseStepInstructions(value, `"${title}"`);
   if (instructions.length === 0) throw new Error(`"${title}" is the operator's step; give it at least one instruction.`);
-  return instructions;
+  return instructions.map(prepareInstruction);
 }
 
 /** The operator's own step: no worker ever starts for it. */

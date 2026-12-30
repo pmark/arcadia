@@ -87,7 +87,6 @@ describe("arcadia loop save-plan: one write that saves and places a plan", () =>
       [mixedPlan(), { to: "somewhere" }, /Say where it goes: draft, queued, first, back-burner/],
       [{ ...mixedPlan(), outcome: "" }, { to: "draft" }, /needs an outcome/],
       [{ ...mixedPlan(), acceptance: undefined }, { to: "draft" }, /"Done when" checks/],
-      [{ ...mixedPlan(), steps: [{ title: "Sign it", owner: "operator" }] }, { to: "draft" }, /operator's step; give it at least one instruction/],
       [{ ...mixedPlan(), steps: [{ title: "Build it", acceptance: [] }] }, { to: "queued" }, /needs at least one acceptance criterion/]
     ];
     for (const [plan, place, reason] of refusals) {
@@ -95,6 +94,35 @@ describe("arcadia loop save-plan: one write that saves and places a plan", () =>
       expect(() => api.savePlan("ppn", { plan, place, operatorWords: WORDS })).toThrow(/^Nothing was saved\./);
     }
     expect(JSON.stringify(api.getProject("ppn"))).toBe(before);
+  });
+
+  it("reports missing details without refusing a save, guessing, or changing the completion test", () => {
+    const { api } = setup();
+    const step = { title: "Sign it", owner: "operator", acceptance: ["Signature recorded"] };
+    const saved = api.savePlan("ppn", { plan: { ...mixedPlan(), steps: [step] }, place: "queued", operatorWords: WORDS });
+    expect(saved.steps.operator[0].missing).toEqual(["what to do or decide", "recommendation", "reason", "minutes", "what it frees", "exact link"]);
+    expect(saved.reply.join(" ")).toContain("“Sign it” is missing");
+    expect(api.board().steps[0]).toMatchObject({ instructions: [{ text: "Sign it" }] });
+    expect(api.board().steps[0].frees).toBeUndefined();
+    expect(api.getProject("ppn").tasks[0]).toMatchObject({ acceptance: step.acceptance, status: "ready" });
+    expect(api.listCards({ project: "ppn" })).toHaveLength(0);
+  });
+
+  it("never gives the time of one part as the time for both", () => {
+    const { api } = setup();
+    const step = { title: "Sign it", owner: "operator", instructions: [{ text: "Read", minutes: 2, recommendation: "Use PDF" }, "Sign"] };
+    const saved = api.savePlan("ppn", { plan: { ...mixedPlan(), steps: [step] }, place: "queued", operatorWords: WORDS });
+    expect(saved.steps.operator[0].missing).toEqual(["reason", "minutes", "what it frees", "exact link"]);
+    expect(api.board().steps[0].minutes).toBeUndefined();
+  });
+
+  it("keeps recorded details when the opening instruction is missing", () => {
+    const { api } = setup();
+    const link = "https://example.org/print/order/2";
+    const step = { title: "Review the order", owner: "operator", instructions: [{ link, minutes: 3 }] };
+    const saved = api.savePlan("ppn", { plan: { ...mixedPlan(), steps: [step] }, place: "draft" });
+    expect(saved.steps.operator[0].missing).toEqual(["what to do or decide", "recommendation", "reason", "what it frees"]);
+    expect(api.getProject("ppn").tasks[0].instructions).toEqual([{ text: step.title, link, minutes: 3 }]);
   });
 
   it("3. queueing without the operator's own words saves a draft and says why", () => {
@@ -152,6 +180,7 @@ describe("arcadia loop save-plan: one write that saves and places a plan", () =>
       "  3. Check the PDFs look right (quinn)",
       "Your steps (1):",
       "  2. Sign the printer terms",
+      "  “Sign the printer terms” is missing recommendation, reason, minutes, exact link.",
       "Saved at Wed, Dec 16, 2026, 10:00 AM PST."
     ]);
   });
