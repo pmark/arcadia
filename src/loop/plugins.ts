@@ -231,8 +231,9 @@ const ENV_NAME = "[A-Za-z_][A-Za-z0-9_]*";
 const WHOLE_ENV = new RegExp(`^\\$\\{(${ENV_NAME})\\}$`);
 const BEARER_ENV = new RegExp(`^Bearer \\$\\{(${ENV_NAME})\\}$`);
 
-/** Names whose value should never sit in a plugin's files. */
-const SECRET_NAME = /token|secret|passw|credential|cookie|api[-_]?key|private[-_]?key|access[-_]?key/i;
+/** A value that should never sit in a plugin's files, told by its name. A number, or a path in the plugin's own folders, isn't one. */
+const SECRET_NAME = /(?:^|[-_])token$|secret|passw|credential|cookie|api[-_]?key|private[-_]?key|access[-_]?key/i;
+const looksSecret = (key: string, value: unknown): boolean => SECRET_NAME.test(key) && typeof value === "string" && !/^\d*$/.test(value) && !/^\$\{PLUGIN_(?:ROOT|DATA)\}/.test(value);
 
 function connectionsOf(id: string, dir: string, data: string, raw: Raw, allowed: unknown): PluginConnection[] {
   const servers = Object.entries(object(raw.mcpServers, "mcp.json's mcpServers"));
@@ -268,7 +269,7 @@ function connectionsOf(id: string, dir: string, data: string, raw: Raw, allowed:
         if (!/^[A-Za-z0-9-]{1,80}$/.test(header) || typeof item !== "string" || /[\r\n]/.test(item)) throw new Error(`${what} header ${header.slice(0, 80)} isn't valid.`);
         const bearer = header.toLowerCase() === "authorization" ? BEARER_ENV.exec(item) : null;
         const whole = WHOLE_ENV.exec(item);
-        if (!bearer && !whole && (SECRET_NAME.test(header) || header.toLowerCase() === "authorization")) throw new Error(`${what} header ${header} looks like a secret. Name an environment variable instead, as "${header.toLowerCase() === "authorization" ? "Bearer " : ""}\${NAME}".`);
+        if (!bearer && !whole && (looksSecret(header, item) || header.toLowerCase() === "authorization")) throw new Error(`${what} header ${header} looks like a secret. Name an environment variable instead, as "${header.toLowerCase() === "authorization" ? "Bearer " : ""}\${NAME}".`);
         if (bearer) bearerEnv = bearer[1];
         else if (whole) envHeaders[header] = whole[1];
         else headers[header] = filled(item, `${what} header ${header}`);
@@ -288,7 +289,7 @@ function connectionsOf(id: string, dir: string, data: string, raw: Raw, allowed:
         // Codex passes a variable on under its own name only, so both sides must agree.
         if (whole[1] !== key) throw new Error(`${what} env ${key} must read \${${key}}, the same name.`);
         envNames.push(key);
-      } else if (SECRET_NAME.test(key)) throw new Error(`${what} env ${key} looks like a secret. Write "\${${key}}" and set it where Arcadia runs.`);
+      } else if (looksSecret(key, item)) throw new Error(`${what} env ${key} looks like a secret. Write "\${${key}}" and set it where Arcadia runs.`);
       else env[key] = filled(item, `${what} env ${key}`);
     }
     return { ...base, transport: { kind: "program" as const, command, args: list(spec.args, `${what} args`, 60).map((arg) => filled(arg, `${what} args`)), env, envNames } };

@@ -68,7 +68,7 @@ export function PluginsPage() {
         <p className="t-small">Ways of working that are yours, kept apart from Arcadia itself.</p>
       </header>
       {!view ? (
-        <p className="panel" role={state === "error" ? "alert" : undefined}>{state === "error" ? (problem ?? "Couldn't read your plugins. Open this page again to retry.") : "This Arcadia is too old for plugins. Update it, then come back."}</p>
+        <p className="panel" role={state === "error" ? "alert" : undefined}>{state === "error" ? problem : "This Arcadia is too old for plugins. Update it, then come back."}</p>
       ) : (
         <>
           {starts.length > 0 && (

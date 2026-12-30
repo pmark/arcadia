@@ -116,7 +116,8 @@ export const DEFAULT_WORKER_ASK = [
   "Bash(*loop plugin add *)",
   "Bash(*loop plugin off *)",
   "Bash(*loop plugin remove *)",
-  "Bash(*loop plugin -*)"
+  "Bash(*loop plugin -*)",
+  "Bash(*loop -* plugin *)"
 ];
 
 /** A task's extra permissions, refusing anything that isn't a plain tool rule. */

@@ -285,11 +285,17 @@ describe("connections reach workers through each harness, and ask", () => {
     expect(judge(policy, "mcp__plugin_client_ways_TO_tracker__search", {})).toBe("ask");
     // pnpm is on every worker's allow list, but a worker can't turn a plugin on for itself.
     for (const change of ["on x", "add ~/x", "off x", "remove x", "-- on x"]) expect(judge(policy, "Bash", { command: `pnpm arcadia loop plugin ${change}` })).toBe("ask");
+    expect(judge(policy, "Bash", { command: "pnpm arcadia loop -- plugin on x" })).toBe("ask");
     expect(judge(policy, "Bash", { command: "pnpm arcadia loop plugin list" })).toBe("allow");
   });
 });
 
 describe("when this host's files are in trouble", () => {
+  it("settings that only sound secret are fine", () => {
+    const env = { MAX_TOKENS: "4096", TOKENIZER: "x", API_KEY_FILE: "${PLUGIN_DATA}/key", CREDENTIALS_FILE: "${PLUGIN_DATA}/c.json" };
+    expect(() => loadPlugin(pluginFolder({ mcp: { mcpServers: { a: { command: "node", env } } } }), "added", tempDir())).not.toThrow();
+  });
+
   it("a plugin whose data folder can't be made loses its connections, not the worker", () => {
     const h = host();
     turnedOn(h, connected());

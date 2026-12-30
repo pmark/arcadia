@@ -12,6 +12,8 @@ export interface PluginsClient {
   start(request: PluginStartRequest): Promise<PluginStarted>;
 }
 
+const UNREAD = "Couldn't read your plugins. Open this page again to retry.";
+
 export function httpPlugins(base = ""): PluginsClient {
   const post = async <T,>(path: string, body: unknown): Promise<T> => {
     const res = await fetch(`${base}${OPERATOR_API_PREFIX}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -21,10 +23,11 @@ export function httpPlugins(base = ""): PluginsClient {
   };
   return {
     async view() {
-      const res = await fetch(`${base}${OPERATOR_API_PREFIX}${PLUGINS_PATH}`);
+      const res = await fetch(`${base}${OPERATOR_API_PREFIX}${PLUGINS_PATH}`).catch(() => null);
+      if (!res) throw new Error(UNREAD);
       if (res.status === 404 || res.status === 503) return null;
       const json = (await res.json().catch(() => ({}))) as PluginsView & { message?: string };
-      if (!res.ok) throw new Error(json.message ?? res.statusText);
+      if (!res.ok) throw new Error(json.message || UNREAD);
       return json;
     },
     change: (change) => post(PLUGINS_PATH, change),
@@ -34,12 +37,12 @@ export function httpPlugins(base = ""): PluginsClient {
 
 let fixture: PluginsClient | null = null;
 
-export function usePlugins(): { view: PluginsView | null; state: "reading" | "ready" | "off" | "error"; problem: string | null; change: (change: PluginChange) => Promise<PluginsView>; start: PluginsClient["start"] } {
+export function usePlugins(): { view: PluginsView | null; state: "reading" | "ready" | "off" | "error"; problem: string; change: (change: PluginChange) => Promise<PluginsView>; start: PluginsClient["start"] } {
   const overHttp = useOverHttp();
   const client = useRef<PluginsClient>(overHttp ? httpPlugins() : (fixture ??= createFixturePlugins()));
   const [view, setView] = useState<PluginsView | null>(null);
   const [state, setState] = useState<"reading" | "ready" | "off" | "error">("reading");
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState(UNREAD);
   useEffect(() => {
     let live = true;
     client.current.view().then(
@@ -50,7 +53,7 @@ export function usePlugins(): { view: PluginsView | null; state: "reading" | "re
       },
       (error: unknown) => {
         if (!live) return;
-        setProblem(error instanceof Error ? error.message : null);
+        if (error instanceof Error && error.message) setProblem(error.message);
         setState("error");
       }
     );
