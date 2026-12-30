@@ -367,8 +367,15 @@ describe("the guard's reading of names", () => {
     }
     expect(patch("\u200b*** Update File: /s/plugins-on.json")).toBe("ask");
     expect(patch("+*** Update File: /s/plugins-on.json", "*** Update File: b.ts", " A line about `*** Add File: x`")).toBe("allow");
+    expect(judge(policy, "apply_patch", { command: "apply_patch <<'E'\n*** Begin Patch\n*** Add File: x\n+a\n*** End Patch\nE" }, "/work")).toBe("allow");
+    // A link is looked up by its name as written, spaces and all.
+    const dir = tempDir();
+    for (const name of [" one", "two\ufeff"]) {
+      symlinkSync("/s/plugins-on.json", path.join(dir, name));
+      expect(judge(policy, "apply_patch", { command: `*** Begin Patch\n*** Add File: ${name}\n+{}\n*** End Patch` }, dir), JSON.stringify(name)).toBe("deny");
+    }
     // No file it can read, or a patch run from another folder: the operator decides.
-    for (const input of [{ cmd: "*** Begin Patch\n*** Add File: /s/plugins-on.json\n+{}\n*** End Patch" }, { command: "garbage" }, {}, { command: "cd /s && apply_patch <<'E'\n*** Begin Patch\n*** Add File: x\n+a\n*** End Patch\nE" }]) expect(judge(policy, "apply_patch", input, "/work")).toBe("ask");
+    for (const input of [{ cmd: "*** Begin Patch\n*** Add File: /s/plugins-on.json\n+{}\n*** End Patch" }, { command: "garbage" }, {}, { command: "env -C /s apply_patch <<'E'\n*** Begin Patch\n*** Add File: x\n+a\n*** End Patch\nE" }, { command: "cd /s && apply_patch <<'E'\n*** Begin Patch\n*** Add File: x\n+a\n*** End Patch\nE" }]) expect(judge(policy, "apply_patch", input, "/work")).toBe("ask");
   });
 });
 

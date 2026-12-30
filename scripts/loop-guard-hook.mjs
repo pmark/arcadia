@@ -220,17 +220,23 @@ function leadsTo(file) {
 
 /** A patch's lines without the white space around them, which Codex drops too (a wider set than trim() knows). */
 const patchText = (input) => [input?.input, input?.patch, input?.command].flat().filter((item) => typeof item === "string").join("\n");
-const patchLines = (input) => patchText(input).split("\n").map((line) => line.replace(/^[\s\p{White_Space}]+|[\s\p{White_Space}]+$/gu, ""));
+const patchLines = (input) => patchText(input).split("\n").map((line) => line.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, ""));
 const PATCH_FILE = /^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/su;
-const patchFiles = (input) => patchLines(input).flatMap((line) => PATCH_FILE.exec(line)?.[1].replace(/^[\s\p{White_Space}]+/u, "") ?? []);
+/** Each name as written, which is what Codex opens, and without white space around it. */
+const patchFiles = (input) => patchLines(input).flatMap((line) => {
+  const name = PATCH_FILE.exec(line)?.[1];
+  return name ? [name, name.trim()] : [];
+});
 
 /**
  * True when this guard can't be sure which files a patch names: none was read, a line is nearly a file line (only
- * marks no one sees, or odd spacing, set it apart), or the patch runs from another folder.
+ * marks no one sees, or odd spacing, set it apart), or a
+ * shell line around it could run it from another folder.
  */
 function unsurePatch(input) {
+  const [before, ...more] = patchText(input).split("*** Begin Patch");
   const nearly = (line) => /^[^\p{L}\p{N}\p{P}\p{S}]*\*\*\* *(?:(?:Add|Update|Delete) +File|Move +to) *:/iu.test(line) && !PATCH_FILE.test(line);
-  return patchFiles(input).length === 0 || patchLines(input).some(nearly) || /(?:^|[\s;&|(])(?:cd|pushd)\s/.test(patchText(input).split("*** Begin Patch")[0]);
+  return patchFiles(input).length === 0 || patchLines(input).some(nearly) || !/^\s*(?:(?:apply_patch|applypatch)\s*(?:<<-?\s*['"]?\w+['"]?\s*)?)?$/.test(before) || more.length > 1;
 }
 
 /** The files an edit names, as given and where links lead: Claude Code's file_path, or the file lines of a Codex patch. */
