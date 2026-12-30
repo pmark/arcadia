@@ -75,7 +75,10 @@ import {
   type DirectSessionsView,
   type SessionAgent,
   type SessionLink,
-  type YourStep
+  type YourStep,
+  type AsideReceipt,
+  type AsideReason,
+  type AsideScope
 } from "../src/contract/operator.ts";
 import { projectHealth } from "../src/design/status.ts";
 import { needsYouCount, needsYouNow, stepsNeedingYou } from "../src/design/attention.ts";
@@ -178,6 +181,10 @@ export interface LoopApiLike {
   board?(): Omit<Board, "launch" | "refresh" | "refreshedAt" | "refreshError"> & { refreshedAt?: string | null; refreshError?: string | null };
   boardSteps?(): Omit<BoardStep, never>[];
   markBoardStep?(code: string, patch: StepPatch): unknown;
+  /** Setting aside a group of the operator's steps (src/loop/setAside.ts). Optional, so an older loop still serves the rest. */
+  setAsideSteps?(input: { project: string; scope: AsideScope; reason: AsideReason; why?: string }): AsideReceipt;
+  bringBackSteps?(key: string): AsideReceipt;
+  answerAsideAsk?(key: string, answer: "set-aside" | "keep"): AsideReceipt;
   /** Board projects' set-up (src/loop/setUpBoard.ts). Optional, so an older loop still serves the rest. */
   setUpBoardProject?(slug: string, folder?: string | null): ProjectSetUp;
   autoSetUpBoard?(): unknown;
@@ -1040,6 +1047,22 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         if (!api.markBoardStep) throw new OperatorError("unavailable", "This loop has no Focus Board.");
         guard(() => api.markBoardStep!(code, patch));
         return stepOf(code);
+      }),
+
+    setAsideSteps: (input) =>
+      Promise.resolve().then(() => {
+        if (!api.setAsideSteps) throw new OperatorError("unavailable", "This loop can't set steps aside; update the Arcadia checkout.");
+        return guard(() => api.setAsideSteps!(input));
+      }),
+    bringBackSteps: (key) =>
+      Promise.resolve().then(() => {
+        if (!api.bringBackSteps) throw new OperatorError("unavailable", "This loop can't bring set-aside steps back; update the Arcadia checkout.");
+        return guard(() => api.bringBackSteps!(key));
+      }),
+    answerAsideAsk: (key, answer) =>
+      Promise.resolve().then(() => {
+        if (!api.answerAsideAsk) throw new OperatorError("unavailable", "This loop can't answer that question; update the Arcadia checkout.");
+        return guard(() => api.answerAsideAsk!(key, answer));
       }),
 
     reviseStep: (code, revision) =>

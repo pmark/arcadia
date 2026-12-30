@@ -38,6 +38,7 @@ import { useHandoff } from "../client/handoff.ts";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { cantDoNow, deferralPatch, keepsSentence } from "../design/cantDoNow.ts";
 import { PassingIdea } from "../components/PassingIdea.tsx";
+import { HandledElsewhere } from "../components/SetAside.tsx";
 import { OpenStepRecord } from "./WorkingRecord.tsx";
 import { httpProjectSite } from "../client/projectSite.ts";
 import type { ProjectSiteView } from "../contract/projectSite.ts";
@@ -456,6 +457,8 @@ function Instructions({ step, board, ask, canAsk, mark, inline, disabled }: { st
       {prepared && <Reworded step={step} busy={busy} onRestore={() => void run((s) => mark(s, { restoreWording: true }))} />}
 
       {!inline && !step.doneAt && board && <Preparation step={step} board={board} />}
+
+      {!step.doneAt && board && <HandledElsewhere step={step} board={board} />}
 
       {!step.doneAt && <HelpOverTime help={step.help} />}
 

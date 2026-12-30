@@ -255,6 +255,9 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
     launchStep: (code, expectedRevision, requestKey) =>
       call("launchStep", { code }, {}, expectedRevision || requestKey ? { ...(expectedRevision ? { expectedRevision } : {}), ...(requestKey ? { requestKey } : {}) } : undefined),
     markStep: (code, patch) => call("markStep", { code }, {}, patch),
+    setAsideSteps: (input) => call("setAsideSteps", {}, {}, input),
+    bringBackSteps: (key) => call("bringBackSteps", {}, {}, { key }),
+    answerAsideAsk: (key, answer) => call("answerAsideAsk", {}, {}, { key, answer }),
     setUpProject: (slug, folder) => call("setUpProject", { slug }, {}, { folder: folder ?? null }),
     artifactUrl: (cardId, file) => `${base}${artifactPath(cardId, file)}`,
     taskSession: (slug, id, attempt) => call("taskSession", { slug, id }, { attempt }),

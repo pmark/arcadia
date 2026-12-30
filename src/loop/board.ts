@@ -14,6 +14,7 @@ import { notYours, type NotYours } from "./notYours.js";
 import { existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { followWait, type BoardCameBack, type BoardParked } from "./backBurner.js";
+import { asideAsks, asideGroups, parkedPlanGroups, type AsideAnswer, type AsideAsk, type AsideGroup } from "./setAside.js";
 import { goalMet, type StoreRelease } from "./appStore.js";
 import path from "node:path";
 import { addPlan, addTask, isPersona, requireTask } from "./model.js";
@@ -248,6 +249,8 @@ export interface BoardFile {
   refreshedAt?: string | null;
   /** The last refresh's trouble, if any (e.g. gh isn't signed in). */
   refreshError?: string | null;
+  /** The operator's answers to Arcadia's "still yours to do?" questions (setAside.ts), so each is asked once. */
+  asideAnswers?: AsideAnswer[];
 }
 
 /** A launched task, as the board shows it. */
@@ -295,6 +298,10 @@ export interface BoardView {
   steps: BoardStepView[];
   /** The loop's OFF switch: when set, nothing new starts, hand launches included. */
   killed: boolean;
+  /** Groups of the operator's steps set aside, kept off `steps`, each with its one line and one tap back (setAside.ts). */
+  asides?: AsideGroup[];
+  /** Groups Arcadia suspects are out of date: asked once each, nothing removed until answered (setAside.ts). */
+  asideAsks?: AsideAsk[];
 }
 
 export function boardFile(stateDir: string): string {
@@ -542,6 +549,8 @@ export function mergeBoard(existing: BoardFile | null, incoming: BoardFile): { b
   const board: BoardFile = { ...incoming, projects, steps };
   if (existing?.refreshedAt) board.refreshedAt = existing.refreshedAt;
   if (existing?.refreshError) board.refreshError = existing.refreshError;
+  // The operator's answers are theirs, not the board file's.
+  if (existing?.asideAnswers?.length) board.asideAnswers = existing.asideAnswers;
   return { board, report };
 }
 
@@ -584,6 +593,12 @@ export function boardView(board: BoardFile | null, projectOf: (slug: string) => 
     if (!cache.has(slug)) cache.set(slug, projectOf(slug));
     return cache.get(slug) ?? null;
   };
+  const all = board?.steps ?? [];
+  // Steps set aside with their group leave the list; they are kept, and listed by group with the way back (setAside.ts).
+  const known = [...new Set(all.map((step) => step.project))].map(project).filter((entry): entry is LoopProject => entry !== null);
+  // A plan parked on the Plans page takes its operator steps with it: the same one line, and Bring back brings the plan back.
+  const asides = [...asideGroups(all), ...known.flatMap((entry) => parkedPlanGroups(all, entry))];
+  const asks = asideAsks(all, known, board?.asideAnswers ?? []);
   return {
     title: board?.title ?? "Focus Board",
     asOf: board?.asOf ?? null,
@@ -594,11 +609,14 @@ export function boardView(board: BoardFile | null, projectOf: (slug: string) => 
       const met = goalMet(item.goal ?? "", item.appStore, item.title);
       return { ...item, registered: project(item.slug) !== null, ...(met ? { goalMet: met } : {}) };
     }),
-    steps: (board?.steps ?? [])
+    steps: all
       // An operator step of a plan on the back burner leaves Focus with its plan until the plan comes back (planBurner.ts).
       .filter((step) => !(step.planTask && planParkedFor(project(step.project), step.planTask)))
+      .filter((step) => !step.parked?.aside)
       .map((step) => ({ ...step, task: step.taskId ? taskState(project(step.project)?.tasks.find((task) => task.id === step.taskId)) : null })),
-    killed
+    killed,
+    ...(asides.length ? { asides } : {}),
+    ...(asks.length ? { asideAsks: asks } : {})
   };
 }
 

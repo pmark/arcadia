@@ -182,6 +182,7 @@ export function updateWorkBoard<T>(
       stored.projects.push(...board.projects.slice(projects));
       stored.refreshedAt = board.refreshedAt;
       stored.refreshError = board.refreshError;
+      if (board.asideAnswers) stored.asideAnswers = board.asideAnswers;
       stored.updatedAt = now.toISOString();
       writeJsonAtomic(file, stored);
     }

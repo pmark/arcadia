@@ -862,6 +862,20 @@ export interface Board {
   launch: { on: boolean; reason: string | null };
   /** Steps arrive prepared (ARCADIA_PREPARED_STEPS=1): messages to share and wording to put back. Off or absent: neither shows. */
   preparedSteps?: boolean;
+  /** Groups of the operator's steps set aside, off `steps` and kept, each with its one line (src/loop/setAside.ts). Absent when none, and from older hosts. */
+  asides?: AsideGroup[];
+  /** Groups Arcadia suspects are out of date: one question each, nothing removed until answered. Absent when none. */
+  asideAsks?: AsideAsk[];
+}
+
+export type { AsideAsk, AsideGroup, AsideReason, AsideScope } from "../../../../src/loop/setAside.ts";
+import type { AsideAsk, AsideGroup, AsideReason, AsideScope } from "../../../../src/loop/setAside.ts";
+
+/** What setAsideSteps, bringBackSteps and answerAsideAsk did: the group and its one line. */
+export interface AsideReceipt {
+  key: string;
+  codes: string[];
+  line: string;
 }
 
 /* ---------- App-owned shapes (not in the loop) ---------- */
@@ -1649,6 +1663,15 @@ export interface OperatorSource {
   setUpProject(slug: string, folder?: string | null): Promise<ProjectSetUp>;
   /** Ticks a "you" step's instructions, or marks any step done or not done. */
   markStep(code: string, patch: StepPatch): Promise<BoardStep>;
+  /**
+   * Sets aside the operator's waiting steps of a plan, launch or project together: kept, never done
+   * or deleted, and nothing after them starts. Absent from older hosts.
+   */
+  setAsideSteps?(input: { project: string; scope: AsideScope; reason: AsideReason; why?: string }): Promise<AsideReceipt>;
+  /** Brings a set-aside group back onto the list in one tap. */
+  bringBackSteps?(key: string): Promise<AsideReceipt>;
+  /** Answers Arcadia's one question about a group it suspects is out of date. */
+  answerAsideAsk?(key: string, answer: "set-aside" | "keep"): Promise<AsideReceipt>;
   /**
    * Server side only, for the coordinator: rewrites a board step's words
    * (title, detail, instructions), keeping the earlier version on the step so
