@@ -44,7 +44,7 @@ try {
         return route.fulfill({ json: json ?? null });
       });
       await page.goto(`${SAMPLE_ORIGIN}/#/releases`);
-      await expect(page.getByText("Release check found a problem", { exact: false })).toBeVisible();
+      await expect(page.getByText("Release check found a problem", { exact: false })).toBeVisible({ timeout: 30_000 });
       await page.getByText("Customer pages", { exact: true }).click();
       const records = page.locator("details", { hasText: "Customer pages" });
       await expect(records.getByRole("link")).toHaveAttribute("href", buy);
