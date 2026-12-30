@@ -121,8 +121,9 @@ Removing keeps the folder in `.removed`.
 ## What keeps it safe, and what doesn't
 
 - Only the operator turns one on. No coordinator verb does, and a worker that
-  runs the command asks first. That rule reads the command as typed, so it stops
-  a mistake, not a program set on getting round it.
+  runs the command, or a command naming the app's plugins address, asks first.
+  That rule reads the command as typed, so it stops a mistake, not a program set
+  on getting round it: workers run as the operator.
 - Turning on records a fingerprint of every file. If a file changes later,
   Arcadia stops using the plugin and says so until the operator turns it on again.
 - A plugin holds no authority. Arcadia's own rules win over anything it says, and

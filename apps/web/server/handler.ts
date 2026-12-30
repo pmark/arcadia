@@ -307,7 +307,9 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
           }
         }
         if (req.method !== "POST") return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
-        // The operator's own press in the app: a page always sends its Origin (crossSite has checked it is this one).
+        // The operator's own press in the app: a page always sends its Origin (crossSite has checked it is this one). A program
+        // on this computer could send one too, as on every route here, so a worker's command naming this address asks first
+        // (DEFAULT_WORKER_ASK in src/loop/harness/policy.ts).
         if (!req.headers.origin) return send(res, 403, { error: "forbidden", message: "Change plugins from the Plugins page, or with arcadia loop plugin in your terminal." });
         const body = await readJson(req);
         const input = path === PLUGINS_PATH ? checkPluginChange(body) : checkPluginStart(body);

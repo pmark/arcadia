@@ -99,8 +99,15 @@ export const claudeHarness: HarnessAdapter = {
     } catch {
       // Couldn't set up asking: the worker still runs, and is refused quietly as before.
     }
-    const connections = context.connections ?? [];
-    if (connections.length > 0) extra = withConnections(context.runDir, extra, connections);
+    let connections = context.connections ?? [];
+    if (connections.length > 0) {
+      try {
+        extra = withConnections(context.runDir, extra, connections);
+      } catch (error) {
+        connections = []; // the worker runs without them rather than not at all
+        console.warn(`[arcadia] plugin connections left out: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
     let alsoDeny: readonly string[] = [];
     let notes = false;
     try {

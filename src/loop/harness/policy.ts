@@ -117,7 +117,9 @@ export const DEFAULT_WORKER_ASK = [
   "Bash(*loop plugin off *)",
   "Bash(*loop plugin remove *)",
   "Bash(*loop plugin -*)",
-  "Bash(*loop -* plugin *)"
+  "Bash(*loop -* plugin *)",
+  // The same change through the app's own address, however the command sends it (node and pnpm are allowed above).
+  "Bash(*/api/v1/plugins*)"
 ];
 
 /** A task's extra permissions, refusing anything that isn't a plain tool rule. */

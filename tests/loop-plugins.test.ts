@@ -270,6 +270,15 @@ describe("connections reach workers through each harness, and ask", () => {
     expect(Object.keys(JSON.parse(readFileSync(path.join(context.runDir, "mcp.json"), "utf8")).mcpServers)).toHaveLength(2);
   });
 
+  it("Claude Code starts without the connections when its config can't be written", () => {
+    const context = launchContext(host());
+    mkdirSync(path.join(context.runDir, "mcp.json"));
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { argv } = claudeHarness.launch({ ...context, env: { ...context.env, ARCADIA_WORKER_ASKS: "0" } });
+    warned.mockRestore();
+    expect(argv.join(" ")).not.toContain("mcp__plugin_");
+  });
+
   it("Codex: the same servers as config, and the guard asks for every tool the plugin didn't name", () => {
     const context = launchContext(host());
     const { argv } = codexHarness.launch({ ...context, env: { ...context.env, CRM_TOKEN: "s3cret" } });
@@ -287,6 +296,8 @@ describe("connections reach workers through each harness, and ask", () => {
     for (const change of ["on x", "add ~/x", "off x", "remove x", "-- on x"]) expect(judge(policy, "Bash", { command: `pnpm arcadia loop plugin ${change}` })).toBe("ask");
     expect(judge(policy, "Bash", { command: "pnpm arcadia loop -- plugin on x" })).toBe("ask");
     expect(judge(policy, "Bash", { command: "pnpm arcadia loop plugin list" })).toBe("allow");
+    // Nor through the app, where an Origin header can be made up.
+    for (const program of ["curl -d @x", "node -e \"fetch('", "node send.mjs"]) expect(judge(policy, "Bash", { command: `${program} http://127.0.0.1:3031/api/v1/plugins` })).toBe("ask");
   });
 });
 

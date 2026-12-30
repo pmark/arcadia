@@ -515,8 +515,9 @@ export function registerLoopCommands(program: Command): void {
     print(options, plugins, () => plugins.length === 0 ? ["No plugins."] : plugins.map(pluginLine));
   })());
   common(plugin.command("add <folder>").description("Copy a plugin folder in; it stays off until you turn it on")).action((folder: string, options: Opts) => run(() => {
-    const plugins = api(options).changePlugin({ op: "add", folder: folder.startsWith("~") ? folder : path.resolve(folder) });
-    print(options, plugins, () => ["Added, and off.", ...plugins.filter((item) => item.source === "added").map(pluginLine)]);
+    const from = folder.startsWith("~") ? folder : path.resolve(folder);
+    const plugins = api(options).changePlugin({ op: "add", folder: from });
+    print(options, plugins, () => ["Added, and off until you turn it on.", ...plugins.filter((item) => item.source === "added" && item.state === "off").map(pluginLine)]);
   })());
   common(plugin.command("on <id>").description("Turn a plugin on, after showing what it adds").option("--project <slug...>", "only for these projects")).action((id: string, options: Opts & { project?: string[] }) => run(() => {
     const loopApi = api(options);
