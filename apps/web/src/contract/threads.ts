@@ -6,6 +6,7 @@
  * kept per operator in threads.jsonl, so a seen mark made on the phone is seen
  * on the big screen too.
  */
+import { generatedCode, withoutCode } from "../design/titles.ts";
 import { OperatorError, isOpenCard, type About, type BoardStep, type ConversationMessage, type DecisionCard, type LoopTask, type PersonaId } from "./operator.ts";
 
 /** card:<id>, task:<id>, step:<CODE> or topic:<id>. */
@@ -259,12 +260,13 @@ const clip = (text: string, max = 140) => (text.length > max ? `${text.slice(0, 
 function titleOf(about: About, ctx: ThreadContext): string {
   switch (about.kind) {
     case "card":
-      return ctx.cards.find((c) => c.id === about.id)?.title.replace(KIND_PREFIX, "").trim() || "A card";
+      return withoutCode(ctx.cards.find((c) => c.id === about.id)?.title.replace(KIND_PREFIX, "").trim() ?? "") || "A card";
     case "task":
-      return ctx.tasks.find((t) => t.id === about.id)?.title ?? "A task";
+      return withoutCode(ctx.tasks.find((t) => t.id === about.id)?.title ?? "") || "A task";
     case "step": {
       const step = ctx.steps?.find((s) => s.code.toUpperCase() === about.code);
-      return step ? `${step.code}: ${step.title}` : about.code;
+      // A generated deploy code never leads a title (design/titles.ts); a hand-written one stays.
+      return step ? (generatedCode(step.code) ? withoutCode(step.title) : `${step.code}: ${withoutCode(step.title)}`) : about.code;
     }
     case "topic":
       return ctx.marks.topics.get(threadKey(about))?.title ?? (about.id === GENERAL_TOPIC ? "General" : about.id);

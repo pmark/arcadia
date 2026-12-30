@@ -44,7 +44,7 @@ export function ActiveWork({ projects, people, single = false, waiting: asks = 0
     >
       <summary>
         <strong>Active work</strong>
-        <span className="t-small work-counts"> {[running && `${running} running`, stuck && `${stuck} stuck`, waiting && `${waiting} awaiting merge`].filter(Boolean).join(" · ")}</span>
+        <span className="t-small work-counts"> {[running && `${running} working`, stuck && `${stuck} stuck`, waiting && `${waiting} awaiting merge`].filter(Boolean).join(" · ")}</span>
         {/* On a phone the words give way to a glyph and a count each, so the row stays one line; the words stay for listeners. */}
         <span className="t-small work-glyphs" aria-hidden="true">
           {([["working", running], ["stuck", stuck], ["review", waiting]] as const).filter(([, n]) => n > 0).map(([state, n]) => (

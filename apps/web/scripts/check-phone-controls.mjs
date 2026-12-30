@@ -3,7 +3,7 @@
  * what jsdom can't: layout (#3631). Build first, then run from the repo root:
  *
  *   pnpm --filter arcadia-web build
- *   node apps/web/scripts/check-phone-controls.mjs [floating|targets|contrast|all]
+ *   node apps/web/scripts/check-phone-controls.mjs [floating|forms|targets|contrast|all]
  *
  * floating  Every choice, explanation, evidence and Undo of a question on the
  *           page is unobstructed by the floating merge button and companion:
@@ -11,6 +11,10 @@
  *           390×844, 1280×780 and a short 360×480 visual viewport. A tap at
  *           each one's visible centre lands on it, and Tab focus is never under
  *           the sticky header or the corner row.
+ * forms     Scrolled to the end of a page with a form (a Project's Site and
+ *           Settings, Settings, New project), no floating control, the
+ *           catch-up's "Just <project>" included, is drawn over the page's
+ *           own buttons and fields, at 390×844, 360×780 and 1280×780.
  * targets   Nothing tappable in the shell is under 44×44 (inline links in
  *           running text excepted), at 360 and 390 with long titles.
  * contrast  Words on the sky (Pair, Settings) read at 4.5:1 or better, light
@@ -198,6 +202,63 @@ async function floating(browser) {
     }
 }
 
+/* ---------- forms ---------- */
+
+/** In the page, scrolled to its end: each of the page's own buttons a floating control is drawn over. */
+function underFloating() {
+  const FLOATING = ".merge-fab[data-shown]:not([hidden]), .companion-fab, .catchup-fab, .catchup-narrow";
+  const floats = [...document.querySelectorAll(FLOATING)].map((el) => ({ name: el.className.split(" ")[0], r: el.getBoundingClientRect() })).filter((f) => f.r.width > 0);
+  const out = { checked: 0, covered: [] };
+  // What shows of an element: its box cut by every ancestor that clips (a pane that scrolls inside the room).
+  const shown = (el) => {
+    let { left, top, right, bottom } = el.getBoundingClientRect();
+    for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+      if (getComputedStyle(a).overflow === "visible") continue;
+      const c = a.getBoundingClientRect();
+      left = Math.max(left, c.left); top = Math.max(top, c.top); right = Math.min(right, c.right); bottom = Math.min(bottom, c.bottom);
+    }
+    return { left, top, right, bottom, width: right - left, height: bottom - top };
+  };
+  // The panels count too: a form's buttons sit inside one, and a pill over its edge hides the line below them.
+  for (const el of document.querySelectorAll(".main button, .main .btn, .main input, .main select, .main textarea, .main .panel")) {
+    if (el.closest(".sr-only, [hidden], [inert], .catchup")) continue;
+    const r = shown(el);
+    if (r.width < 1 || r.height < 1 || r.bottom <= 0 || r.top >= innerHeight) continue;
+    out.checked++;
+    for (const f of floats)
+      if (f.r.left < r.right && f.r.right > r.left && f.r.top < r.bottom && f.r.bottom > r.top)
+        out.covered.push(`${el.tagName.toLowerCase()}${el.classList.contains("panel") ? ".panel" : ""} "${(el.getAttribute("aria-label") || el.textContent || el.getAttribute("name") || "").trim().slice(0, 40)}" under ${f.name}`);
+  }
+  return out;
+}
+
+/**
+ * A form's own buttons at the end of the page (issue 3991): scrolled to the
+ * bottom, no floating control (merge button, companion, Catch me up and its
+ * "Just <project>") is drawn over any of them. The Site view's set-up form
+ * ends a Project's page, and the catch-up's second button stands above its first.
+ */
+async function forms(browser) {
+  console.log("\nforms: the page's last buttons stay clear of every floating button");
+  const views = ["#/p/arcadia/site", "#/p/ppn/site", "#/p/arcadia/settings", "#/settings", "#/new"];
+  const sizes = SIZES ?? [{ width: 390, height: 844 }, { width: 360, height: 780 }, { width: 1280, height: 780 }];
+  for (const size of sizes)
+    for (const hash of views) {
+      const { context, page } = await open(browser, { ...size, hash });
+      // The window and every pane that scrolls inside it, each to its end.
+      await page.evaluate(() => {
+        window.scrollTo(0, document.documentElement.scrollHeight);
+        for (const el of document.querySelectorAll(".main *")) if (el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY)) el.scrollTop = el.scrollHeight;
+      });
+      await page.waitForTimeout(300);
+      const r = await page.evaluate(underFloating);
+      await shot(page, `forms-${size.width}x${size.height}-${hash.replace(/\W+/g, "-")}`);
+      for (const line of r.covered) fail(`${hash} ${size.width}×${size.height} at the bottom: ${line}`);
+      console.log(`  ok? ${r.covered.length === 0 ? "yes" : "NO "} ${hash} ${size.width}×${size.height}: ${r.checked} controls in view checked`);
+      await context.close();
+    }
+}
+
 /* ---------- targets ---------- */
 
 async function targets(browser) {
@@ -306,6 +367,7 @@ const which = process.argv[2] ?? "all";
 const browser = await launchCheckBrowser();
 try {
   if (which === "floating" || which === "all") await floating(browser);
+  if (which === "forms" || which === "all") await forms(browser);
   if (which === "targets" || which === "all") await targets(browser);
   if (which === "contrast" || which === "all") await contrast(browser);
 } finally {

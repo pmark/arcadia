@@ -58,6 +58,7 @@ import { BackButton } from "./components/BackButton.tsx";
 import { UpdateButton, UpdateStatus, updateLabel } from "./components/UpdateButton.tsx";
 import { useAppUpdate, useUpdating } from "./client/appUpdate.ts";
 import { needsYouCount, portfolioSteps } from "./design/attention.ts";
+import { workingNow } from "./design/activeTasks.ts";
 import { STATUS_WORD } from "./design/status.ts";
 import { useProtectedFocus } from "./client/protectedFocus.ts";
 import { FocusReturn, PassiveFocus, ProtectedFocus } from "./views/ProtectedFocus.tsx";
@@ -466,7 +467,8 @@ function MoreMenu({ labs, update, places = false, pairPhone = false, onOffDuty }
   const weather = useRead("weather", (s) => s.weather());
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const w = weather.data;
-  const working = (portfolio.data?.projects ?? []).reduce((n, p) => n + (p.paused ? 0 : (p.counts.running ?? 0)), 0);
+  // The one "working" number (design/activeTasks.ts workingNow), the same as Focus and Active work say.
+  const { working } = workingNow(portfolio.data?.projects ?? []);
   // Health the operator should notice even with the menu shut: a failure or a block marks the button.
   const alarm = w && (w.health === "failed" || w.health === "blocked") ? w.health : null;
   return (

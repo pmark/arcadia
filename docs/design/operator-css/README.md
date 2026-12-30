@@ -206,6 +206,14 @@ safe to separate.
   .catchup-fab` (6754, max-width 40rem) folds Catch me up to its mark when the
   merge button shows. vision.css then moves `.catchup` into the flow on the
   Vision page at 48rem (`.shell:has(.vision-page) > .catchup`).
+- **Catch me up's second button raises the corner row** (530, issue 3991). Inside a
+  Project the catch-up stands two buttons tall ("Just <project>" above it), so
+  `html:has(.shell > .catchup .catchup-narrow)` redefines `--corner-row` to clear
+  both and `.shell:has(> .catchup .catchup-narrow) .main` raises the page's bottom
+  padding to match. Every reader of `--corner-row` (the corner strip, scroll
+  padding, the caption dock, the room textarea) follows. The phone-controls
+  `forms` check proves no floating button covers a form's buttons at the end of
+  the page at 390 and 360 pixels.
 - **Corner geometry.** `--corner-right`, `--corner-bottom`, `--corner-button` and
   `--corner-row` are defined once in the Companion section (2384, with a 700px
   override at 2391). Readers: `.merge-fab`, `.caption-dock`, `.jump-end-page`,

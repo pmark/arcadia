@@ -1,10 +1,11 @@
 import { useRead } from "../client/data.tsx";
 import { href } from "../client/router.ts";
-import type { DecisionCard, RankedWork, WorkPriority } from "../contract/operator.ts";
+import { isAskCard, type DecisionCard, type RankedWork, type WorkPriority } from "../contract/operator.ts";
 import { needsYouNow } from "../design/attention.ts";
+import { withoutCodes } from "../design/titles.ts";
 
 export function useWorkPriority() {
-  return useRead("work-priority", (source) => source.workPriority?.() ?? Promise.resolve(null));
+  return useRead("work-priority", async (source) => withoutCodes(await (source.workPriority?.() ?? Promise.resolve(null))));
 }
 
 export function priorityHref({ target, project }: RankedWork): string {
@@ -19,17 +20,23 @@ export function projectPriority(priority: WorkPriority, slug: string) {
   return { here, elsewhere };
 }
 
+/**
+ * The open cards in the shared order, and the loop cards it holds back (not
+ * ranked: waiting for prerequisites or verification). An Agent Ask's card is
+ * never in the order (the host ranks loop records only), so it can't be held
+ * by it: it follows the ranked cards, as the host listed it (issue 3990).
+ */
 export function priorityRequests(cards: readonly DecisionCard[], priority: WorkPriority | null | undefined) {
   const open = cards.filter(needsYouNow);
   if (!priority) return { eligible: open, held: [] };
-  const byId = new Map(open.map((card) => [card.id, card]));
+  const byId = new Map(open.filter((card) => !isAskCard(card)).map((card) => [card.id, card]));
   const eligible = priority.ranked.flatMap(({ target }) => {
     const card = target.kind === "card" ? byId.get(target.id) : undefined;
     if (!card) return [];
     byId.delete(card.id);
     return [card];
   });
-  return { eligible, held: [...byId.values()] };
+  return { eligible: [...eligible, ...open.filter(isAskCard)], held: [...byId.values()] };
 }
 
 export function heldRequestsLine(count: number): string {

@@ -141,6 +141,15 @@
     display: none;
   }
 }
+/* Inside a Project the catch-up stands two buttons tall ("Just <project>" above it), taller than the
+   corner row: the row grows to match, so a question's dock and keyboard focus clear both, and the page
+   ends below them, so a form's last buttons can always scroll out from under them (issue 3991). */
+html:has(.shell > .catchup .catchup-narrow) {
+  --corner-row: calc(var(--corner-bottom) + var(--corner-button) + var(--size-target-min) + 2 * var(--space-gap-related));
+}
+.shell:has(> .catchup .catchup-narrow) .main {
+  padding-bottom: calc(var(--space-gap-section) + var(--corner-button) + var(--size-target-min) + var(--space-gap-related));
+}
 /* A narrow screen with the merge button out too: just the mark, so the two pills never meet. */
 @media (max-width: 40rem) {
   body:has(.merge-fab[data-shown]:not([hidden])) .catchup-fab[data-phase="idle"] .catchup-words,

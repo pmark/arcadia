@@ -11,7 +11,7 @@ description: Every place the operator app can draw amber (status `attention`, th
 - `needsYouNow`: a card with options and no answer. That covers a question, a permission, a given-up failure (Retry / Set aside) and a "Start it?" card.
 - `stepsNeedingYou`: a plan stopped at the operator's own step. The host lists them (`stoppedAtYou` in `src/loop/operatorSteps.ts`, on each `ProjectSummary` as `yourSteps`): the operator step whose turn has come in a started plan. Not counted: a step in a paused, held ("for now") or back-burner plan or a paused project, a later step, a step whose Focus Board row is parked or done, and a Focus Board step with no plan behind it. A step and an open card about the same task count once, as the card.
 
-`needsYouCount(cards, steps)` is the one number. The Focus badge, the weather, Zen, Portfolio, the brief and the voice summary count with it, so they say the same number; the Focus index, Remote, the switcher and the companion still list cards only (a stopped plan's step is on Focus already, as a "you" step).
+`needsYouCount(cards, steps)` is the one number. The Focus badge, the weather, Zen, Portfolio, the brief and the voice summary count with it, so they say the same number. On Focus itself (issue 3990) the "Needs you" index, its listeners' line, each folded project's count and the since-you-were-away line say it too, and the index lists the stopped plans after the cards; Remote, the switcher and the companion still list cards only.
 
 **Kept by exception:** the merge button (`MergeDock`) is amber when pull requests wait on the operator's merge or archive. That is not a card, but only the operator may merge (agents never do), so it does need him now. Folding merge waits into a card, or dropping the amber, is the operator's call (see "Open" below).
 
@@ -38,7 +38,7 @@ Counts are occurrences of the literal `"attention"` in the file, as the test cou
 | `src/components/VoiceDock.tsx` | 1 | "Waiting for your yes" on a spoken action | yes: nothing happens until he says yes | keep |
 | `src/voice/activity.ts` | 2 | A newly raised open card in the activity feed | yes: fed only open cards | keep |
 | `src/components/MergeDock.tsx` | 3 | Merge button and rows for pull requests waiting on the operator | yes, by exception (above) | keep, flagged |
-| `src/views/Focus.tsx` | 2 | "Needs you" index of open cards | yes: now `needsYouNow` (was kind-based) | keep |
+| `src/views/Focus.tsx` | 4 | "Needs you" index of open cards, then each plan stopped at the operator (its row's ▲); the since-you-were-away line's ▲ when the one number is above zero | yes: now `needsYouNow` and `stepsNeedingYou` (was kind-based, cards only) | keep |
 | `src/views/Portfolio.tsx` | 2 | Sort order; "Needs you" row (its total in words; tiles carry no badge, their count is in the status line) | yes | keep; the row's cards now use the predicate |
 | `src/views/Plans.tsx` | 1 | A plan in state `needs-you` (a task holds an open card) | yes | keep |
 | `src/views/Crew.tsx` | 1 | A persona's count turns amber when one of its tasks is at `needs-you` | yes | keep |
@@ -59,7 +59,7 @@ Counts are occurrences of the literal `"attention"` in the file, as the test cou
 | L4 | `Focus.tsx` `WaitingCards` heading | Counted every open `needs-you` or `failed` card | Counts `needsYouNow` cards only |
 | L5 | `App.tsx` Focus badge | `needs-you` and `failed` kinds | `needsYouCount` |
 | L6 | `server/loopSource.ts`, `fixtures/source.ts` weather and project health | Missed a given-up failure card | `needsYouNow`, so the sky, the badge and the tiles agree |
-| L8 | `Focus.tsx` `ProjectSection` folded count | Amber when a step had only *failed* | Amber only when a step is at `needs-you` or the project has an open card; a failed-only count is quiet |
+| L8 | `Focus.tsx` `ProjectSection` folded count | Amber when a step had only *failed* | Amber only when a step is at `needs-you` or the project has an open card; a failed-only count is quiet. Since issue 3990 the count is the project's share of the one number (its open cards and stopped plans) and is drawn only then; failed and working are said in words |
 | L9 | `Closeout.tsx` "Partly met" check | amber | `waiting` (the word carries the meaning) |
 | L10 | `TaskSession.tsx` transcript line "Asked you a question" | amber, even long after it was answered | `waiting`: it is history; the card it raised carries the amber while open |
 | L11 | `zen.ts`, `Zen.tsx`, `Remote.tsx`, `Portfolio.tsx`, `voice/sentences.ts`, `voice/VoiceProvider.tsx`, `Companion.tsx` | Each counted "needs you" by card kind | All use `needsYouNow`: one number everywhere |

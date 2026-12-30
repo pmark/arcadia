@@ -122,6 +122,8 @@ describe("what the digest counts since the last visit", () => {
     const d = composeDigest(projects, cards, ago(120));
     expect(digestSentence(d, NOW, "UTC")).toBe("Since 3:00 PM: 2 merged, 2 stuck, 3 need you.");
     expect(digestSentence(composeDigest([], [], ago(120)), NOW, "UTC")).toBe("Since 3:00 PM: no changes.");
+    // On Focus "need you" is the one number, the badge's, which also counts plans stopped at the operator (issue 3990).
+    expect(digestSentence(d, NOW, "UTC", 5)).toBe("Since 3:00 PM: 2 merged, 2 stuck, 5 need you.");
     expect(digestSentence(composeDigest([], [], null), NOW, "UTC")).toBeNull();
   });
 

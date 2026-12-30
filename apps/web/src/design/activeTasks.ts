@@ -65,3 +65,18 @@ export function triesOf(tasks: LoopTask[]): Record<string, number> {
   const stopped = tasks.filter((task) => !task.withdrawn && (task.status === "failed" || task.status === "needs-you"));
   return Object.fromEntries(stopped.map((task) => [task.id, task.attempts.filter((attempt) => attempt.outcome === "failed" && !(attempt as { usageLimited?: unknown }).usageLimited && !(attempt as { hostDeploy?: unknown }).hostDeploy).length]));
 }
+
+/**
+ * The one "working" number (issue 3990): workers running now, by Active
+ * work's rule (a stalled one is stuck, not working). Focus's header and calm
+ * line, Active work and the menu all say this, never a count of board steps,
+ * which misses work started from a plan or a conversation. An older host
+ * without active tasks gives its running count. A paused project's running
+ * worker still counts: pausing stops new starts, not a worker already on its
+ * task, and Active work lists that worker as working, so the menu and Focus
+ * say the same number as the panel the operator can open.
+ */
+export function workingNow(projects: readonly { activeTasks?: readonly Pick<ActiveTask, "state">[]; counts: { running?: number } }[]): { working: number; projects: number } {
+  const each = projects.map((p) => (p.activeTasks ? p.activeTasks.filter((t) => t.state === "working").length : (p.counts.running ?? 0)));
+  return { working: each.reduce((sum, n) => sum + n, 0), projects: each.filter(Boolean).length };
+}

@@ -118,12 +118,12 @@ function MergeFab({ view, verb, hidden, onOpen }: { view: PrFlowView; /** Where 
   const ready = view.prs.filter((pr) => pr.stage === "ready" && pr.owner === "operator").length;
   // What is ready is what the button is about; anything left too long is in the list under it.
   const words = quiet
-    ? `${view.prs.length} open`
+    ? `${view.prs.length} open pull request${view.prs.length === 1 ? "" : "s"}`
     : ready ? `${ready} to ${verb}` : view.prs.every((pr) => pr.owner !== "operator" || pr.move === "archive") ? `${view.waiting} to archive` : `${view.waiting} stuck`;
   const wait = view.rung >= 2 ? formatWait(view.oldestMinutes) : null;
   // Lead with the words on the button, so a voice user can say what they see (WCAG 2.5.3).
   const label = quiet
-    ? `${words}: ${view.prs.length} open pull request${view.prs.length === 1 ? "" : "s"}, none waiting on you. Open to see where each one is.`
+    ? `${words}, none waiting on you. Open to see where each one is.`
     : `${words}${wait ? ` ${wait}` : ""}: ${view.waiting} pull request${view.waiting === 1 ? "" : "s"} waiting on you${wait ? `, the oldest for ${spokenWait(view.oldestMinutes)}` : ""}. Open to ${verb}.`;
   return (
     <button
