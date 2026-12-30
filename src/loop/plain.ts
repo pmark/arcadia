@@ -16,7 +16,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ASK_DETAIL_MAX, describeAsk, shownInput } from "./permit.js";
+import { ASK_DETAIL_MAX, shownCommand, describeAsk, shownInput } from "./permit.js";
 
 /**
  * routine: harmless in the worker's own copy (tests, builds, reading).
@@ -268,7 +268,7 @@ export function plainForPermit(tool: string, input: Record<string, unknown>, con
 /** The request exactly as the worker made it, as the card shows it above the options. */
 function exactRequest(tool: string, input: Record<string, unknown>): string {
   const text = (key: string) => (typeof input[key] === "string" ? input[key] : "");
-  if (tool === "Bash") return text("command");
+  if (tool === "Bash") return shownCommand(text("command"));
   if (tool === "WebFetch") return text("url");
   if (tool === "WebSearch") return text("query");
   if (tool === "Read") return text("file_path");
@@ -475,6 +475,7 @@ const GITHUB_TOOLS: Record<string, GithubTool> = {
   // The names of a test run's saved files; downloading one still asks.
   mcp__codex_apps__github__fetch_workflow_run_artifacts: { repoKey: "repo_full_name", key: "run_id", value: whole, more: { name: (value) => typeof value === "string" && /^[\w. -]{1,100}$/.test(value) } },
   mcp__codex_apps__github__fetch_pr_comments: { repoKey: "repo_full_name", key: "pr_number", value: whole },
+  mcp__codex_apps__github__list_pull_request_review_threads: { repoKey: "repo_full_name", key: "pr_number", value: whole },
   mcp__codex_apps__github__compare_commits: { repoKey: "repo_full_name", key: "base", value: gitRef, more: { head: gitRef } },
   // repo: or org: in the query could widen the search past the project's own repository: plain words, or terms that only narrow it (is:, in:, label:).
   mcp__codex_apps__github__search_issues: { repoKey: "repository_name", key: "query", value: (value) => typeof value === "string" && value.length > 0 && value.length <= 300 && (!value.includes(":") || onlyNarrows(value)) && !/[()]/.test(value) && (value.match(/"/g) ?? []).length % 2 === 0 && !value.split(/\s+/).some((term) => SEARCH_BOOLEAN.test(term)), more: { topn: whole }, queryRepo: true }
@@ -1296,6 +1297,9 @@ const AWK_TEST = String.raw`!?(?:\/[\w^$#.: *-]{1,60}\/|[a-z](?: ?[=!<>]= ?\d{1,
 const AWK_STEP = String.raw`(?:if ?\(${AWK_TEST}\) ?)?(?:print(?: \$0)?|next|exit|[a-z](?:\+\+| ?= ?\d{1,3}))`;
 const AWK_PRINT = new RegExp(`^(?: *(?:${AWK_TEST}(?: ?(?:&&|\\|\\|) ?${AWK_TEST})* ?)?\\{ ?${AWK_STEP}(?: ?; ?${AWK_STEP})*;? ?\\})+ *$`);
 
+/** "awk 'NR>=5 && NR<=9' file": a condition alone prints the lines that meet it. */
+const AWK_LINES = new RegExp(`^ *${AWK_TEST}(?: ?(?:&&|\\|\\|) ?${AWK_TEST})* *$`);
+
 /** Programs that only read the files they are given, so a pattern may stand for them. */
 const STAR_READERS = new Set(["rg", "ls", "wc", "head", "tail", "cat"]);
 /** More names than this are not worth reading one by one: the pattern is left unread. */
@@ -1366,6 +1370,8 @@ export function splitCommand(command: string, joins?: string[], root: string | n
       else word += char;
       continue;
     }
+    // A "#" that starts a word begins a comment, where a quote mark is only text: reading it as a quote would hide the lines after it.
+    if (char === "#" && word === "" && !quoted) return null;
     if (char === "'" || char === '"') {
       quote = char;
       quoted = true;
@@ -1385,6 +1391,12 @@ export function splitCommand(command: string, joins?: string[], root: string | n
     if (char === "*" && root) {
       starred = true;
       word += char;
+      continue;
+    }
+    // An apostrophe inside quoted text ('it'\''s'): the shell takes the escaped one as itself.
+    if (char === "\\" && next === "'" && quoted) {
+      word += next;
+      index += 1;
       continue;
     }
     if (/[$`\\(){}*?[\]]/.test(char)) return null;
@@ -1559,6 +1571,8 @@ function classify(raw: string[], where: Where): Piece {
 
 function classifyProgram(name: string, args: string[], where: Where): Piece {
   if (name === "arcadia" && arcadiaRead(args, where)) return { kind: "look", routine: true };
+  // The agent's own list of options: it starts no agent.
+  if ((name === "claude" || name === "codex") && args.length === 1 && args[0] === "--help") return { kind: "look", routine: true };
   if (RULES_PROGRAMS.has(name)) return { kind: "rules" };
   // printenv with names prints only those settings. Only names known to hold no secret pass (a database or webhook address can carry one); printing them all still asks.
   if (name === "printenv" && args.length > 0 && args.every(namedSetting)) return { kind: "look", routine: true };
@@ -1569,10 +1583,12 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   // "test -d node_modules": whether something is there, never what it holds.
   if (name === "test" && args.length === 2 && /^-[defsx]$/.test(args[0]) && !secretFile(args[1]) && (insideWord(args[1]) && ownPath(args[1], where) || scratchPlace(args[1], where))) return { kind: "look", routine: true };
   // Which programs run, by name only: a full command line (args, command, or -f) can carry a key.
-  if (name === "ps" && args.length === 2 && args[0] === "-axo" && /^((pid|ppid|state|stat|etime|time|%cpu|%mem|comm)(,(?!$)|$)){1,9}$/.test(args[1])) return { kind: "look", routine: true };
+  if (name === "ps" && args.length === 2 && args[0] === "-axo" && /^((pid|ppid|state|stat|etime|time|%cpu|%mem|pcpu|pmem|comm)(,(?!$)|$)){1,9}$/.test(args[1])) return { kind: "look", routine: true };
+  // How long the computer has been on, and how busy it is.
+  if (name === "uptime" && args.length === 0) return { kind: "look", routine: true };
   if (name === "arcadia-app" && args.length === 1 && args[0] === "status") return { kind: "look", routine: true };
   // "awk '/^---$/{n++} {print} n==2{exit}' PROJECT.md": prints lines of its own files, and nothing else.
-  if (name === "awk" && args.length > 1 && AWK_PRINT.test(args[0]) && args.slice(1).every((file) => !/^-|=/.test(file))) return routineRead(args.slice(1), where);
+  if (name === "awk" && args.length > 1 && (AWK_PRINT.test(args[0]) || AWK_LINES.test(args[0])) && args.slice(1).every((file) => !/^-|=/.test(file))) return routineRead(args.slice(1), where);
   // "mise which node": where a program is installed.
   if (name === "mise" && args.length === 2 && args[0] === "which" && /^[a-z][\w-]{0,40}$/.test(args[1])) return { kind: "look", routine: true };
   // What kind of computer this is, never its name.
@@ -1820,9 +1836,14 @@ function arcadiaRead(args: string[], where: Where): boolean {
     }
     return true;
   }
-  // Which releases reached customers: "show" (also what no verb means) and "weeks" read the record. "check" reaches the network and saves, "watch" and "import" change settings or records.
+  // Which releases reached customers: "show" (also what no verb means) and "weeks" read the record. "check" reaches the network and saves, "import" adds records.
   if (args[0] === "loop" && args[1] === "releases") {
     const verb = args[2] === undefined || args[2].startsWith("-") ? "show" : args[2];
+    // "watch <project>" and "pages <project>" alone print which public addresses are checked; any option beside --json sets them.
+    if (verb === "watch" || verb === "pages") {
+      const named = args.slice(3).filter((arg) => arg !== "--json");
+      return named.length === 1 && /^[a-z0-9][a-z0-9-]{0,60}$/.test(named[0]);
+    }
     if (verb !== "show" && verb !== "weeks") return false;
     const rest = args.slice(args[2] === verb ? 3 : 2);
     for (let index = 0; index < rest.length; index += 1) {
@@ -1896,6 +1917,8 @@ function sedPiece(args: string[], where: Where): Piece {
   const [script, ...files] = expression[0] === "-e" ? expression.slice(1) : expression;
   // "… | sed -n '5,9p'": prints lines of what comes in, and reads no file.
   if (mode === "-n" && script && files.length === 0 && script.split(";").every((part) => SED_PRINT.test(part))) return { kind: "look", routine: true };
+  // "… | sed 's@docs/@@g'": swaps words in what comes in, and reads or writes no file.
+  if ((args.length === 1 && SED_SWAP.test(args[0])) || (args.length === 2 && /^-[Er]$/.test(mode) && SED_SWAP.test(args[1]))) return { kind: "look", routine: true };
   if (!script || files.length === 0) return { kind: "unknown" };
   if (mode === "-n" && script.split(";").every((part) => SED_PRINT.test(part)) && files.every((file) => !file.startsWith("-"))) {
     return routineRead(files, where);
@@ -1918,7 +1941,9 @@ function sedPiece(args: string[], where: Where): Piece {
 }
 
 const SED_ADDRESS = String.raw`(?:\d+|\$|/[^/\\\r\n]+/)`;
-const SED_PRINT = new RegExp(`^${SED_ADDRESS}(?:,${SED_ADDRESS})?p$`);
+const SED_PRINT = new RegExp(`^${SED_ADDRESS}(?:, ?${SED_ADDRESS})?p$`);
+/** One "s" with the same mark throughout, ending in nothing but g, I or a count: "w" writes a file and "e" runs a program. */
+const SED_SWAP = /^s([/|#@:])(?:(?!\1)[^\\\r\n]|\\[^\r\n])+\1(?:(?!\1)[^\\\r\n]|\\[^\r\n])*\1[gI\d]{0,3}$/;
 
 function existingRegularFile(file: string): boolean {
   try {
@@ -2094,7 +2119,13 @@ function gitPiece(args: string[], where: Where): Piece {
       return rest.length > 0 && rest.every((arg) => /^--(count|left-right|no-merges|merges|first-parent|reverse|max-count=\d{1,6})$/.test(arg) || gitRange(arg)) ? { kind: "look", routine: true } : { kind: "unknown" };
     case "merge-tree":
       // Tries a merge without touching any file or branch, and says whether it would conflict.
-      return rest.length === 3 && rest[0] === "--write-tree" && rest.slice(1).every(gitRef) ? { kind: "look", routine: true } : { kind: "unknown" };
+      return rest[0] === "--write-tree" && rest.slice(1).filter((arg) => arg !== "--name-only").length === 2 && rest.slice(1).every((arg) => arg === "--name-only" || gitRef(arg)) ? { kind: "look", routine: true } : { kind: "unknown" };
+    case "reflog":
+      // Where its own copy has been, newest first: "expire" and "delete" are words, so they ask.
+      return rest.every((arg) => /^-\d{1,4}$/.test(arg)) ? { kind: "look", routine: true } : { kind: "unknown" };
+    case "worktree":
+      // Which copies there are; any other word makes, moves or removes one.
+      return rest[0] === "list" && rest.slice(1).every((arg) => arg === "--porcelain") ? { kind: "look", routine: true } : { kind: "unknown" };
     case "var":
       return rest.length === 1 && /^GIT_(AUTHOR|COMMITTER)_IDENT$/.test(rest[0]) ? { kind: "look", routine: true } : { kind: "unknown" };
     case "archive":
@@ -2306,7 +2337,7 @@ const GH_FORMAT: Record<string, RegExp> = {
 };
 
 /** "gh search prs|issues <words> --repo <own>": plain words only, since repo: or org: in them could reach past it. */
-const GH_SEARCH_WORDS = /^(?!-)(?!.*\b(?:OR|AND|NOT|or|and|not)\b)[\w][\w .-]{0,200}$/;
+const GH_SEARCH_WORDS = /^(?!-)(?!.*\b(?:OR|AND|NOT|or|and|not)\b)(?=.{1,200}$)(?:[\w]|"[\w][\w .-]*")(?:[\w .-]|"[\w][\w .-]*")*$/;
 const GH_SEARCH: GhRead = {
   flags: /^$/,
   valued: { "--limit": GH_COUNT, "-L": GH_COUNT, "--state": /^(open|closed)$/, ...GH_FORMAT },
@@ -2799,14 +2830,17 @@ const READ_TEMPLATES: Record<string, Template> = {
   which: { flags: /^-[as]+$/ },
   ls: { flags: /^-[alhtrRS1dA]{1,8}$|^--(all|almost-all|long|human-readable|recursive|reverse|color=(never|always|auto))$/ },
   cat: { flags: /^-[nbsAvET]{1,6}$|^--(number|number-nonblank|squeeze-blank)$/ },
-  head: { flags: /^(-\d{1,6}|-n\d{1,6}|--lines=\d{1,6}|-q)$/, valued: { "-n": DIGITS } },
+  head: { flags: /^(-\d{1,6}|-[nc]\d{1,6}|--lines=\d{1,6}|-q)$/, valued: { "-n": DIGITS, "-c": DIGITS }, unbanned: /^-c\d{0,6}$/ },
+  du: { flags: /^-[hsck]{1,4}$/, unbanned: /^-[hsck]{1,4}$/ },
   tail: { flags: /^(-\d{1,6}|-n\+?\d{1,6}|--lines=\+?\d{1,6}|-q)$/, valued: { "-n": /^\+?\d{1,6}$/ } },
   // -c counts bytes in wc and picks characters in cut; it runs nothing in either.
   wc: { flags: /^-[lwmcL]{1,5}$|^--(lines|words|chars|bytes)$/, unbanned: /^-[lwmcL]{1,5}$/ },
   cut: { flags: /^-[cbf]\d{1,6}(-\d{0,6})?(,\d{1,6}(-\d{0,6})?){0,8}$|^-d[^\w\s]$/, valued: { "-c": /^\d{1,6}(-\d{0,6})?(,\d{1,6}(-\d{0,6})?){0,8}$/ }, unbanned: /^-c$|^-c\d{1,6}(-\d{0,6})?(,\d{1,6}(-\d{0,6})?){0,8}$/ },
   grep: {
-    flags: /^-[nilwvHhsoqxEIL]{1,10}$|^-[AB]\d{1,3}$|^--(color|colour)=(never|always|auto)$|^--(line-number|ignore-case|files-with-matches|files-without-match|word-regexp|line-regexp|invert-match|only-matching|no-filename|with-filename|extended-regexp|quiet|silent|no-messages)$/,
-    valued: { "-A": DIGITS, "-B": DIGITS, "-m": DIGITS },
+    flags: /^-[nilwvHhsoqxEIL]{1,10}$|^-[ABC]\d{1,3}$|^--(color|colour)=(never|always|auto)$|^--(line-number|ignore-case|files-with-matches|files-without-match|word-regexp|line-regexp|invert-match|only-matching|no-filename|with-filename|extended-regexp|quiet|silent|no-messages)$/,
+    valued: { "-A": DIGITS, "-B": DIGITS, "-C": DIGITS, "-m": DIGITS },
+    // Lines around a match: it runs nothing.
+    unbanned: /^-C\d{0,3}$/,
     pattern: true
   }
 };

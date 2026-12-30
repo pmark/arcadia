@@ -513,7 +513,7 @@ describe("plain-language asks", () => {
       for (const command of [
         "npm run deploy:test", "npm run lint-fix", "pnpm run test:prod", "npx tsc -p tsconfig.json", "npx prettier --write src", "npx eslint --rulesdir=x src", "pnpm exec vitest --root=..",
         "git log -p", "git diff --no-index a b", "git branch new-line", "git status -- ../x", "ls -la /", "ls ..", "cat ~/x", "cat $HOME", "grep -f patterns src", "grep -e x src",
-        "rg --files /etc", "rg -u foo", "rg -L foo", "rg -g ../x foo", "rg --glob=/x foo", "head -c 10 x", "tail -f x", "cat .git/config", "pnpm --filter=../x test", "bun test", "yarn install"
+        "rg --files /etc", "rg -u foo", "rg -L foo", "rg -g ../x foo", "rg --glob=/x foo", "head -c 10 ../x", "tail -f x", "cat .git/config", "pnpm --filter=../x test", "bun test", "yarn install"
       ]) expect(bash(command, wt).tier, command).not.toBe("routine");
     });
 
@@ -1115,6 +1115,10 @@ describe("plain-language asks", () => {
         "printenv ARCADIA_PERMIT_WAIT_MINUTES", "arcadia loop releases", "arcadia loop releases weeks --json", "arcadia loop releases show --since 2026-11-29T00:00:00-08:00 --json",
         "env npm_config_cache=/private/tmp/npm-cache npm test", "env npm_config_cache=/tmp/npm-cache npm test -- --runInBand src/a.test.ts -t 'the npm package has everything'", "npm test -- --testNamePattern 'saves a game' src/a.test.ts",
         "env npm_config_cache=/tmp/npm-cache npm pack --dry-run --json --ignore-scripts", "uname -s", "arch", "gh api /repos/pmark/arcadia/actions/jobs/161409262283/logs",
+        // Small pieces that turned whole chains of look-ups into cards on December 30.
+        "sed -n '1, /^---$/p' src/main.ts | head -60", "head -c 650 src/main.ts", "arcadia work monitor --no-pull-requests | head -c 650", "rg -n x src/main.ts | sed 's@docs/agent-guidance/@@g'", "cat src/main.ts | sed -E 's/\\x1b\\[[0-9;]*m//g' | tail -60",
+        "git merge-tree --write-tree --name-only HEAD origin/main | head -50", "git reflog -2", "git worktree list --porcelain | grep -A 2 wrk_1", "cat src/main.ts | grep -C 9 -E '^(<<<<<<<|>>>>>>>)'", "du -h src/main.ts", "uptime", "claude --help", "ps -axo pid,ppid,pcpu,etime,comm",
+        "awk 'NR>=144 && NR<=189' src/main.ts", "arcadia loop releases watch midi-opener --json", "arcadia loop releases pages midi-opener", "gh issue list --repo pmark/arcadia --search '\"Watch what customers do\"' --limit 3",
         // Look-ups and notes that raised cards or were turned down on December 28.
         "git log --full-history -m --oneline HEAD..origin/main -- src", "rg -n x src -g '*.ts*' | cut -c1-210", "jq -r '.scripts' package.json", "arcadia workspace resolve",
         "awk 'NR > 1 && /^---$/ {print; exit} {print}' src/main.ts", "awk 'NR==1 {print;next} /^---$/ {print;exit} {print}' src/main.ts", "awk 'NR==1 || f {print} /^---$/{if(f)exit;f=1}' src/main.ts",
@@ -1152,6 +1156,9 @@ describe("plain-language asks", () => {
         "gh repo view --json nameWithOwner -q env.GH_TOKEN", "gh repo view --json", "gh search prs triage", "gh search prs triage --repo someone/else", "gh search prs 'triage repo:someone/else' --repo pmark/arcadia", "gh search issues 'x OR y' --repo pmark/arcadia", "gh search code x --repo pmark/arcadia",
         "arcadia loop releases check", "arcadia loop releases watch arcadia --clear", "arcadia loop releases import arcadia", "arcadia loop releases --state-dir /x",
         "env npm_config_cache=/Users/op/x npm test", "npm_config_cache=/tmp/../etc npm test", "npm_config_registry=http://x npm test", "env npm test", "date -Iseconds 01010101",
+        "cat src/main.ts | sed 's/a/b/w out.txt'", "cat src/main.ts | sed 's/a/id/e'", "cat src/main.ts | sed 's/a/b/;w out.txt'", "sed 's/a/b/g' src/main.ts", "sed -E -i 's/a/b/g'", "head -c 5 .env", "head -c 5 /etc/hosts", "du -h /etc", "awk 'NR>=1' .env", "awk 'NR>=1 && system(1)' src/main.ts",
+        "git merge-tree --write-tree --name-only HEAD", "git merge-tree --write-tree --stdin HEAD main", "git reflog expire --all", "git reflog delete HEAD@{1}", "git worktree remove x", "git worktree add ../x", "git worktree prune", "claude --help -p x", "claude -p x", "uptime x",
+        "arcadia loop releases watch", "arcadia loop releases watch a --site https://x.example", "arcadia loop releases pages a --set []", "arcadia loop releases watch a --state-dir /x", "arcadia loop releases usage other", "gh issue list --search '\"a\" repo:someone/else'", "gh issue list --search '\"a'",
         // A pattern the shell fills in: with a key, a link out, a hidden file or an option among its names, or from a folder that isn't known.
         "awk '{print}' star/credentials.json", "awk '{print}' /etc/hosts", "awk '{print}'", "awk -f src/main.ts src/main.ts", "awk '{print > f}' src/main.ts", "awk '{f=1; print > f}' src/main.ts", "awk '{print | f}' src/main.ts", `awk '{system("id")}' src/main.ts`, `awk '{print > "x"}' src/main.ts`, "awk '{getline}' src/main.ts", "awk '{getline f}' src/main.ts", "awk '{print ENVIRON[1]}' src/main.ts", "awk 'getline {print}' src/main.ts", "awk '{print}' f=1 src/main.ts", "awk '{print}' src/main.ts -v", "awk '{print}' ~/x",
         "jq . star/credentials.json", "jq . /etc/hosts", "jq env package.json", "jq -f src/main.ts package.json", "rg x star -g '*.ts*'", "rg x star -g '*.p*'", "arcadia workspace resolve /x", "arcadia workspace use x",
@@ -1225,6 +1232,25 @@ describe("plain-language asks", () => {
       // Only the description is quoted in part: a long title, or a long request to any other tool, still can't be shown.
       expect(tool("create_pull_request", { repository_full_name: "pmark/arcadia", head: "loop/task_1-att_2", base: "main", title: long, body: "y" })).not.toBe("routine");
       expect(tool("create_pull_request", { repository_full_name: "someone/else", head: "loop/x", base: "main", body: long })).not.toBe("routine");
+      // The same pull request opened with gh: auto mode reads the whole command, however little of it a card could show.
+      const words = long + "`npm test` | $1; it'\\''s ready";
+      const gh = `gh pr create --base main --head loop/task_1-att_2 --title 'x' --body '${words}'`;
+      expect(bash(gh, wt)).toMatchObject({ tier: "routine", request: expect.stringContaining("more characters of this pull request command") });
+      expect(bash(`gh pr edit 3 --body '${words}'`, wt).tier).toBe("routine");
+      for (const sneaky of [`${gh}; rm -rf src`, `${gh} && gh pr merge 3`, `${gh} --reviewer x`, gh.replace("loop/task_1-att_2", "main"), `${gh} --repo someone/else`, `gh pr create --head loop/x --title x --body "${long}$(cat .env)"`, `gh pr comment 3 --body '${long}'`]) {
+        expect(bash(sneaky, wt).tier, sneaky.slice(-60)).not.toBe("routine");
+      }
+      expect(askOptions("Bash", { command: gh }).map((option) => option.id)).not.toContain("allow");
+      expect(tool("list_pull_request_review_threads", { repo_full_name: "pmark/arcadia", pr_number: 3967 })).toBe("routine");
+      expect(tool("list_pull_request_review_threads", { repo_full_name: "someone/else", pr_number: 3967 })).not.toBe("routine");
+      expect(splitCommand("echo 'it'\\''s'")).toEqual([["echo", "it's"]]);
+      expect(splitCommand("echo it\\'s")).toBeNull();
+      // A quote mark in a comment opens nothing for the shell, so the line after it runs.
+      for (const hidden of ["cat src/main.ts #'\nrm -rf src #'", "awk 'NR==1' src/main.ts #'\nprintf x > src/main.ts #'", "git status;#\"\nrm -rf src #\"", "#'\nrm -rf src #'"]) {
+        expect(splitCommand(hidden), hidden).toBeNull();
+        expect(bash(hidden, wt).tier, hidden).not.toBe("routine");
+      }
+      expect(splitCommand("echo a#b '#c'")).toEqual([["echo", "a#b", "#c"]]);
       expect(tool("fetch_file", { repository_full_name: "pmark/arcadia", path: "README.md" })).toBe("routine");
       expect(tool("fetch_file", { repository_full_name: "pmark/arcadia", path: "docs/loop.md", ref: "main" })).toBe("routine");
       expect(tool("fetch_file", { repository_full_name: "pmark/other", path: "README.md" })).not.toBe("routine");
