@@ -43,6 +43,7 @@ import { syncOutsideRelease } from "../../../src/loop/hostDeploy.ts";
 import { askRouterFromEnv, coordinatorFromEnv, learnedFromEnv, operatorAppHandler, reviewGateFor, sessionFromEnv } from "./host.ts";
 import { pairBaseFor } from "./session.ts";
 import { selfProject } from "./learned.ts";
+import type { PluginChange, PluginStartRequest, PluginView } from "../src/contract/plugins.ts";
 import { createPictureStore } from "./pictures.ts";
 import { createOutputLedger } from "./library.ts";
 import { createTaskReporter } from "./taskReports.ts";
@@ -79,6 +80,14 @@ export const PREPARED_STEPS_ENV = "ARCADIA_PREPARED_STEPS";
 /** The slice of LoopApi that refreshing the board needs. */
 export interface RefreshApiLike {
   refreshBoard(reader: RefreshDeps["reader"], app?: { contains(commit: string): Promise<boolean> }, store?: RefreshDeps["store"]): Promise<unknown>;
+}
+
+/** The slice of LoopApi that plugins need; optional as a whole, so an older loop still serves the rest. */
+interface PluginApiLike {
+  plugins(): PluginView[];
+  changePlugin(change: PluginChange): PluginView[];
+  pluginLines(slug: string): string[];
+  startPlugin(request: PluginStartRequest, deps: LaunchDeps): Promise<{ task: { id: string; title: string } }>;
 }
 
 /** What `arcadia loop serve` hands over when ARCADIA_BOARD_REFRESH=1. */
@@ -272,6 +281,24 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
       : undefined;
   const retry =
     opts.launch && launchApi && typeof launchApi.retryStopped === "function" ? (slug: string, taskId: string) => launchApi.retryStopped!(slug, taskId, opts.launch!) : undefined;
+  const pluginApi = opts.api as unknown as Partial<PluginApiLike>;
+  const startPlugin = opts.launch && typeof pluginApi.startPlugin === "function" ? pluginApi.startPlugin.bind(opts.api) : undefined;
+  const plugins =
+    typeof pluginApi.plugins === "function" && typeof pluginApi.changePlugin === "function"
+      ? {
+          list: () => pluginApi.plugins!(),
+          change: (change: PluginChange) => pluginApi.changePlugin!(change),
+          ...(startPlugin
+            ? {
+                start: async (request: PluginStartRequest) => {
+                  const { task } = await startPlugin(request, opts.launch!);
+                  return { project: request.project, taskId: task.id, title: task.title };
+                }
+              }
+            : {})
+        }
+      : undefined;
+  const pluginLines = typeof pluginApi.pluginLines === "function" ? (slug: string) => pluginApi.pluginLines!(slug) : undefined;
   const detect =
     opts.launch && launchApi && typeof launchApi.detectServices === "function" ? (slug: string) => launchApi.detectServices!(slug, opts.launch!) : undefined;
   // Start on a plan card is the operator's own press: with launching off it still approves.
@@ -362,7 +389,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     return { ...approvalsCache.read, setup: activationSetup(env.ARCADIA_OPERATOR_LOGIN) };
   };
   // Rowan runs on Claude Code (the Agent SDK); its model and effort come from Settings, read at every turn.
-  const coordinator = coordinatorFromEnv({ source, log: conversationLog, stateDir: webState, env, reviews, pictures, learned, outputs: library, drafts, approvals, rowanChoice: () => rowanChoice(store, "claude", env) });
+  const coordinator = coordinatorFromEnv({ source, log: conversationLog, stateDir: webState, env, reviews, pictures, learned, outputs: library, drafts, approvals, pluginLines, rowanChoice: () => rowanChoice(store, "claude", env) });
   const askRouter = askRouterFromEnv({ source, pictures, env });
   // Rowan reports each ending of work it started (only with its verbs on, and only where workers launch).
   const reporter = coordinator?.status().actions && opts.launch ? createTaskReporter({ source, chat: coordinator, file: join(webState, "task-reports.json"), log }) : undefined;
@@ -501,7 +528,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     ? createLabIdeas({ stateDir: webState, lab, source, pictures: coordinator ? pictures : undefined, iris: coordinator && chat === "agent-sdk" ? createAgentSdkIris({ ...(env.ARCADIA_LAB_IRIS_MODEL ? { model: env.ARCADIA_LAB_IRIS_MODEL } : {}) }) : undefined })
     : undefined;
   void labIdeas?.sweep().catch((error: unknown) => log(`The Lab idea board's start-up sweep failed: ${error instanceof Error ? error.message : String(error)}`));
-  const server = createServer(operatorAppHandler({ governedActivations, authenticateActivation: (req) => authenticatedActivation(req, env.ARCADIA_OPERATOR_LOGIN), activationSetup: activationSetup(env.ARCADIA_OPERATOR_LOGIN), source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined, library, pictures: coordinator ? pictures : undefined, askRouter: coordinator ? askRouter : undefined, learned, selfSlug: selfProject(env), appUpdate: selfRestart ?? channelUpdate, lab, labIdeas, sites, drafts, speech: env.ARCADIA_APP_VOICE === "0" ? undefined : createLocalSpeech({ env }), ears: hostEarsFromEnv(env, log), backupHealth: opts.workspaceBackup?.health }));
+  const server = createServer(operatorAppHandler({ governedActivations, authenticateActivation: (req) => authenticatedActivation(req, env.ARCADIA_OPERATOR_LOGIN), activationSetup: activationSetup(env.ARCADIA_OPERATOR_LOGIN), source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined, library, pictures: coordinator ? pictures : undefined, askRouter: coordinator ? askRouter : undefined, learned, plugins, selfSlug: selfProject(env), appUpdate: selfRestart ?? channelUpdate, lab, labIdeas, sites, drafts, speech: env.ARCADIA_APP_VOICE === "0" ? undefined : createLocalSpeech({ env }), ears: hostEarsFromEnv(env, log), backupHealth: opts.workspaceBackup?.health }));
   const host = opts.host ?? "127.0.0.1";
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);

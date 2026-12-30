@@ -93,6 +93,8 @@ import {
   type RunningApp,
   boardFile
 } from "./board.js";
+import { activePlugins, addPlugin, listPlugins, pluginLines, pluginTask, removePlugin, turnOffPlugin, turnOnPlugin, type PluginHost } from "./plugins.js";
+import type { PluginChange, PluginStartRequest, PluginView } from "./pluginShape.js";
 import { keepMessages, nextCheckedAt } from "./instructions.js";
 import { closeCard } from "./recoverStuck.js";
 import { closeLiveReleases, storeProjects, type StoreReader, type StoreRelease } from "./appStore.js";
@@ -100,6 +102,7 @@ import { appStoreHistory, productionDeploys, recordPastLines, repoProblem, type 
 import { appStoreLookup, channelOf, checkReleases, publicSiteReader, readReleaseRecord, recordReleaseHealth, releaseSummary, releaseWatchesProblem, releaseWeeks, type AppLookup, type ReleaseCheckReport, type ReleaseProject, type ReleaseReaders, type ReleaseSummary, type ReleaseWatch, type ReleaseWeeks, type SiteReader } from "./releases.js";
 import { checkProductHealth, customerPageViews, readProductHealth, releaseHealthFailures } from "./productHealth.js";
 import { customerPagesProblem } from "./customerPages.js";
+import { productUsage, usageSourcesProblem, type ProductUsage } from "./productUsage.js";
 import { checkProductRenewals, publicRenewalReader } from "./productRenewal.js";
 import { productRecoveries } from "./productRecovery.js";
 import { changeTradeOffs, tradeOffViews, type TradeOffChange } from "./tradeOffs.js";
@@ -1092,6 +1095,37 @@ export class LoopApi {
     return namedPersonas(this.store.readConfig().personaNames ?? {});
   }
 
+  // ---- plugins (plugins.ts): turned on, off, added and removed only by the operator ----
+
+  get pluginHost(): PluginHost {
+    return { stateDir: this.store.stateDir, env: this.env };
+  }
+
+  plugins(): PluginView[] {
+    return listPlugins(this.pluginHost);
+  }
+
+  /** What the coordinator is told about the plugins on for one Project. */
+  pluginLines(slug: string): string[] {
+    return pluginLines(activePlugins(this.pluginHost, slug));
+  }
+
+  changePlugin(change: PluginChange): PluginView[] {
+    if (change.op === "add") addPlugin(this.pluginHost, change.folder);
+    else if (change.op === "off") turnOffPlugin(this.pluginHost, change.id);
+    else if (change.op === "remove") removePlugin(this.pluginHost, change.id);
+    else {
+      for (const slug of change.projects ?? []) this.store.requireProject(slug);
+      turnOnPlugin(this.pluginHost, change.id, change.fingerprint, change.projects, this.clock());
+    }
+    return this.plugins();
+  }
+
+  /** One press on a plugin's start: a conversation task, with the same rails and refusals. */
+  async startPlugin(request: PluginStartRequest, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<ConversationLaunch> {
+    return this.startConversationTask(request.project, pluginTask(this.pluginHost, request.project, request.id, request.start, request.input), deps);
+  }
+
   /** The operator's "Always allow requests like this" rules (src/loop/standing.ts). */
   standingAllows(): StandingRule[] {
     return readStanding(this.store.stateDir);
@@ -1167,6 +1201,10 @@ export class LoopApi {
       const problem = customerPagesProblem(settings.customerPages);
       if (problem) throw new Error(problem);
     }
+    if (settings.usage !== undefined) {
+      const problem = usageSourcesProblem(settings.usage);
+      if (problem) throw new Error(problem);
+    }
     return this.mutate(slug, (project) => {
       project.settings = { ...project.settings, ...settings };
       return project.settings;
@@ -1197,6 +1235,17 @@ export class LoopApi {
 
   productHealth() {
     return readProductHealth(this.store.stateDir);
+  }
+
+  /**
+   * Whether people find, use and buy one Project's live product, from the
+   * reports this host already keeps (productUsage.ts) and the public ratings
+   * the health check saved. Reads files only.
+   */
+  productUsage(slug: string): ProductUsage {
+    const project = this.store.requireProject(slug);
+    const { releases, customerPages, usage } = project.settings;
+    return productUsage([{ slug, title: project.title, releases, customerPages, usage }], readProductHealth(this.store.stateDir).ratings ?? {}, this.clock())[0];
   }
 
   productRecoveries(project?: string) {

@@ -43,6 +43,7 @@ import type { PictureStore } from "./pictures.ts";
 import type { AskRouter } from "./askRoute.ts";
 import { LEARNED_ACT_PATH, LEARNED_PATH, appliesIn, checkLearnedAct, type LearnedView } from "../src/contract/learned.ts";
 import type { LearnedStore } from "./learned.ts";
+import { PLUGINS_PATH, PLUGINS_START_PATH, checkPluginChange, checkPluginStart, type PluginChange, type PluginStarted, type PluginStartRequest, type PluginsView, type PluginView } from "../src/contract/plugins.ts";
 import { LAB_ASK_PATH, LAB_EXPERIMENTS_PATH, LAB_GRADUATE_PATH, LAB_PATH, LAB_PREVIEW_PATH, LAB_SET_UP_PATH, checkGraduate, checkLabAsk, checkNewExperiment, checkPreview, checkSetUp } from "../src/contract/lab.ts";
 import type { Lab } from "./lab.ts";
 import { PROJECT_SITE_PATH } from "../src/contract/projectSite.ts";
@@ -91,6 +92,8 @@ export interface OperatorHandlerOptions {
   pictures?: PictureStore;
   /** Works out which Project and item a message is about (askRoute.ts). Absent, POST /ask/route answers that it is off. */
   askRouter?: AskRouter;
+  /** This host's plugins (src/loop/plugins.ts). Absent, GET /plugins answers that they are off; without start, nothing can be started from one. */
+  plugins?: { list(): PluginView[]; change(change: PluginChange): PluginView[]; start?(request: PluginStartRequest): Promise<PluginStarted> };
   /** What Arcadia has learned (learned.ts). Absent, GET /learned answers that it is off. */
   learned?: LearnedStore;
   /** The Lab of quick experiments (lab.ts). Absent, GET /lab answers that it is off. */
@@ -295,6 +298,36 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
         if (pictures.length > MAX_PICTURES) throw new OperatorError("invalid", `At most ${MAX_PICTURES} pictures`);
         if (!text.trim() && pictures.length === 0) throw new OperatorError("invalid", "Say something or add a picture");
         return send(res, 200, await opts.askRouter.route({ text, pictures }));
+      }
+      if (path === PLUGINS_PATH || path === PLUGINS_START_PATH) {
+        const plugins = opts.plugins;
+        if (!plugins) return send(res, 503, { error: "unavailable", message: "This host's loop has no plugins yet; update the Arcadia checkout." });
+        const view = (list: PluginView[]): PluginsView => ({ plugins: list, canStart: !!plugins.start, canChange: opts.authenticateActivation?.(req) === true });
+        if (req.method === "GET" && path === PLUGINS_PATH) {
+          try {
+            return send(res, 200, view(plugins.list()));
+          } catch (error) {
+            throw new OperatorError("conflict", error instanceof Error ? error.message : String(error)); // it says how to put it right
+          }
+        }
+        if (req.method !== "POST") return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
+        // A press in the app: a page always sends its Origin (crossSite has checked it is this one). A change needs the
+        // verified operator too, as Plan approvals do, because it reaches every later worker.
+        if (!req.headers.origin) return send(res, 403, { error: "forbidden", message: "Change plugins from the Plugins page, or with arcadia loop plugin in your terminal." });
+        const body = await readJson(req);
+        const input = path === PLUGINS_PATH ? checkPluginChange(body) : checkPluginStart(body);
+        if (typeof input === "string") throw new OperatorError("invalid", input);
+        if ("op" in input && opts.authenticateActivation?.(req) !== true) {
+          return send(res, 403, { error: "forbidden", message: `Only the verified operator can change plugins. Use the signed-in Tailnet app, or run arcadia loop plugin ${input.op} ${input.op === "add" ? "<folder>" : input.id} in your terminal.` });
+        }
+        try {
+          if ("op" in input) return send(res, 200, view(plugins.change(input)));
+          if (!plugins.start) throw new OperatorError("unavailable", "Starting work from the app is off on this host.");
+          return send(res, 200, await plugins.start(input));
+        } catch (error) {
+          // The loop's refusals (a file that isn't a plugin, a rail, a cap) are the operator's to read, word for word.
+          throw error instanceof OperatorError ? error : new OperatorError("conflict", error instanceof Error ? error.message : String(error));
+        }
       }
       if (path === LEARNED_PATH || path === LEARNED_ACT_PATH) {
         if (!opts.learned) return send(res, 503, { error: "unavailable", message: "Learning is off on this host" });

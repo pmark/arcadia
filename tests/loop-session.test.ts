@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
+import { claudeHarness } from "../src/loop/harness/claude.js";
 import { HIDDEN_ENV_OUTPUT, LAST_OUTPUT_LIMIT, lastOutputOf, operatorWords, OUTPUT_HEAD, OUTPUT_TAIL, progressOf, taskActiveAt, toolTarget, trimOutput, type SessionEntry } from "../src/loop/session.js";
 import { cachedTranscript, findTranscript, parseChecklist, parseTranscript } from "../src/loop/harness/claudeTranscript.js";
 import { resumeBrief } from "../src/loop/tick.js";
@@ -249,7 +250,10 @@ describe("the worker's own checklist", () => {
     expect(taskActiveAt(task, { env: { CLAUDE_CONFIG_DIR: late } })).toBeNull();
     cpSync(config, late, { recursive: true });
     expect(taskActiveAt(task, { env: { CLAUDE_CONFIG_DIR: late } })).toBeNull();
+    const env = { CLAUDE_CONFIG_DIR: late };
+    expect(claudeHarness.transcriptOf?.(SESSION, env)).toBeNull();
     vi.spyOn(Date, "now").mockReturnValue(Date.now() + 16_000);
+    expect(claudeHarness.transcriptOf?.(SESSION, env)).toBe(path.join(late, "projects", "x", `${SESSION}.jsonl`));
     expect(taskActiveAt(task, { env: { CLAUDE_CONFIG_DIR: late } })).not.toBeNull();
     vi.restoreAllMocks();
   });

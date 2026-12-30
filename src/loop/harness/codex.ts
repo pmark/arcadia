@@ -21,6 +21,7 @@ import { notesDirOf, notesHookPath, toolLogOf, workerNotesEnabled } from "../not
 import { asksDirOf, permitWaitMinutes, workerAsksEnabled } from "../permit.js";
 import { parseCodexChecklist, parseCodexTranscript } from "./codexTranscript.js";
 import { saysUsageLimit } from "./limits.js";
+import { codexConnectionAllow, codexServers } from "../plugins.js";
 import { DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY, SCHEDULED_WORKER_READS } from "./policy.js";
 import type { HarnessAdapter, HarnessLaunch, HarnessLaunchContext } from "./types.js";
 import { CODEX_MODELS } from "./models.js";
@@ -290,6 +291,8 @@ export const codexHarness: HarnessAdapter = {
     // context.autoMode needs nothing here: Codex has no classifier, so auto mode is the loop answering the
     // guard's routine asks without a card (tick.ts), the same for every harness.
     const node = shellQuote(context.nodePath);
+    // A scheduled run has nobody watching and only reads, so it gets no connections.
+    const connections = context.scheduled ? [] : (context.connections ?? []);
     const guardScript = guardHookPath();
     let guard = false;
     let asks = false;
@@ -300,7 +303,7 @@ export const codexHarness: HarnessAdapter = {
       if (asksDir) mkdirSync(asksDir, { recursive: true });
       const waitMinutes = permitWaitMinutes(context.env);
       const policy = {
-        allow: context.scheduled ? SCHEDULED_WORKER_READS : [...DEFAULT_WORKER_ALLOW, ...context.allowTools],
+        allow: context.scheduled ? SCHEDULED_WORKER_READS : [...DEFAULT_WORKER_ALLOW, ...context.allowTools, ...codexConnectionAllow(connections)],
         deny: [...DEFAULT_WORKER_DENY],
         ask: [...DEFAULT_WORKER_ASK],
         asksDir,
@@ -352,6 +355,7 @@ export const codexHarness: HarnessAdapter = {
       "features.hooks=true",
       ...Object.entries(hooks).flatMap(([event, groups]) => ["-c", `hooks.${event}=${inlineToml(groups)}`]),
       ...browser.args,
+      ...Object.entries(codexServers(connections)).flatMap(([name, server]) => ["-c", `mcp_servers.${name}=${inlineToml(server)}`]),
       CODEX_HOOK_TRUST_FLAG,
       ...(context.session?.resume ? ["resume", context.session.id] : []),
       "-"

@@ -32,6 +32,7 @@ import { cleanAllowTools } from "./harness/policy.js";
 import type { HarnessAdapter } from "./harness/types.js";
 import type { AgentRouter } from "./agents.js";
 import { CLAUDE_FIXED_SHELL_DIRECTORY, notesDirOf } from "./notes.js";
+import { activePlugins, connectionsFor, type PluginHost, WORKER_RUN_ENV } from "./plugins.js";
 import { asksDirOf, readAsks, workerAutoMode } from "./permit.js";
 import { processAlive } from "./store.js";
 import { freshBase } from "./syncMain.js";
@@ -72,6 +73,8 @@ export interface CliLauncherOptions {
    * tier (Claude Code: Claudia Atlas; Codex: Cody Atlas). null sets nothing.
    */
   identity?: { agent: string; tier: string } | null;
+  /** Where this host's plugins are kept: a worker gets the connections of the ones on for its project (plugins.ts). Absent, none. */
+  plugins?: PluginHost;
   /** Reads the host's processes for the busy check (busy.ts). Default: ps. */
   readProcesses?: ReadProcesses;
 }
@@ -254,10 +257,15 @@ export class CliWorkerLauncher implements WorkerLauncher {
     if (this.options.command) {
       argv = this.options.command;
     } else {
+      const pluginHost = this.options.plugins && { ...this.options.plugins, env: base };
+      const plugins = pluginHost ? activePlugins(pluginHost, request.project.slug) : [];
+      // What a plugin's start was given ends with the plugin, also for a retry after it was turned off.
+      const from = request.task.plugin?.id;
       const launch = harness.launch({
         runDir: dir,
         cwd,
-        allowTools: cleanAllowTools(request.task.allowTools),
+        allowTools: cleanAllowTools(from && !plugins.some((plugin) => plugin.id === from) ? [] : request.task.allowTools),
+        connections: pluginHost && !request.task.scheduleId ? connectionsFor(pluginHost, plugins) : [],
         scheduled: !!request.task.scheduleId,
         session: sessionId ? { id: sessionId, resume: !!resume } : null,
         autoMode: workerAutoMode(request.project.settings, base),
@@ -274,7 +282,7 @@ export class CliWorkerLauncher implements WorkerLauncher {
     const script = `echo $$ > ${shellQuote(path.join(dir, "pid"))}; ${quoted} < ${shellQuote(path.join(dir, "brief.md"))} > ${shellQuote(path.join(dir, "out.log"))} 2>&1; echo $? > ${shellQuote(path.join(dir, "exit"))}`;
     // The child runs with every billing variable removed, the same rule as every Arcadia launcher.
     const identityEnv = harness.id === this.harness.id ? this.identityEnv : this.identityFor(harness);
-    const env = { ...base, ...identityEnv, ...pictures };
+    const env = { ...base, ...identityEnv, ...pictures, [WORKER_RUN_ENV]: id };
     const child = spawn("env", [...billingUnsetArgs(env), "sh", "-c", script], {
       cwd,
       env,

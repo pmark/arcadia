@@ -5,6 +5,7 @@
  * brief, pid and exit files, stopping, retries, pictures, the billing scrub.
  * See docs/design/harness-adapters.md.
  */
+import type { PluginConnection } from "../plugins.js";
 import type { AttemptUsage } from "../types.js";
 import type { HarnessModels, ResolvedChoice } from "./models.js";
 import type { SessionReader } from "./transcript.js";
@@ -30,6 +31,8 @@ export interface HarnessLaunchContext {
   cwd: string;
   /** The task's own extra allow rules, already cleaned. */
   allowTools: string[];
+  /** Services and programs the project's plugins connect its workers to (plugins.ts). Only the tools they name skip asking. */
+  connections?: readonly PluginConnection[];
   scheduled?: boolean;
   /** The session to start (a fresh id the launcher picked) or resume; null when the harness names its own. */
   session: { id: string; resume: boolean } | null;

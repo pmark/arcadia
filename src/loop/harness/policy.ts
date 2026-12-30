@@ -57,7 +57,7 @@ export const DEFAULT_WORKER_ALLOW = [
  */
 export const SCHEDULED_WORKER_READS = ["Read", "Glob", "Grep", "WebSearch"];
 
-/** Never allowed, whatever the allow list says: no merges, no history rewrites, no Git config changes. */
+/** Never allowed, whatever the allow list says: no merges, no history rewrites, no Git config changes, no turning on a plugin by hand. */
 export const DEFAULT_WORKER_DENY = [
   "Bash(gh pr merge:*)",
   "Bash(git push --force:*)",
@@ -73,7 +73,9 @@ export const DEFAULT_WORKER_DENY = [
   "Bash(git push * -uf*)",
   "Bash(git push * -fu*)",
   "Bash(git config:*)",
-  "Bash(git reset --hard:*)"
+  "Bash(git reset --hard:*)",
+  // The record of which plugins are on (plugins.ts), wherever it is. Edit covers every tool that writes a file.
+  "Edit(//**/plugins-on.json)"
 ];
 
 /**
@@ -116,7 +118,19 @@ export const DEFAULT_WORKER_ASK = [
   "Bash(*gh release create*)",
   "Bash(*gh release upload*)",
   "Bash(*git push*--tags*)",
-  "Bash(*git push*--follow-tags*)"
+  "Bash(*git push*--follow-tags*)",
+  // What a plugin adds reaches every later worker, so changing which are on is the operator's. These rules come
+  // first; behind them the command refuses inside a worker (WORKER_RUN_ENV) and the app wants the verified operator (handler.ts).
+  "Bash(*loop plugin on *)",
+  "Bash(*loop plugin add *)",
+  "Bash(*loop plugin off *)",
+  "Bash(*loop plugin remove *)",
+  "Bash(*loop plugin -*)",
+  "Bash(*loop -* plugin *)",
+  // The same change by hand, in the record itself.
+  "Bash(*plugins-on.json*)",
+  // The same change through the app's own address, however the command sends it (node and pnpm are allowed above).
+  "Bash(*/api/v1/plugins*)"
 ];
 
 /** A task's extra permissions, refusing anything that isn't a plain tool rule. */

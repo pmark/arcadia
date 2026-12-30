@@ -6,10 +6,11 @@
  * session id, and the transcript under ~/.claude for the stall check.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { workerSettingsFlags } from "../notes.js";
 import { permitFlags } from "../permit.js";
+import { claudeServers, connectionAllow, type PluginConnection } from "../plugins.js";
 import { cachedTranscript, claudeConfigDir, findTranscript, parseChecklist, parseTranscript, subagentFiles } from "./claudeTranscript.js";
 import { DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY, SCHEDULED_WORKER_READS } from "./policy.js";
 import { saysUsageLimit } from "./limits.js";
@@ -105,6 +106,16 @@ export const claudeHarness: HarnessAdapter = {
     } catch {
       // Couldn't set up asking: the worker still runs, and is refused quietly as before.
     }
+    // A scheduled run has nobody watching and only reads, so it gets no connections.
+    let connections = context.scheduled ? [] : (context.connections ?? []);
+    if (connections.length > 0) {
+      try {
+        extra = withConnections(context.runDir, extra, connections);
+      } catch (error) {
+        connections = []; // the worker runs without them rather than not at all
+        console.warn(`[arcadia] plugin connections left out: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
     if (context.scheduled) extra.push("--setting-sources", "", "--strict-mcp-config");
     let alsoDeny: readonly string[] = [];
     let notes = false;
@@ -119,8 +130,10 @@ export const claudeHarness: HarnessAdapter = {
     }
     // The guard holds either way: as ask rules in settings.json, or folded into the deny list.
     // Auto mode needs a Claude Code that knows it; an older one keeps acceptEdits rather than failing to start.
-    const auto = !context.scheduled && context.autoMode && claudeKnowsAutoMode(context.env);
-    return { argv: claudeWorkerCommand(context.allowTools, context.session, [...claudeChoiceFlags(context.choice), ...extra], alsoDeny, auto, context.scheduled), guard: true, asks, notes };
+    // With a plugin's connection, Claude Code's own classifier would approve its tools unasked. Those calls must reach the
+    // operator, so the loop's auto mode (tick.ts) answers the routine asks instead, as it does for Codex.
+    const auto = !context.scheduled && context.autoMode && connections.length === 0 && claudeKnowsAutoMode(context.env);
+    return { argv: claudeWorkerCommand([...context.allowTools, ...connectionAllow(connections)], context.session, [...claudeChoiceFlags(context.choice), ...extra], alsoDeny, auto, context.scheduled), guard: true, asks, notes };
   },
 
   outcomeText(runDir: string): string {
@@ -163,6 +176,15 @@ export const claudeHarness: HarnessAdapter = {
     return claudeTranscriptUsage([transcript, ...subagentFiles(sessionId, transcript)].map(readText), since.getTime());
   }
 };
+
+/** Adds the plugins' servers to the run's mcp.json, beside the permit server when there is one. */
+function withConnections(runDir: string, flags: string[], connections: readonly PluginConnection[]): string[] {
+  const file = path.join(runDir, "mcp.json");
+  const wired = flags.includes("--mcp-config");
+  const config = wired ? JSON.parse(readFileSync(file, "utf8")) as { mcpServers: Record<string, unknown> } : { mcpServers: {} };
+  writeFileSync(file, `${JSON.stringify({ mcpServers: { ...config.mcpServers, ...claudeServers(connections) } }, null, 2)}\n`, "utf8");
+  return wired ? flags : ["--mcp-config", file, ...flags];
+}
 
 function hasNotesHooks(runDir: string): boolean {
   try {

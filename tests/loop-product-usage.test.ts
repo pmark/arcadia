@@ -1,0 +1,213 @@
+/**
+ * Whether people find, use and buy a live product (src/loop/productUsage.ts).
+ * Every report here is made up: no real site, tag, client or number.
+ */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { LoopApi } from "../src/loop/api.js";
+import { addRatingSample, productUsage, usageSourcesProblem, type ReaderRun, type UsageMetric, type UsageSource } from "../src/loop/productUsage.js";
+
+const dirs: string[] = [];
+afterEach(() => dirs.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+const temp = () => {
+  const dir = mkdtempSync(join(tmpdir(), "arcadia-usage-"));
+  dirs.push(dir);
+  return dir;
+};
+
+const NOW = new Date("2026-12-30T18:00:00Z");
+const weekly = (visits: (number | null)[]) => visits.map((value, i) => ({
+  kind: "weekly", start: `2026-12-${String(1 + i * 7).padStart(2, "0")}T00:00:00.000Z`, end: `2026-12-${String(8 + i * 7).padStart(2, "0")}T00:00:00.000Z`, visits: value
+}));
+const dailyReport = (overrides: Record<string, unknown> = {}, site: Record<string, unknown> = {}) => ({
+  format: 1, reportDay: "2026-12-29", runAt: "2026-12-30T16:00:00.000Z", status: "Collected",
+  sites: [{
+    key: "meadow", name: "Meadow", status: "Collected",
+    traffic: { value: { day: { visits: 3, views: 5 }, week: { visits: 20, views: 40 }, history: [{ kind: "daily", start: "2026-12-29", end: "2026-12-30", visits: 3 }, ...weekly([11, 12, null, 14])] } },
+    events: { value: { rows: [{ event: "contact_sent", detail: "", version: "v1", day: 1, week: 4 }, { event: "store_click", detail: "", version: "v1", day: 0, week: 9 }] } },
+    ...site
+  }],
+  ...overrides
+});
+
+function siteSource(dir: string, extra: Partial<UsageSource> = {}): UsageSource {
+  return { kind: "site-analytics", report: join(dir, "reports", "latest.json"), site: "meadow", enquiries: ["contact_sent"], ...extra };
+}
+const write = (file: string, data: unknown) => {
+  mkdirSync(join(file, ".."), { recursive: true });
+  writeFileSync(file, typeof data === "string" ? data : JSON.stringify(data));
+};
+const siteProject = (usage: UsageSource[]) => ({ slug: "meadow", title: "Meadow", releases: [{ kind: "site" as const, url: "https://meadow.example.com/" }], usage });
+const line = (usage: ReturnType<typeof productUsage>[number], key: string) => usage.lines.find((l) => l.key === key)!.metric;
+const measured = (metric: UsageMetric) => {
+  expect(metric.state).toBe("measured");
+  return metric as Extract<UsageMetric, { state: "measured" }>;
+};
+
+describe("the daily site-analytics report", () => {
+  it("shows four weeks of visitors and the week's enquiries with their source and date, and unknown as unknown", () => {
+    const dir = temp();
+    const source = siteSource(dir);
+    write(source.report, dailyReport());
+    const [usage] = productUsage([siteProject([source])], {}, NOW);
+    expect(usage.live).toBe(true);
+    const visitors = measured(line(usage, "visitors"));
+    expect(visitors.weeks.map((w) => w.value)).toEqual([11, 12, null, 14]);
+    expect(visitors.weeks[0]).toMatchObject({ start: "2026-12-01", end: "2026-12-08" });
+    expect(visitors).toMatchObject({ asOf: "2026-12-29", stale: null, source: expect.stringMatching(/site-analytics/) });
+    const enquiries = measured(line(usage, "enquiries"));
+    expect(enquiries.weeks).toEqual([{ start: "2026-12-23", end: "2026-12-30", value: 4 }]);
+    // No sale event is named for this site: said, not zero.
+    expect(line(usage, "sales")).toMatchObject({ state: "not-connected", why: expect.stringMatching(/No event/) });
+    // A named event with no row can't tell none from not sent: unknown, never 0.
+    const named = productUsage([siteProject([{ ...source, sales: ["paid"] }])], {}, NOW)[0];
+    expect(line(named, "sales")).toMatchObject({ state: "measured", weeks: [{ value: null }], note: expect.stringMatching(/no paid event/) });
+  });
+
+  it("says when the report is old, failed, or doesn't have the site", () => {
+    const dir = temp();
+    const source = siteSource(dir);
+    write(source.report, dailyReport({ reportDay: "2026-12-20" }));
+    expect(measured(line(productUsage([siteProject([source])], {}, NOW)[0], "visitors")).stale).toMatch(/Old: the latest report is for 2026-12-20/);
+
+    write(source.report, { format: 1, reportDay: "2026-12-29", status: "Unavailable", error: "No token was available.", sites: [] });
+    const failed = productUsage([siteProject([source])], {}, NOW)[0];
+    for (const key of ["visitors", "enquiries"]) {
+      expect(line(failed, key)).toMatchObject({ state: "unavailable", asOf: "2026-12-29", why: expect.stringMatching(/last daily run failed: No token/) });
+    }
+
+    write(source.report, dailyReport({}, { key: "other" }));
+    expect(line(productUsage([siteProject([source])], {}, NOW)[0], "visitors")).toMatchObject({ state: "unavailable", why: "This site isn't in the daily report." });
+
+    write(source.report, dailyReport({}, { traffic: { error: "Cloudflare said no." }, events: { value: { datasetPending: true, rows: null } } }));
+    const parts = productUsage([siteProject([source])], {}, NOW)[0];
+    expect(line(parts, "visitors")).toMatchObject({ state: "unavailable" });
+    expect(line(parts, "enquiries")).toMatchObject({ state: "unavailable", why: expect.stringMatching(/no events yet/) });
+
+    write(source.report, "{ not json");
+    expect(line(productUsage([siteProject([source])], {}, NOW)[0], "visitors")).toMatchObject({ state: "unavailable", why: expect.stringMatching(/can't be read/) });
+  });
+
+  it("is not connected while the job hasn't run, and carries the prepared operator step once", () => {
+    const dir = temp();
+    const setup = { page: "https://dash.example.com/tokens", access: "Analytics: Read, one account", keyPlace: "the Keychain item example.analytics", minutes: 5, command: "example-install --daily" };
+    const [usage] = productUsage([siteProject([siteSource(dir, { setup, sales: ["paid"] })])], {}, NOW);
+    expect(line(usage, "visitors")).toEqual({ state: "not-connected", why: expect.stringMatching(/hasn't written its report/), setup });
+    for (const key of ["enquiries", "sales"]) expect(line(usage, key)).toEqual({ state: "not-connected", why: expect.stringMatching(/hasn't written/) });
+    // Nothing anywhere says zero.
+    expect(JSON.stringify(usage)).not.toMatch(/"value":0/);
+  });
+});
+
+describe("a Project's own saved weekly report", () => {
+  const output = (fields: Record<string, unknown> = {}) => JSON.stringify({
+    generatedAt: "2026-12-28T16:00:00.000Z", refresh: "collected", period: { start: "2026-12-21", end: "2026-12-28" },
+    weekly: [{ start: "2026-11-30", end: "2026-12-07", value: 31, status: "measured" }, { start: "2026-12-07", end: "2026-12-14", value: null, status: "unavailable" },
+      { start: "2026-12-14", end: "2026-12-21", value: 33, status: "measured" }, { start: "2026-12-21", end: "2026-12-28", value: 34, status: "measured" }],
+    requests: [{ label: "Form A", value: 2, status: "measured" }, { label: "Form B", value: 1, status: "measured" }],
+    paid: null, ...fields
+  });
+
+  function saved(dir: string) {
+    const source: UsageSource = { kind: "saved-report", report: join(dir, "weekly.txt"), reader: join(dir, "reader.mjs"), export: "readWeekly" };
+    write(source.report, "made-up weekly report");
+    write(source.reader!, "export const readWeekly = () => ({});");
+    return source;
+  }
+
+  it("reads through the Project's own reader, once per changed report", () => {
+    const dir = temp();
+    const source = saved(dir);
+    const run = vi.fn<ReaderRun>(() => ({ ok: true, output: output() }));
+    const [usage] = productUsage([siteProject([source])], {}, NOW, run);
+    expect(run).toHaveBeenCalledWith(source.reader, "readWeekly", source.report);
+    expect(measured(line(usage, "visitors")).weeks.map((w) => w.value)).toEqual([31, null, 33, 34]);
+    expect(measured(line(usage, "enquiries")).weeks).toEqual([{ start: "2026-12-21", end: "2026-12-28", value: 3 }]);
+    expect(line(usage, "sales")).toMatchObject({ state: "not-connected" });
+    productUsage([siteProject([source])], {}, NOW, run);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("says when the weekly report is old, failed, or its reader fails", () => {
+    const dir = temp();
+    const source = saved(dir);
+    const once = (text: string | null) => productUsage([siteProject([{ ...source, export: `e${Math.random().toString(36).slice(2)}` }])], {}, NOW,
+      () => text === null ? { ok: false, why: "The Project's own reader couldn't read its saved report." } : { ok: true, output: text })[0];
+    expect(measured(line(once(output({ generatedAt: "2026-12-14T16:00:00.000Z" })), "visitors")).stale).toMatch(/Old: .*2026-12-14/);
+    expect(line(once(output({ refresh: "unavailable" })), "visitors")).toMatchObject({ state: "unavailable", why: expect.stringMatching(/failed/) });
+    expect(line(once(null), "enquiries")).toMatchObject({ state: "unavailable", why: expect.stringMatching(/own reader/) });
+    expect(line(once(output({ requests: [{ label: "A", value: 2, status: "measured" }, { label: "B", value: null, status: "unavailable" }] })), "enquiries"))
+      .toMatchObject({ state: "measured", weeks: [{ value: null }] });
+    expect(line(once(output({ paid: { value: 2, status: "measured" } })), "sales")).toMatchObject({ state: "measured", weeks: [{ value: 2 }] });
+  });
+
+  it("runs a real reader module in its own process and passes on only its totals", () => {
+    const dir = temp();
+    const source = saved(dir);
+    write(source.reader!, `export function readWeekly(text) {
+      return { generatedAt: "2026-12-28T16:00:00.000Z", refresh: "collected", period: { start: "2026-12-21", end: "2026-12-28" }, legacyText: text,
+        visits: { weekly: [{ start: "2026-12-21", end: "2026-12-28", value: 7, status: "measured" }] },
+        acceptedRequests: { items: [{ label: "A", value: 1, status: "measured" }] } };
+    }`);
+    const [usage] = productUsage([siteProject([source])], {}, NOW);
+    expect(measured(line(usage, "visitors")).weeks).toEqual([{ start: "2026-12-21", end: "2026-12-28", value: 7 }]);
+    expect(JSON.stringify(usage)).not.toContain("made-up weekly report");
+  });
+});
+
+describe("apps", () => {
+  it("shows four weeks of public ratings, and installs and sales as not connected", () => {
+    let samples = addRatingSample(undefined, new Date("2026-12-01T10:00:00Z"), { average: 4.1, count: 10 });
+    for (const [at, average, count] of [["2026-12-02T10:00:00Z", 4.2, 11], ["2026-12-09T10:00:00Z", 4.3, 12], ["2026-12-16T10:00:00Z", 4.4, 13], ["2026-12-23T10:00:00Z", 4.5, 14], ["2026-12-30T10:00:00Z", 4.6, 15]] as const) {
+      samples = addRatingSample(samples, new Date(at), { average, count });
+    }
+    // An older reading arriving late never replaces a newer one.
+    samples = addRatingSample(samples, new Date("2026-12-29T10:00:00Z"), { average: 1, count: 1 });
+    const project = { slug: "kite", title: "Kite", releases: [{ kind: "app-store" as const, bundleId: "com.example.kite" }] };
+    const [usage] = productUsage([project], { "app-store:com.example.kite": samples }, NOW);
+    expect(usage.lines.map((l) => l.key)).toEqual(["installs", "sales", "ratings"]);
+    const ratings = measured(line(usage, "ratings"));
+    expect(ratings.weeks.map((w) => [w.start, w.value, w.count])).toEqual([["2026-12-07", 4.3, 12], ["2026-12-14", 4.4, 13], ["2026-12-21", 4.5, 14], ["2026-12-28", 4.6, 15]]);
+    expect(line(usage, "installs")).toMatchObject({ state: "not-connected", why: expect.stringMatching(/App Store Connect/) });
+    expect(line(productUsage([project], {}, NOW)[0], "ratings")).toMatchObject({ state: "not-connected" });
+  });
+
+  it("is not live without a release watch, customer page or report", () => {
+    expect(productUsage([{ slug: "idea", title: "Idea" }], {}, NOW)[0]).toEqual({ slug: "idea", title: "Idea", live: false, lines: [] });
+    expect(line(productUsage([{ slug: "s", title: "S", customerPages: [{ label: "Home", url: "https://s.example.com/", text: "Hi" }] }], {}, NOW)[0], "visitors"))
+      .toMatchObject({ state: "not-connected", why: "No report is set up for this product on this host." });
+  });
+});
+
+describe("host settings", () => {
+  it("validates sources and keeps them on the host only", () => {
+    expect(usageSourcesProblem([{ kind: "site-analytics", report: "reports/latest.json", site: "a" }])).toMatch(/absolute path/);
+    expect(usageSourcesProblem([{ kind: "saved-report", report: "/r.txt", reader: "/x.mjs" }])).toMatch(/reader module/);
+    expect(usageSourcesProblem([{ kind: "site-analytics", report: "/r.json", site: "a", setup: { page: "http://x", access: "a", keyPlace: "k", minutes: 5 } }])).toMatch(/https/);
+    expect(usageSourcesProblem([{ kind: "site-analytics", report: "/r.json", site: "a", enquiries: ["Bad Name"] }])).toMatch(/snake case/);
+
+    const dir = temp();
+    const api = new LoopApi(join(dir, "state"), {}, () => NOW);
+    const repoPath = join(dir, "meadow");
+    mkdirSync(repoPath);
+    api.registerProject({ slug: "meadow", title: "Meadow", repoPath });
+    expect(() => api.updateSettings("meadow", { usage: [{ kind: "other" }] as never })).toThrow(/site-analytics or saved-report/);
+    const source = siteSource(dir);
+    api.updateSettings("meadow", { releases: [{ kind: "site", url: "https://meadow.example.com/" }], usage: [source] });
+    write(source.report, dailyReport());
+    expect(measured(line(api.productUsage("meadow"), "visitors")).weeks).toHaveLength(4);
+  });
+
+  it("saves the public rating the health check reads", async () => {
+    const dir = temp();
+    const api = new LoopApi(join(dir, "state"), {}, () => NOW);
+    const repoPath = join(dir, "kite");
+    mkdirSync(repoPath);
+    api.registerProject({ slug: "kite", title: "Kite", repoPath });
+    api.updateSettings("kite", { releases: [{ kind: "app-store", bundleId: "com.example.kite" }] });
+    await api.checkProductHealth({ app: async () => ({ version: "1.0", releasedAt: null, notes: null, url: null, rating: { average: 4.5, count: 8 } }), site: async () => ({ status: 200, body: "<title>Example Domain</title>" }) });
+    expect(measured(line(api.productUsage("kite"), "ratings")).weeks).toEqual([{ start: "2026-12-28", end: "2027-01-04", value: 4.5, count: 8 }]);
+  });
+});

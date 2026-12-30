@@ -24,6 +24,10 @@ export interface ConversationTaskInput {
   ask: string;
   /** The model and effort their words ask for ("with a smaller model"); absent, read from `ask` itself. */
   modelChoice?: ModelChoice | null;
+  /** Extra tools its worker may use without asking. Set only from a plugin the operator turned on (plugins.ts), never from a request. */
+  allowTools?: string[];
+  /** The plugin start this came from (LoopTask.plugin). */
+  plugin?: LoopTask["plugin"];
 }
 
 const MAX_TITLE = 200;
@@ -63,6 +67,8 @@ export function prepareConversationTask(project: LoopProject, input: Conversatio
   // Only what their words ask for: nothing said leaves the agent's default in Settings, else its own.
   const choice = cleanChoice(input.modelChoice ?? undefined) ?? choiceFromWords(ask);
   if (choice) task.modelChoice = choice;
+  if (input.allowTools?.length) task.allowTools = input.allowTools;
+  if (input.plugin) task.plugin = input.plugin;
   return task.id;
 }
 

@@ -7,6 +7,12 @@ question: Should Arcadia get a small plugin system, where a host adds commands, 
 
 # Arcadia plugins
 
+> **Built in part, 2026-12-30**, at the operator's request: see [plugins.md](../plugins.md) for what exists.
+> It keeps this proposal's rules (copied to the host, off until the operator turns it on, a fingerprint, no
+> authority, honest about not being a security wall). It differs in shape: the folder follows the open Agent
+> Plugins 1.0 layout, and a plugin adds rules, skills, one-press starts and MCP connections instead of a
+> `bin/` program. Project kinds, swappable crews and moving the Lab out are not built.
+
 Status: proposal, 2026-12-24, tracked in #3814. It authorizes nothing and changes no code. It would extend
 [the module integration contract](module-integration-contract.md) (Decision 0074), which today says "no new
 plugin mechanism".

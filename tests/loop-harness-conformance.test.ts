@@ -675,7 +675,7 @@ describe("guard hook", () => {
     expect(bash("git status \\\n--short")).toBe("allow");
     expect(bash("git commit -m 'source of truth; exec summary'")).toBe("allow");
     expect(bash("git commit -m 'fix (scope): parens in a message'")).toBe("allow");
-    expect(judge(policy, "apply_patch", { input: "*** Begin Patch" })).toBe("allow");
+    expect(judge(policy, "apply_patch", { input: "*** Begin Patch\n*** Update File: a.ts\n@@\n-a\n+b\n*** End Patch" })).toBe("allow");
     expect(judge(policy, "update_plan", {})).toBe("allow");
     expect(judge(policy, "mcp__github__merge_pull_request", {})).toBe("ask");
     expect(judge({ ...policy, allow: [...policy.allow, "Bash(make:*)"] }, "Bash", { command: "make build" })).toBe("allow");

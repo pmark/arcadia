@@ -172,6 +172,7 @@ const PLACES: { hash: string; dialog?: string }[] = [
   { hash: "#/projects" },
   { hash: "#/new" },
   { hash: "#/learned" },
+  { hash: "#/plugins" },
   { hash: "#/lab" },
   { hash: "#/lab/hello" },
   { hash: "#/lab/tide-clock" },

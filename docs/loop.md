@@ -195,6 +195,17 @@ Customer pages use the same outage rules as release watches. In **Releases → C
 
 Each confirmed outage gets one read-only investigation while it is open. The loop switches, the Project pause and both Project caps apply. The investigation uses one daily start and finishes within the health check using saved observations. The existing request and **Customer recoveries** show the finding and a next step. If a switch or limit holds it, the request says why and the next sample checks again while the outage is still open. The investigation uses the existing outage request without a separate ping.
 
+#### Whether people find, use and buy it
+
+A live product's **Velocity** view ends with **Customers** (`src/loop/productUsage.ts`, `apps/web/src/views/Usage.tsx`): visitors and enquiries for a site, installs and App Store ratings for an app, and sales, each by week with its source and date. Arcadia reads only reports the host already keeps. It queries no analytics provider, reads no key and collects nothing. A line is measured, **Not connected** (why, plus the prepared step when there is one) or **Unavailable** (an old, failed or unreadable report, said in words). Unknown is never zero: a week the source didn't count, or an event name with no row, shows as unknown.
+
+`arcadia loop releases usage <slug>` shows the lines; `--set '<json list>'` replaces the product's sources in its host settings. The paths live only there, never in a repository. Two kinds:
+
+- `{"kind":"site-analytics","report":"/abs/latest.json","site":"<key>","enquiries":["<event>"],"sales":["<event>"]}` reads the private analytics package's daily `latest.json` (format 1): four weeks of visits, and the last seven days of the named events. A report day older than two days is called old; status `Unavailable` is a failed run.
+- `{"kind":"saved-report","report":"/abs/report","reader":"/abs/module.mjs","export":"<function>"}` reads a Project's own saved weekly report through that Project's own reader, in a separate Node process with no secrets in its environment, once per changed file. A report older than eight days is called old.
+
+Any source can carry a `setup`: `{"page":"https://…","access":"…","keyPlace":"…","minutes":5,"command":"…"}`. While its report is missing, the line shows that one step: the exact page, the read-only access to choose, where the key goes, how long it takes and the one command to run. Workers prepare the step; they never look for, create or test a key. App Store ratings come from the public listing the health check already reads, one saved per week, four weeks. Installs and App Store sales stay not connected until an App Store Connect reader is built.
+
 ### Every board project has a coordinator
 
 A board project the loop doesn't know yet (one a board import brought in) is set up on its own: Arcadia looks for a checkout of the project's `repo` inside the projects root (home, or `ARCADIA_PROJECTS_ROOT`; at most 5 levels, never inside `node_modules`, hidden folders or another repository, and never a worktree) and registers the Project on it when exactly one is found. This happens after every `board import`, when the app reads the board (at most every ten minutes), and when a step of that project is launched. Nothing inside the checkout is written.

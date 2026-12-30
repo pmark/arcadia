@@ -8,6 +8,7 @@ import { contributionBrief, contributionOf } from "./contribution.js";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { ARTIFACTS_BRIEF } from "./artifacts.js";
+import { pluginsBrief, type LoadedPlugin } from "./plugins.js";
 import { listProjectSkills, skillsBrief, type ProjectSkill } from "./skills.js";
 import { NOT_BUILT_FILE } from "./notBuilt.js";
 import { placesBrief } from "./places.js";
@@ -185,6 +186,8 @@ export interface BriefInput {
   artifacts?: boolean;
   /** The project's skills; read from its repo when absent. */
   skills?: ProjectSkill[];
+  /** The plugins on for this project (plugins.ts); none when absent. */
+  plugins?: readonly LoadedPlugin[];
 }
 
 /**
@@ -248,6 +251,7 @@ export function buildPersonaBrief(input: BriefInput): string {
     lines.push("## Earlier on this task", ...input.history.map((line) => `- ${line}`), "");
   }
   lines.push(...skillsBrief(input.skills === undefined ? listProjectSkills(project.repoPath) : input.skills, keepsRecords));
+  lines.push(...pluginsBrief(input.plugins ?? [], task));
   lines.push(
     "## Project memory",
     memory ?? (contribution ? "This repository has no memory index. Don't add one." : `No memory index yet at ${project.memoryIndex}. If you learn something a later worker needs, create it and add one line per note.`),

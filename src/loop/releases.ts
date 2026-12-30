@@ -101,7 +101,9 @@ export interface ReleaseCheck {
   page?: { varying: string[]; stable: string[] };
 }
 
-export interface AppReading { version: string; releasedAt: string | null; notes: string | null; url: string | null }
+export interface AppReading { version: string; releasedAt: string | null; notes: string | null; url: string | null;
+  /** The listing's public average rating and how many ratings it has; absent when the store gives none. */
+  rating?: { average: number; count: number } }
 /** Apple's public lookup for one bundle id. Null: the store has no such app now. Rejects when it can't be read. */
 export type AppLookup = (bundleId: string, country: string) => Promise<AppReading | null>;
 /** One public GET. Rejects when the address can't be reached. */
@@ -476,7 +478,10 @@ export const appStoreLookup: AppLookup = async (bundleId, country) => {
   const found = ((await response.json()) as { results?: Record<string, unknown>[] }).results?.find((item) => item.bundleId === bundleId);
   if (typeof found?.version !== "string") return null;
   const text = (value: unknown) => (typeof value === "string" ? value : null);
-  return { version: found.version, releasedAt: text(found.currentVersionReleaseDate), notes: text(found.releaseNotes), url: text(found.trackViewUrl) };
+  const average = found.averageUserRating, count = found.userRatingCount;
+  const rating = typeof average === "number" && average >= 0 && average <= 5 && typeof count === "number" && Number.isSafeInteger(count) && count > 0
+    ? { rating: { average, count } } : {};
+  return { version: found.version, releasedAt: text(found.currentVersionReleaseDate), notes: text(found.releaseNotes), url: text(found.trackViewUrl), ...rating };
 };
 
 /** Whether an address is the host's own, a private network's, link-local, shared, multicast or reserved: never a public site. */
