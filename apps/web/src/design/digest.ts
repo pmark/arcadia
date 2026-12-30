@@ -109,6 +109,8 @@ export function composeDigest(projects: Pick<LoopProject, "slug" | "tasks">[], c
   const stuck: DigestRow[] = [];
   for (const p of projects) {
     for (const t of p.tasks) {
+      // A scheduled check isn't a merge. Real pull requests still count.
+      if (t.scheduleId && !t.attempts.some((a) => a.links.some((link) => link.includes("/pull/")))) continue;
       if (t.mergedAt && after(t.mergedAt, from)) merged.push({ kind: "task", id: t.id, project: p.slug, title: t.title, status: "done", at: t.mergedAt, new: true });
       // A task that gave up and raised a card is counted once, under need you.
       // A failure Arcadia's sandbox caused, or one stood down or already accepted, isn't stuck on the operator (notYours.ts).

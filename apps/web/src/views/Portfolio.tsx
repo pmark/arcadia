@@ -63,6 +63,10 @@ export function Portfolio() {
         </div>
       </section>
       <ReleasesHomeRow />
+      <a className="panel row velocity-home" href={href({ name: "scheduled" })}>
+        <span className="t-heading grow">Scheduled work</span>
+        <span className="chevron" aria-hidden="true" />
+      </a>
       <VelocityHomeRow />
       <a className="panel row settings-home" href={portfolioSettingsHref()}>
         <span className="grow">Settings shared by every project</span>

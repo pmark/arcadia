@@ -10,6 +10,7 @@
 import { activeTasks, recentTasks, triesOf } from "../src/design/activeTasks.ts";
 import { cardSelectionRevision } from "../../../src/loop/cards.ts";
 import { troublesOf } from "../../../src/loop/trouble.ts";
+import type { ScheduleChange, ScheduledWork } from "../../../src/loop/recurring.ts";
 import { calculatePriority } from "./priority.ts";
 import type { HostWorkPriority } from "../../../src/loop/workStatus.ts";
 import { activityHistory } from "../src/design/activityHistory.ts";
@@ -189,6 +190,10 @@ export interface LoopApiLike {
   removeStandingAllow?(id: string): boolean;
   /** The settings every project shares (src/loop/api.ts). Optional, so an older loop still serves the rest. */
   portfolioSettings?(): PortfolioSettings & { autopilot?: unknown };
+  scheduledWork?(): ScheduledWork[];
+  changeSchedule?(slug: string, id: string, change: ScheduleChange): void;
+  stopSchedule?(slug: string, id: string): void;
+  captureSchedule?(slug: string, requestId: string, words: string, clarification?: string): string | null;
   updatePortfolioSettings?(patch: PortfolioSettingsPatch): PortfolioSettings & { autopilot?: unknown };
   /** The Arcadia Way report `arcadia way` prints (src/loop/way.ts). Optional, so an older loop still serves the rest. */
   wayStatus?(): WayStatus;
@@ -361,6 +366,21 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
   };
 
   const project = (slug: string): LoopProject => guard(() => api.getProject(slug));
+  // Cards already carry successes, reminders and the pause question. The
+  // earlier failures need a report, but no card, push or coordinator turn.
+  const messagesFor = (p: LoopProject, cards: DecisionCard[]) => {
+    const messages = conversations.read(p.slug);
+    const asked = new Set(cards.filter((c) => c.questionKey.startsWith("schedule:")).map((c) => c.taskId));
+    for (const task of p.tasks) {
+      const run = task.attempts.at(-1);
+      if (!task.scheduleId || task.status !== "skipped" || run?.outcome !== "failed" || !run.endedAt || asked.has(task.id)) continue;
+      messages.push({
+        id: `schedule-${run.id}`, project: p.slug, at: run.endedAt, from: { kind: "persona", persona: "rowan" },
+        about: { kind: "task", id: task.id }, parts: [{ kind: "text", text: `“${task.title}” failed. ${run.summary ?? ""}` }]
+      });
+    }
+    return withCards(messages, cards, p.slug);
+  };
   // Plans stopped at the operator's own step; a loop that can't say adds none, and a read that fails hides nothing else.
   const stops = (): YourStep[] => {
     try {
@@ -566,8 +586,9 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
           const p = project(s.slug);
           const active = p.plans.filter((pl) => pl.status === "approved").sort((a, b) => a.priority - b.priority)[0];
           const wait = !p.settings.paused && active && s.counts.ready > 0 ? s.blockedBy : null;
-          const times = p.tasks.map((t) => t.updatedAt ?? "").filter(Boolean).sort();
-          const read = p.tasks.map(withProgress);
+          const visible = p.tasks.filter((t) => !t.attempts.at(-1)?.quietSchedule);
+          const times = visible.map((t) => t.updatedAt ?? "").filter(Boolean).sort();
+          const read = visible.map(withProgress);
           return {
             slug: s.slug,
             title: s.title,
@@ -582,11 +603,11 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
             paused: p.settings.paused,
             lastActivityAt: times.at(-1) ?? null,
             activeTasks: activeTasks(read, p.settings).map((t) => ({ ...t, agent: agentOf(p.tasks, t.id) })),
-            recentTasks: recentTasks(p.tasks, now().getTime()).map((t) => ({ ...t, agent: agentOf(p.tasks, t.id) })),
-            tries: triesOf(p.tasks),
+            recentTasks: recentTasks(visible, now().getTime()).map((t) => ({ ...t, agent: agentOf(p.tasks, t.id) })),
+            tries: triesOf(visible),
             troubles: troublesOf(p as Parameters<typeof troublesOf>[0], failedCards.get(p.slug) ?? [], loopOn),
             plans: planCounts(p),
-            lastDone: lastFinished(p.tasks),
+            lastDone: lastFinished(visible),
             milestoneEvidence: api.visionCheckpoints?.milestoneEvidence(s.slug) ?? { status: "unknown" },
             yourSteps: stopped.filter((step) => step.project === s.slug)
           };
@@ -609,7 +630,8 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
           return null;
         }
       } : undefined;
-      return activityHistory(projects, api.listCards({ project: query.project }), query, now(), agentOfTask, progress);
+      const visible = projects.map((p) => ({ ...p, tasks: p.tasks.filter((t) => !t.attempts.at(-1)?.quietSchedule) }));
+      return activityHistory(visible, api.listCards({ project: query.project }), query, now(), agentOfTask, progress);
     }),
 
     project: (slug) =>
@@ -633,7 +655,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         Promise.resolve().then(() => {
           const p = project(slug);
           const cards = api.listCards({ project: slug });
-          return { messages: withCards(conversations.read(slug), cards, slug), tasks: p.tasks, cards, steps: projectSteps(slug) };
+          return { messages: messagesFor(p, cards), tasks: p.tasks, cards, steps: projectSteps(slug) };
         }),
       events: () => threads.read(),
       append: (event) => threads.append(event),
@@ -646,7 +668,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         const cards = api.listCards({ project: slug });
         const marks = threads ? foldMarks(threads.read(), slug) : noMarks();
         // Every message carries its thread, placed over the whole conversation before it is narrowed.
-        let list = withThreads(withCards(conversations.read(slug), cards, slug), { tasks: p.tasks, cards, steps: projectSteps(slug), marks });
+        let list = withThreads(messagesFor(p, cards), { tasks: p.tasks, cards, steps: projectSteps(slug), marks });
         if (o?.about) {
           const key = checkThreadKey(o.about);
           list = list.filter((m) => m.thread?.key === key);
@@ -715,6 +737,10 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         Promise.resolve().then(() => guard(() => api.changeFocusInterruption!(change))),
     } : {}),
     workPriority,
+    ...(api.scheduledWork ? { scheduledWork: async () => guard(() => api.scheduledWork!()) } : {}),
+    ...(api.changeSchedule ? { changeSchedule: async (slug: string, id: string, change: ScheduleChange) => guard(() => api.changeSchedule!(slug, id, change)) } : {}),
+    ...(api.stopSchedule ? { stopSchedule: async (slug: string, id: string) => guard(() => api.stopSchedule!(slug, id)) } : {}),
+    ...(api.captureSchedule ? { captureSchedule: (slug: string, id: string, words: string, clarification?: string) => api.captureSchedule!(slug, id, words, clarification) } : {}),
     ...(api.focusChoice && api.setFocusChoice ? {
       setFocusChoice: (id: string | null) => Promise.resolve().then(async () => {
         if (id === null) return guard(() => api.setFocusChoice!(null));

@@ -303,11 +303,14 @@ describe("the skill's commands behave the same for every coding agent", () => {
     const before = api.getProject("number-trek");
     expect(before.plans).toHaveLength(1);
     expect(before.plans[0].status).toBe("draft");
-    const invalid = await save(queue, "Export", stateDir, [steps[0], { ...steps[1], instructions: [] }]);
+    const invalid = await save(queue, "Export", stateDir, [steps[0], { ...steps[1], instructions: ["x".repeat(2001)] }]);
     expect(invalid.err).toMatch(/Nothing was saved.*instruction/i);
     expect(api.getProject("number-trek")).toEqual(before);
 
-    const queued = await save(queue, "Export");
+    const queued = await save(queue, "Export", stateDir, [steps[0], { ...steps[1], instructions: [] }]);
+    expect(queued.code).toBe(0);
+    expect(queued.out).toContain("“Check” is missing what to do or decide, recommendation, reason, minutes, what it frees, exact link.");
+    expect(api.getProject("number-trek").tasks.find((task) => task.owner === "operator")?.instructions).toEqual([{ text: "Check" }]);
     expect(queued.out).toContain('Updated "Export" in Number Trek as queued.');
     expect(queued.out).toContain(`Link: https://operator.example/#/p/number-trek/plan/${before.plans[0].id}`);
     const duplicate = await save(queue, "Export");

@@ -96,6 +96,21 @@ up when you need it.
   are stuck, the tile, `arcadia loop status` and the tick log list what holds
   them up, starting with the blocker that holds the most tasks. A task waiting
   for two things counts once toward each.
+- **Scheduling work.** In any Project's conversation, say “Every Monday,
+  check the App Store listing” or “Remind me Friday.” Rowan reads back the
+  first time in the Project's time zone. Add “at 4 PM” for a different time
+  from the 9 AM default. Without a time, put a comma after the schedule,
+  as in “Daily, check the builds.” Messages like “Every Monday we meet”
+  and “Remind me what we decided” go to Rowan as regular conversation.
+  Projects › Scheduled work lists the next time and
+  last result for every Project. Pause skips upcoming runs. Change edits
+  the day and time in the Project's time zone. Resume starts at the next
+  scheduled time. Stop cancels future runs and lets active work finish.
+  Results appear in the Project conversation and the brief. A check that
+  finds nothing new updates only the list. Three failures in a row pause
+  the schedule and raise one question about resuming it. A scheduled job
+  can search the web by itself, and asks before it opens a page. The loop must be
+  enabled for a due job to run.
 - **Changing triage.** In the Operator app, open Projects › Settings ›
   Triage. It is on by default and sorts open work by importance first. Save it
   off to sort by how many steps each item unblocks first. The next read uses
@@ -198,6 +213,8 @@ When a milestone is verified, one screen may celebrate it quietly: the project b
 To rehearse the glance test without real projects, open `?source=fixtures&projects=100&seed=2612&urgent=97#/display`: 100 seeded projects, with the only one that needs you at place 97.
 
 ## The Focus Board: launch work from one screen
+
+Open your step in a plan to see what to do, how long it takes, what it frees up and where to go. Arcadia shows its recommendation with the reason when both are recorded. **Plan and time waiting** holds the original checks. A plan can still be saved with gaps. The save reply names them.
 
 When a task fails, Arcadia tries again by itself first. **Needs you** shows only what it couldn't clear or what only you can do. The next check also restores missing failure cards from earlier runs. Choose **Try again** to make the task ready or **Skip it** to let dependent steps proceed. For a blocked task, retry only after fixing the blocker, or choose **Escalate the blocker** to have Arcadia put a fresh worker on it.
 

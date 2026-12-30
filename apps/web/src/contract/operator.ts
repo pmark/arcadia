@@ -346,7 +346,7 @@ export interface PlanSave {
     title: string;
     outcome: string;
     acceptance: string[];
-    steps: { title: string; acceptance?: string[]; persona?: PersonaId | null; size?: "XS" | "S" | "M" | "L" | "XL" | null; owner?: "agent" | "operator"; instructions?: string[] }[];
+    steps: { title: string; acceptance?: string[]; persona?: PersonaId | null; size?: "XS" | "S" | "M" | "L" | "XL" | null; owner?: "agent" | "operator"; instructions?: (string | BoardInstruction)[] }[];
     inOrder?: boolean;
   };
   /** wake: the back burner's way back ({kind: "date", on} | {kind: "after", plan} | {kind: "room"} | {kind: "someday"}). */
@@ -404,6 +404,7 @@ export interface PlanStart {
 export type TaskStatus = "ready" | "running" | "needs-you" | "done" | "failed" | "skipped";
 
 export interface TaskAttempt {
+  quietSchedule?: true;
   id: string;
   persona: PersonaId;
   workerId?: string | null;
@@ -493,6 +494,7 @@ export interface TaskProgress {
 
 export interface LoopTask {
   id: string;
+  scheduleId?: string;
   planId: string;
   title: string;
   acceptance: string[];
@@ -682,6 +684,8 @@ export type BoardStepKind = "agent" | "agent-mac" | "you";
 /** One line of a "you" step's instructions. */
 export interface BoardInstruction {
   text: string;
+  recommendation?: string;
+  reason?: string;
   /** Something to type or paste, shown with a Copy button. */
   command?: string;
   /** https URL of where to do it. */
@@ -728,6 +732,8 @@ export interface BoardTaskState {
 }
 
 export interface BoardStep {
+  /** First named step still held up by this one, from the live plan. */
+  frees?: string;
   selectionRevision?: string;
   code: string;
   project: string;
@@ -1422,6 +1428,8 @@ export interface Brief {
   headline: string;
   lines: string[];
   spoken: string;
+  /** Other scheduled results from this window, behind the short readout. */
+  moreScheduled?: string[];
   needYou: DigestRow[];
   merged: DigestRow[];
   stuck: DigestRow[];
@@ -1489,7 +1497,15 @@ import type { HelpProjection } from "../../../../src/loop/helpOverTime.ts";
  * Everything the app can read or ask for. Each verb maps to one LoopApi call
  * or to the conversation store; the host adapter must not add authority.
  */
+export type { ScheduledWork, ScheduleChange } from "../../../../src/loop/recurring.ts";
+import type { ScheduledWork, ScheduleChange } from "../../../../src/loop/recurring.ts";
+
 export interface OperatorSource {
+  scheduledWork?(): Promise<ScheduledWork[]>;
+  changeSchedule?(slug: string, id: string, change: ScheduleChange): Promise<void>;
+  stopSchedule?(slug: string, id: string): Promise<void>;
+  /** Host-only. The conversation supplies the operator's actual turn, never a model-produced schedule. */
+  captureSchedule?(slug: string, requestId: string, words: string, clarification?: string): string | null;
   protectedFocus?(): Promise<import("../../../../src/loop/focusFirewall.ts").FocusView | null>;
   changeFocusInterruption?(change: import("../../../../src/loop/focusFirewall.ts").FocusInterruptionChange): Promise<import("../../../../src/loop/focusFirewall.ts").FocusView | null>;
   resumeStep?(): Promise<{ code: string; title: string } | null>;

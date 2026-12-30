@@ -22,7 +22,7 @@
  * Pure apart from the ledger file: GitHub reads, reviews, merges and pings
  * are the host's (apps/web/server/prFlow.ts).
  */
-import { mergeHold } from "./notBuilt.js";
+import { mergeHold, NOT_BUILT_FILE } from "./notBuilt.js";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { addPlan, addTask } from "./model.js";
@@ -206,13 +206,13 @@ function draftWhy(pr: OpenPr, review: FlowReview): string {
 }
 
 /** Why a pull request the loop's own worker made waits for the operator: its plan or its report leaves something out (notBuilt.ts). */
-export function prGapHolds(project: LoopProject | null, pr: { url: string; headRef: string }): string[] {
+export function prGapHolds(project: LoopProject | null, pr: { url: string; headRef: string }, listed: readonly string[] = []): string[] {
   const plain = (link: string) => link.toLowerCase().replace(/\/$/, "");
   return (project?.tasks ?? [])
     .filter((task) => pr.headRef.startsWith(`loop/${task.id}-`) || task.attempts.some((attempt) => attempt.links.some((link) => plain(link) === plain(pr.url))))
     .flatMap((task) => {
       const plan = project!.plans.find((item) => item.id === task.planId);
-      return (plan && mergeHold(plan, task)) ?? [];
+      return (plan && mergeHold(plan, task, listed)) ?? [];
     });
 }
 
@@ -268,6 +268,8 @@ export interface PrFile {
   status?: string;
   /** The content id (git blob) it has in the pull request. */
   sha?: string;
+  /** docs/not-built.json only: what its new entries asked for, set when adding open entries is all the change does to it (addedOpenGaps). */
+  addsOpenGaps?: string[];
 }
 
 /** A label that always leaves the merge to the operator. */
@@ -275,7 +277,10 @@ export const OPERATOR_MERGE_LABEL = "arcadia:operator-merge";
 /** A label that lets Arcadia merge it even where the path rules below would ask the operator (not past the size limit). */
 export const AUTO_MERGE_LABEL = "arcadia:auto-merge";
 
-/** Changed paths no label hands to Arcadia: a release can go ahead on them (scripts/check-not-built.mjs), so the operator always merges them. */
+/**
+ * Changed paths no label hands to Arcadia: a release can go ahead on them (scripts/check-not-built.mjs), so the operator always merges them.
+ * One exception (operator, 2026-12-30): a change that only adds open entries to the list, which can only hold a release back.
+ */
 const ALWAYS_OPERATOR: { test: RegExp; why: string }[] = [
   { test: /^docs\/decisions\//, why: "it changes a Decision" },
   { test: /^docs\/not-built\.json$/, why: "it changes the list of what you asked for that isn't built" },
@@ -315,6 +320,7 @@ export function operatorMergeReason(files: PrFile[] | null, labels: string[] = [
   // arcadia:auto-merge overrides the path rules only; unreadable files and size still leave it to the operator.
   for (const rule of [...ALWAYS_OPERATOR, ...(names.includes(AUTO_MERGE_LABEL) ? [] : CONSEQUENTIAL)]) {
     for (const f of files) {
+      if (f.addsOpenGaps?.length && f.filename === NOT_BUILT_FILE && f.previousFilename === undefined) continue;
       const path = [f.filename, f.previousFilename].find((name) => name !== undefined && rule.test.test(name));
       if (path) return `${rule.why} (${path})`;
     }

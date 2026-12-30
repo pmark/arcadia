@@ -108,7 +108,20 @@ export function composeBrief(
   const stoppedPlans = new Set((extra.steps ?? []).map((s) => `${s.project}\u0000${s.plan.id}`));
   const next = projects.flatMap((p) => p.tasks.filter((t) => t.status === "ready" && t.owner !== "operator" &&
     !stoppedPlans.has(`${p.slug}\u0000${t.planId}`)).map((t) => ({ p, t })))[0];
-  const lines = [changed, ...highlights.slice(0, 2), ...(next ? [`Next up in ${next.p.title}: ${clip(next.t.title)}.`] : [])];
+  const results = projects.flatMap((p) => p.tasks.flatMap((task) => {
+    if (!task.scheduleId) return [];
+    const run = task.attempts.at(-1);
+    if (!run?.endedAt || run.endedAt <= since || run.quietSchedule || !run.summary ||
+        (run.outcome !== "done" && !(run.outcome === "failed" && task.status === "skipped"))) return [];
+    const title = run.summary === task.title ? "" : `${clip(task.title)} — `;
+    const result = run.outcome === "failed" ? "Failed" : "Scheduled";
+    return [{ at: run.endedAt, line: `${result} in ${p.title}: ${title}${clip(run.summary)}.` }];
+  })).sort((a, b) => b.at.localeCompare(a.at));
+  // Keep the spoken catch-up short even when many checks finished overnight.
+  const [latest, ...moreScheduled] = results.map((r) => r.line);
+  const scheduled = latest ? [latest + (moreScheduled.length ? ` Plus ${moreScheduled.length} more.` : "")] : [];
+  const lines = [changed, ...highlights.slice(0, latest && next ? 1 : 2), ...scheduled, ...(next ? [`Next up in ${next.p.title}: ${clip(next.t.title)}.`] : [])];
 
-  return { at: now.toISOString(), since, headline, lines, spoken: [headline, ...lines].join(" "), needYou, merged: digest.merged, stuck: digest.stuck };
+  return { at: now.toISOString(), since, headline, lines, spoken: [headline, ...lines].join(" "), needYou, merged: digest.merged, stuck: digest.stuck,
+    ...(moreScheduled.length ? { moreScheduled } : {}) };
 }

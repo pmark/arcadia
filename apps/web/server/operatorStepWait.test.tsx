@@ -16,6 +16,37 @@ import { StepSheet } from "../src/views/StepSheet.tsx";
 import { zenAskView, zenState } from "../src/views/zen.ts";
 import { createLoopSource } from "./loopSource.ts";
 
+it("keeps all destinations across progress, labels partial time and omits ungrounded advice", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "operator-parts-"));
+  try {
+    const api = new LoopApi(dir);
+    api.registerProject({ slug: "shop", title: "Shop", repoPath: dir });
+    const plan = api.addPlan("shop", { title: "Print", outcome: "Order confirmed" });
+    const task = api.addTask("shop", {
+      planId: plan.id, title: "Check the order", owner: "operator", acceptance: ["Details match"],
+      instructions: [
+        { text: "Open https://shop.example/order", minutes: 2 },
+        { text: "Check the preview", link: "https://shop.example/preview", recommendation: "No reason given" },
+        { text: "Review the total", link: "https://shop.example/total" }
+      ]
+    });
+    api.setPlanStatus("shop", plan.id, "approved");
+    const code = operatorStepCode(task.id);
+    api.board();
+    api.markBoardStep(code, { checked: [0] });
+    const source = createLoopSource(api, { conversationsDir: join(dir, "conversations") });
+    const board = await ROUTES.board.call(source);
+    const html = renderToStaticMarkup(<SourceProvider source={source}>
+      <StepSheet code={code} board={board} brand={null} people={[]} cards={[]} portfolio={null} />
+    </SourceProvider>);
+    expect(html).toContain("2 min for timed parts");
+    expect(html).not.toContain("No reason given");
+    for (const path of ["order", "preview", "total"]) expect(html.split(`https://shop.example/${path}`)).toHaveLength(2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 it("shows verified and unknown MIDI Operator waits through the Focus board read without writing", async () => {
   const dir = mkdtempSync(join(tmpdir(), "midi-operator-wait-"));
   try {

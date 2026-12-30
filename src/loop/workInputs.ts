@@ -31,6 +31,7 @@ function parked(value: unknown, after: "plan" | "step"): boolean {
 
 function instructions(value: unknown): boolean {
   return rows(value, (line) => record(line) && string(line.text) && optional(line.link, string) &&
+    optional(line.recommendation, string) && optional(line.reason, string) &&
     optional(line.command, string) && optional(line.check, string) && optional(line.undo, string) &&
     optional(line.minutes, Number.isFinite) &&
     optional(line.message, (message) => record(message) && string(message.to) && string(message.body)));
@@ -159,11 +160,15 @@ export function updateWorkBoard<T>(
   stateDir: string,
   now: Date,
   damaged: () => ReadonlySet<string>,
-  update: BoardUpdate<T>
+  update: BoardUpdate<T>,
+  unavailable?: () => T
 ): T {
   const file = boardFile(stateDir);
   return withFileLock(file, () => {
-    const read = workBoard(stateDir, true);
+    // A projection following an already committed plan change can wait for
+    // a readable board. Direct board mutations still fail closed.
+    const read = workBoard(stateDir, !unavailable);
+    if (read.unknown && unavailable) return unavailable();
     if (read.unknown) throw new Error(FOCUS_UNAVAILABLE);
     const { excluded, stored, board, reserved, verified } = verifiedRows(read, damaged(), now);
     const projects = board.projects.length;

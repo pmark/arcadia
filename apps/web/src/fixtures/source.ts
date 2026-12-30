@@ -50,7 +50,7 @@ import { briefSince, composeBrief } from "../design/brief.ts";
 import { projectHealth } from "../design/status.ts";
 import { needsYouNow } from "../design/attention.ts";
 import { bringBack, followWait, letGo, park, planPark, planWaiting, wakeParked, type ParkFacts } from "../../../../src/loop/backBurner.ts";
-import { keepMessages, nextCheckedAt, ticksAfterRewrite } from "../../../../src/loop/instructions.ts";
+import { keepMessages, missingAction, missingDetails, nextCheckedAt, prepareInstruction, ticksAfterRewrite } from "../../../../src/loop/instructions.ts";
 import { withCards } from "../contract/conversation.ts";
 import { checkThreadKey, foldMarks, threadVerbs, withThreads, type ThreadEvent } from "../contract/threads.ts";
 import {
@@ -405,7 +405,13 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     let previous: string | null = null;
     steps.forEach((step, i) => {
       const taskId = `${plan.id}-t${i + 1}`;
-      const operator = step.owner === "operator" ? { owner: "operator" as const, instructions: (step.instructions ?? []).map((text) => ({ text })) } : {};
+      const operator = step.owner === "operator" ? {
+        owner: "operator" as const,
+        instructions: (step.instructions?.length ? step.instructions : [step.title]).map((line, index) => {
+          const part = typeof line === "string" ? { text: line } : line;
+          return prepareInstruction(index === 0 && missingAction(part) ? { ...part, text: step.title } : part);
+        })
+      } : {};
       p.tasks.push({ id: taskId, planId: plan.id, title: step.title, acceptance: step.acceptance, persona: step.persona ?? "ellis" /* the loop infers one; the fixture keeps it simple */, status: "ready", dependsOn: draft.inOrder === false || !previous ? [] : [previous], order: i + 1, attempts: [], openCardId: null, ...operator });
       previous = taskId;
     });
@@ -642,9 +648,6 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       const to = save.place?.to;
       if (!["draft", "queued", "first", "back-burner"].includes(to)) throw new OperatorError("invalid", "Nothing was saved. Say where it goes: draft, queued, first, back-burner.");
       if (to === "back-burner" && !save.place.wake) throw new OperatorError("invalid", "Nothing was saved. The back burner needs its way back.");
-      for (const [i, step] of save.plan.steps.entries()) {
-        if (step.owner === "operator" && !step.instructions?.length) throw new OperatorError("invalid", `Nothing was saved. Step ${i + 1} ("${step.title}") is the operator's step; give it at least one instruction.`);
-      }
       const words = save.operatorWords?.trim() ?? "";
       const wantsQueue = to === "queued" || to === "first" || (to === "back-burner" && save.place.comesBackAs === "queued");
       // A draft left in the queue gets its "Start it?" card, as the host's does.
@@ -666,6 +669,11 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         `Saved "${plan.title}" in ${get(slug).title} ${where}.`,
         `Link: #/p/${slug}/plan/${plan.id}`,
         `Agents' steps (${steps.filter((t) => t.owner !== "operator").length}), your steps (${steps.filter((t) => t.owner === "operator").length}).`,
+        ...steps.flatMap((task, i) => {
+          if (task.owner !== "operator") return [];
+          const missing = missingDetails(task.instructions ?? [], i + 1 < steps.length, !missingAction(save.plan.steps[i].instructions?.[0]));
+          return missing.length ? [`  “${task.title}” is missing ${missing.join(", ")}.`] : [];
+        }),
         `Saved at ${new Date(now()).toLocaleString("en-US", { timeZone: "America/Los_Angeles", timeZoneName: "short" })}.`,
         ...(heldAsDraft ? [heldAsDraft] : [])
       ];

@@ -20,17 +20,26 @@ describe("operator routes", () => {
     }
   });
 
+  it("keeps product usage and schedule reads separate from schedule changes", () => {
+    expect(matchRoute("GET", "/projects/ppn/usage")?.name).toBe("usage");
+    expect(matchRoute("POST", "/projects/ppn/usage")).toBeNull();
+    expect(matchRoute("GET", "/scheduled")?.name).toBe("scheduledWork");
+    expect(matchRoute("POST", "/projects/ppn/scheduled/x/change")?.name).toBe("changeSchedule");
+    expect(matchRoute("POST", "/projects/ppn/scheduled/x/stop")?.name).toBe("stopSchedule");
+  });
+
   it("covers every OperatorSource verb exactly once", () => {
     // A picture's address and bytes are served outside the JSON route table (handler.ts, ARTIFACT_PATH).
     // Server-side only: picture bytes, the coordinator's step rewrite and its draft_plan save (no HTTP route on purpose).
     // A Project's icon bytes are served outside it too (handler.ts, PROJECT_ICON_PATH).
     const notRoutes = new Set(["artifactUrl", "readArtifact", "readProjectIcon", "reviseStep", "savePlan"]);
-    const liveFocus = [
+    const liveOnly = [
       "beginFocus", "endFocus", "protectedFocus", "changeFocusInterruption", "resumeStep", "rememberStep", "lastLook", "keepLook", "dailyGoal", "changeDailyGoal", "offDuty",
       "changeOffDuty", "decisionBreak", "changeDecisionBreak", "dayFit", "changeDayFit", "setFocusChoice",
       "sideWork", "changeSideWork",
+      "scheduledWork", "changeSchedule", "stopSchedule",
     ];
-    const verbs = [...Object.keys(createFixtureSource()).filter((k) => !notRoutes.has(k)), ...liveFocus].sort();
+    const verbs = [...Object.keys(createFixtureSource()).filter((k) => !notRoutes.has(k)), ...liveOnly].sort();
     expect(Object.keys(ROUTES).sort()).toEqual(verbs);
   });
 

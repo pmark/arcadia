@@ -41,7 +41,7 @@ function scratch(dir: string) {
   const build = api.addTask("shop", { planId: plan.id, title: "Build the checkout", acceptance: ["It builds"] });
   api.addTask("shop", {
     planId: plan.id, title: "Sign the payment provider's form", owner: "operator", dependsOn: [build.id],
-    instructions: [{ text: "Open the provider's page and sign the form.", minutes: 5 }], acceptance: ["The form is signed"]
+    instructions: [{ text: "Choose how to sign the form.", minutes: 5, recommendation: "Sign online", reason: "The provider confirms receipt immediately.", link: "https://payments.example/forms/shop" }], acceptance: ["The form is signed"]
   });
   api.addTask("shop", { planId: plan.id, title: "Turn on card payments", acceptance: ["A test payment goes through"] });
   api.addTask("shop", { planId: plan.id, title: "Tell the regulars", acceptance: ["They know"] });
@@ -70,9 +70,12 @@ async function serve(page: Page, source: object) {
       missing.add(`${request.method()} ${url.pathname}`);
       return route.fulfill({ status: 404, json: { message: "Not on this host" } });
     }
-    if (request.method() !== "GET") return route.fulfill({ status: 403, json: { message: "This check writes nothing" } });
+    // Focus records the visit on this disposable host.
+    if (request.method() !== "GET" && hit.name !== "rememberStep" && hit.name !== "keepLook") {
+      return route.fulfill({ status: 403, json: { message: `Unexpected write: ${hit.name}` } });
+    }
     try {
-      const json: unknown = await (ROUTES[hit.name] as { call: (self: object, ...args: unknown[]) => unknown }).call(source, hit.params, url.searchParams, null);
+      const json: unknown = await (ROUTES[hit.name] as { call: (self: object, ...args: unknown[]) => unknown }).call(source, hit.params, url.searchParams, request.postDataJSON());
       return route.fulfill({ json: json ?? null });
     } catch (error) {
       return route.fulfill({ status: 503, json: { message: error instanceof Error ? error.message : String(error) } });
@@ -97,6 +100,21 @@ try {
       expect(await stopped.getAttribute("href")).toMatch(/focus|step/);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       if (proof) await page.screenshot({ path: join(proof, `${name}-portfolio.png`), fullPage: true });
+      await stopped.click();
+      const stage = page.locator(".next-up", { hasText: "Sign the payment provider's form" });
+      await expect(stage).toContainText("The provider confirms receipt immediately.");
+      await expect(stage.getByRole("link", { name: /Open payments\.example/ })).toHaveAttribute("href", "https://payments.example/forms/shop");
+      await stage.getByRole("link", { name: "Do it myself" }).click();
+      const sheet = page.getByRole("dialog", { name: "Sign the payment provider's form" });
+      await expect(sheet).toBeVisible();
+      for (const words of ["Choose how to sign the form.", "about 5 min", "Arcadia recommends", "Sign online", "The provider confirms receipt immediately.", "Turn on card payments"]) {
+        await expect(sheet.getByText(words, { exact: false }).first()).toBeVisible();
+      }
+      const link = sheet.getByRole("link", { name: /Open payments\.example/ });
+      await expect(link).toHaveAttribute("href", "https://payments.example/forms/shop");
+      await expect(link).toBeInViewport();
+      expect(await sheet.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      if (proof) await page.screenshot({ path: join(proof, `${name}-step.png`) });
       // Zen: the same number.
       // The rover world, the first screen, already leads with the shared order's first: the stopped step.
       await page.goto(`${SAMPLE_ORIGIN}/#/zen`);
@@ -126,7 +144,7 @@ try {
   rmSync(root, { recursive: true, force: true });
 }
 // The routes only the full host serves (app update, pull requests, coordinator) answer 404 here, as on an older host.
-const expected = (line: string) => /^console-error: Failed to load resource: the server responded with a status of 404/.test(line) && [...missing].every((one) => /\/(?:app\/update|prs|coordinator)$/.test(one));
+const expected = (line: string) => /^console-error: Failed to load resource: the server responded with a status of 404/.test(line) && [...missing].every((one) => /^GET .*\/(?:app\/update|prs|coordinator|governed-activations|drafts)$/.test(one));
 errors.splice(0, errors.length, ...errors.filter((line) => !expected(line)));
 if (errors.length) console.log(errors.join("\n"));
 if (missing.size) console.log(`Not on this host: ${[...missing].join(", ")}`);

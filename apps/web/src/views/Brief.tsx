@@ -72,6 +72,13 @@ function BriefPanel({ brief }: { brief: Brief }) {
             </p>
           ))}
         </div>
+        {brief.moreScheduled && <details className="activity-earlier">
+          <summary className="activity-fold spread panel-sunken">
+            {brief.moreScheduled.length} more scheduled {brief.moreScheduled.length === 1 ? "result" : "results"}
+            <span className="chevron" aria-hidden="true" />
+          </summary>
+          <div className="activity-detail stack">{brief.moreScheduled.map((line, i) => <p key={i}>{line}</p>)}</div>
+        </details>}
         <div className="row brief-actions">
           {first && (
             <a className="btn btn-primary grow" href={href({ name: "board", step: null, focus: { kind: first.kind === "step" ? "step" : "card", id: first.id } })}>

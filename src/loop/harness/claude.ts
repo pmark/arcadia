@@ -11,7 +11,7 @@ import path from "node:path";
 import { workerSettingsFlags } from "../notes.js";
 import { permitFlags } from "../permit.js";
 import { cachedTranscript, claudeConfigDir, findTranscript, parseChecklist, parseTranscript, subagentFiles } from "./claudeTranscript.js";
-import { DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY } from "./policy.js";
+import { DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY, SCHEDULED_WORKER_READS } from "./policy.js";
 import { saysUsageLimit } from "./limits.js";
 import type { HarnessAdapter, HarnessLaunch, HarnessLaunchContext } from "./types.js";
 import { claudeTranscriptUsage, readText } from "./usage.js";
@@ -23,24 +23,24 @@ import type { AttemptUsage } from "../types.js";
  * approves routine steps the lists don't name, deny rules still refuse, and
  * ask rules (DEFAULT_WORKER_ASK) still come to the operator.
  */
-export function defaultWorkerCommand(extraAllow: readonly string[] = [], extraDeny: readonly string[] = [], auto = false): string[] {
+export function defaultWorkerCommand(extraAllow: readonly string[] = [], extraDeny: readonly string[] = [], auto = false, scheduled = false): string[] {
   return [
     "claude",
     "-p",
     "--output-format",
     "text",
     "--permission-mode",
-    auto ? "auto" : "acceptEdits",
+    scheduled ? "default" : auto ? "auto" : "acceptEdits",
     "--allowedTools",
-    [...DEFAULT_WORKER_ALLOW, ...extraAllow].join(","),
+    (scheduled ? SCHEDULED_WORKER_READS : [...DEFAULT_WORKER_ALLOW, ...extraAllow]).join(","),
     "--disallowedTools",
     [...DEFAULT_WORKER_DENY, ...extraDeny].join(",")
   ];
 }
 
 /** The whole Claude Code worker command: the defaults, extra flags, and the session it starts or resumes. */
-export function claudeWorkerCommand(allowTools: readonly string[], session?: { id: string; resume: boolean } | null, extra: readonly string[] = [], extraDeny: readonly string[] = [], auto = false): string[] {
-  const base = [...defaultWorkerCommand(allowTools, extraDeny, auto), ...extra];
+export function claudeWorkerCommand(allowTools: readonly string[], session?: { id: string; resume: boolean } | null, extra: readonly string[] = [], extraDeny: readonly string[] = [], auto = false, scheduled = false): string[] {
+  const base = [...defaultWorkerCommand(allowTools, extraDeny, auto, scheduled), ...extra];
   if (!session) return base;
   return [...base, session.resume ? "--resume" : "--session-id", session.id];
 }
@@ -98,6 +98,7 @@ export const claudeHarness: HarnessAdapter = {
     } catch {
       // Couldn't set up asking: the worker still runs, and is refused quietly as before.
     }
+    if (context.scheduled) extra.push("--setting-sources", "", "--strict-mcp-config");
     let alsoDeny: readonly string[] = [];
     let notes = false;
     try {
@@ -111,8 +112,8 @@ export const claudeHarness: HarnessAdapter = {
     }
     // The guard holds either way: as ask rules in settings.json, or folded into the deny list.
     // Auto mode needs a Claude Code that knows it; an older one keeps acceptEdits rather than failing to start.
-    const auto = context.autoMode && claudeKnowsAutoMode(context.env);
-    return { argv: claudeWorkerCommand(context.allowTools, context.session, extra, alsoDeny, auto), guard: true, asks, notes };
+    const auto = !context.scheduled && context.autoMode && claudeKnowsAutoMode(context.env);
+    return { argv: claudeWorkerCommand(context.allowTools, context.session, extra, alsoDeny, auto, context.scheduled), guard: true, asks, notes };
   },
 
   outcomeText(runDir: string): string {
