@@ -21,7 +21,7 @@ import { createServer, type Server } from "node:http";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createPriorityThread } from "./priorityThread.ts";
+import { createReadThread } from "./readThread.ts";
 import { ConversationStore, createLoopSource, type LoopApiLike } from "./loopSource.ts";
 import { createAskCards, liveAskSettler, livePendingAskReader, type AskCardsOptions } from "./agentAsks.ts";
 import { createVisionSource, recoverOperatorVision } from "./vision.ts";
@@ -310,10 +310,11 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
           logDir: join(opts.stateDir, "web", "dev-services")
         });
   const askCards = opts.agentAsks ? createAskCards(opts.agentAsks === true ? { read: livePendingAskReader, settle: liveAskSettler } : opts.agentAsks) : null;
-  // The home screen's order takes hundreds of milliseconds of reading on a long-lived loop, and seconds on a busy Mac.
-  // It is worked out on a thread of its own, so nothing else the app serves waits for it.
-  const priority = createPriorityThread({ api: opts.api, launch: !!launch, log });
-  const source = createLoopSource(askCards ? askCards.api(opts.api) : opts.api, { conversationsDir, threadsFile: threadsFile(join(opts.stateDir, "operators")), launch, start, stop, restart, retry, detect, devServices, startPlan, sessions, resume, notes, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes, newProjects: env[NEW_PROJECT_ENV] !== "0", preparedSteps: env[PREPARED_STEPS_ENV] === "1", visitsFile: visitsPath(join(opts.stateDir, "operators")), assetsDir: opts.assetsDir, workPriority: priority?.read });
+  // The home screen's order, the board and the cards each take hundreds of milliseconds of reading on a long-lived loop,
+  // and seconds on a busy Mac. They are read on a thread of their own, so nothing else the app serves waits for them.
+  const thread = createReadThread({ api: opts.api, launch: !!launch, log });
+  const reads = thread && { ...thread, cards: async (query: { project?: string; open?: boolean }) => [...await thread.cards(query), ...(askCards?.matching(query) ?? [])] };
+  const source = createLoopSource(askCards ? askCards.api(opts.api) : opts.api, { conversationsDir, threadsFile: threadsFile(join(opts.stateDir, "operators")), launch, start, stop, restart, retry, detect, devServices, startPlan, sessions, resume, notes, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes, newProjects: env[NEW_PROJECT_ENV] !== "0", preparedSteps: env[PREPARED_STEPS_ENV] === "1", visitsFile: visitsPath(join(opts.stateDir, "operators")), assetsDir: opts.assetsDir, reads: reads ?? undefined });
   askCards?.source(source);
   if (opts.api.visions && opts.api.visionLedger && opts.api.visionTrace && opts.api.recordVision) {
     Object.assign(source, createVisionSource({
@@ -475,7 +476,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     server.listen(opts.port ?? 3031, host, () => resolve());
   });
   server.once("close", () => channelUpdate?.stop());
-  server.once("close", () => priority?.stop());
+  server.once("close", () => thread?.stop());
   closeForRestart = () => {
     server.close();
     // Open event streams keep close() waiting; the supervisor starts the new app either way.
@@ -484,17 +485,18 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     setTimeout(() => process.exit(RESTART_EXIT_CODE), 1500);
   };
   if (opts.api.observeRequestWaits) {
-    const observe = () => {
+    const observe = async () => {
       try {
-        opts.api.observeRequestWaits?.();
+        if (thread) await thread.observeWaits();
+        else opts.api.observeRequestWaits?.();
       } catch (error) {
-        log(`Observing request waits failed: ${error instanceof Error ? error.message : String(error)}`);
+        if (server.listening) log(`Observing request waits failed: ${error instanceof Error ? error.message : String(error)}`);
       }
     };
-    const timer = setInterval(observe, WAIT_SAMPLE_MS);
+    const timer = setInterval(() => void observe(), WAIT_SAMPLE_MS);
     timer.unref();
     server.once("close", () => clearInterval(timer));
-    observe();
+    void observe();
   }
   if (opts.launch && launchApi) {
     // Watch hand-launched workers so the board shows their results. It starts no new work; its one start is
