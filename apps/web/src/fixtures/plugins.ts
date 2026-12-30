@@ -20,9 +20,9 @@ const seed = (): PluginView[] => [
       { name: "arcadia-product-name", description: "Find a name for a product that has already passed validation.", file: "skills/arcadia-product-name/SKILL.md", text: "Generate widely, then check the finalists." }
     ],
     starts: [
-      { id: "check-idea", label: "Check an idea", prompt: "What's the idea, and who is it for?", persona: "mira", allowTools: ["WebSearch", "WebFetch"] },
-      { id: "real-people-test", label: "Plan a real test", prompt: "Which idea, and what are you least sure of?", persona: "mira", allowTools: ["WebSearch", "WebFetch"] },
-      { id: "find-name", label: "Find a name", prompt: "What needs a name, and what should it feel like?", persona: "mira", allowTools: ["WebSearch", "WebFetch"] }
+      { id: "check-idea", label: "Check an idea", prompt: "What's the idea, and who is it for?", persona: "mira", title: "Check the idea: {input}", skill: "arcadia-idea-to-mvp", acceptance: ["The bar was written before the first search and is shown unchanged.", "One page leads with go, change or drop."], allowTools: ["WebSearch", "WebFetch"] },
+      { id: "real-people-test", label: "Plan a real test", prompt: "Which idea, and what are you least sure of?", persona: "mira", title: "Plan a test with real people: {input}", skill: "arcadia-idea-to-mvp", acceptance: ["The pass number, the fail number and the end day are written down first."], allowTools: ["WebSearch", "WebFetch"] },
+      { id: "find-name", label: "Find a name", prompt: "What needs a name, and what should it feel like?", persona: "mira", title: "Find a name: {input}", skill: "arcadia-product-name", acceptance: ["The finalists were checked, with links.", "Nothing was bought or registered."], allowTools: ["WebSearch", "WebFetch"] }
     ],
     connections: [],
     others: []
@@ -40,7 +40,7 @@ const seed = (): PluginView[] => [
     fingerprint: "b".repeat(64),
     rules: "Write amounts in euros.\nReports are one page, sent on Fridays.",
     skills: [{ name: "weekly-note", description: "Writes the Friday note the way the bakery likes it.", file: "skills/weekly-note/SKILL.md", text: "Start with what sold best." }],
-    starts: [],
+    starts: [{ id: "weekly-note", label: "Write the weekly note", prompt: "What happened this week?", persona: "mira", title: "Weekly note: {input}", skill: "weekly-note", acceptance: ["The note fits on one page"], allowTools: [] }],
     connections: [{ name: "task-board", kind: "program", runs: "node server.mjs", settings: ["BOARD_TOKEN from this computer"], allow: ["list_tasks"], missing: ["BOARD_TOKEN"] }],
     others: ["server.mjs"]
   }

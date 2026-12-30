@@ -42,8 +42,8 @@ const MAX_CONNECTIONS = 8;
 const MAX_TOOL_NAME = 64;
 /** So a server name leaves its tools 17 or more. */
 const MAX_SERVER_NAME = 40;
-/** How much of a skill the operator is shown; the rest is in its file. */
-const MAX_SKILL_SHOWN = 20_000;
+/** So the page can show a skill whole. */
+const MAX_SKILL = 50_000;
 /** Leftovers of the system and of Git, never part of a plugin. */
 const SKIPPED = new Set([".git", ".DS_Store"]);
 /** The tools a start may be given without asking. Commands stay with the worker policy and its cards. */
@@ -51,11 +51,6 @@ const START_TOOLS = new Set(["WebSearch", "WebFetch"]);
 
 export interface PluginStart extends PluginStartView {
   persona: PersonaId;
-  /** The task's title; {input} is the first line of what the operator typed. */
-  title: string;
-  /** The plugin's skill its worker follows. */
-  skill: string | null;
-  acceptance: string[];
 }
 
 /** One MCP server, checked, before any harness spells it its own way. Secrets stay as names of environment variables. */
@@ -81,7 +76,7 @@ export interface LoadedPlugin {
   version: string | null;
   fingerprint: string;
   rules: string | null;
-  skills: { name: string; description: string; file: string }[];
+  skills: { name: string; description: string; file: string; text: string }[];
   starts: PluginStart[];
   connections: PluginConnection[];
   /** The files the operator isn't shown the text of, by path in the folder. */
@@ -102,7 +97,8 @@ interface PluginState {
 // ---------- where things are ----------
 
 export const pluginsDir = (stateDir: string): string => path.join(stateDir, "plugins");
-const stateFile = (stateDir: string): string => path.join(stateDir, "plugins.json");
+/** Named for itself alone, so the worker policy can protect it by name (harness/policy.ts). */
+const stateFile = (stateDir: string): string => path.join(stateDir, "plugins-on.json");
 const dataDir = (stateDir: string, id: string): string => path.join(stateDir, "plugin-data", id);
 
 /** This repository's plugins/, from the source tree or the built dist/ tree; null when neither has one. */
@@ -138,13 +134,14 @@ function filesOf(dir: string): string[] {
   return files;
 }
 
-function fingerprintOf(dir: string, files: string[]): string {
+/** Each file is read once, here: what is checked, shown and fingerprinted is the same bytes. */
+const bodiesOf = (dir: string, files: string[]): Map<string, Buffer> => new Map(files.map((file) => [file, readFileSync(path.join(dir, file))]));
+
+function fingerprintOf(dir: string, bodies: Map<string, Buffer>): string {
   const hash = createHash("sha256");
-  for (const file of files) {
-    const full = path.join(dir, file);
-    const body = readFileSync(full);
+  for (const [file, body] of bodies) {
     // Length first, so moving bytes between names and bodies can't make two folders look alike.
-    hash.update(`${JSON.stringify(file)} ${lstatSync(full).mode & 0o111 ? "x" : "-"} ${body.length}\n`);
+    hash.update(`${JSON.stringify(file)} ${lstatSync(path.join(dir, file)).mode & 0o111 ? "x" : "-"} ${body.length}\n`);
     hash.update(body);
   }
   return hash.digest("hex");
@@ -177,8 +174,8 @@ const name = (value: unknown, what: string, max: number): string => {
  * They can hide words from the operator that workers still read.
  */
 const HIDDEN = /[^\P{Cc}\t\n\r]|\r(?!\n)|[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Cs}\p{Co}\u2028\u2029\u2800]/u;
-/** The ordinary uses of three of them: an emoji's own style and joins, and the joiners some scripts are spelled with. */
-const ORDINARY = [/(?<=\p{Emoji})\ufe0f/gu, /(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}])\u200d(?=\p{Extended_Pictographic})/gu, /(?<=[\p{Script=Arabic}\p{M}])[\u200c\u200d](?=[\p{Script=Arabic}\p{Lo}])/gu];
+/** The ordinary uses of three of them: an emoji's own style and joins, and the joiners Arabic script and Indic conjuncts are spelled with. */
+const ORDINARY = [/(?<=\p{Extended_Pictographic})\ufe0f|(?<=[0-9#*])\ufe0f(?=\u20e3)/gu, /(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}])\u200d(?=\p{Extended_Pictographic})/gu, /(?<=\p{Script=Arabic})[\u200c\u200d](?=\p{Script=Arabic})/gu, /(?<=[\u094d\u09cd\u0a4d\u0acd\u0b4d\u0bcd\u0c4d\u0ccd\u0d4d\u0dca])[\u200c\u200d](?=\p{Lo})/gu];
 /** Refuses text the operator can't see in full. Looks inside parsed JSON too, where a code can be written as an escape. */
 function visible<T>(value: T, what: string): T {
   if (typeof value === "string") {
@@ -189,10 +186,10 @@ function visible<T>(value: T, what: string): T {
   }
   return value;
 }
-function json(file: string, what: string): Raw {
+function json(body: string, what: string): Raw {
   let value: unknown;
   try {
-    value = JSON.parse(readFileSync(file, "utf8"));
+    value = JSON.parse(body);
   } catch {
     throw new Error(`${what} isn't valid JSON.`);
   }
@@ -203,7 +200,10 @@ function json(file: string, what: string): Raw {
 export function loadPlugin(dir: string, source: PluginView["source"], stateDir: string): LoadedPlugin {
   if (!existsSync(path.join(dir, "plugin.json"))) throw new Error("There is no plugin.json in that folder.");
   const files = filesOf(dir);
-  const manifest = json(path.join(dir, "plugin.json"), "plugin.json");
+  const bodies = bodiesOf(dir, files);
+  // Some editors start a file with a byte-order mark; it is no part of the text.
+  const read = (file: string): string => bodies.get(file)!.toString("utf8").replace(/^\ufeff/, "");
+  const manifest = json(read("plugin.json"), "plugin.json");
   const id = name(manifest.name, "The plugin's name", PLUGIN_ID_MAX);
   const ours = manifest.extensions === undefined ? {} : object(object(manifest.extensions, "extensions")[PLUGIN_NAMESPACE] ?? {}, PLUGIN_NAMESPACE);
 
@@ -211,7 +211,9 @@ export function loadPlugin(dir: string, source: PluginView["source"], stateDir: 
     .filter((file) => /^skills[\\/][^\\/]+[\\/]SKILL\.md$/.test(file))
     .map((file) => {
       const skill = name(file.split(path.sep)[1], "A skill's folder name", 64);
-      return { name: skill, description: frontmatterDescription(visible(readFileSync(path.join(dir, file), "utf8").replace(/^\ufeff/, ""), `The skill ${skill}`)), file: path.join(dir, file) };
+      const words = visible(read(file), `The skill ${skill}`);
+      if (words.length > MAX_SKILL) throw new Error(`The skill ${skill} is over ${MAX_SKILL} characters. Move some of it to a file beside it.`);
+      return { name: skill, description: frontmatterDescription(words), file: path.join(dir, file), text: words };
     });
 
   let rules: string | null = null;
@@ -219,7 +221,7 @@ export function loadPlugin(dir: string, source: PluginView["source"], stateDir: 
     const file = path.normalize(line(ours.rules, "rules", 200));
     // Only a file already found by the walk, so the path can't lead out of the folder.
     if (!files.includes(file)) throw new Error(`rules names ${file}, which isn't in the plugin.`);
-    rules = visible(text(readFileSync(path.join(dir, file), "utf8"), file, MAX_RULES), file);
+    rules = visible(text(read(file), file, MAX_RULES), file);
   }
 
   const shownFiles = new Set(["plugin.json", "mcp.json", ...(ours.rules === undefined ? [] : [path.normalize(String(ours.rules).trim())]), ...skills.map((skill) => path.relative(dir, skill.file))]);
@@ -252,12 +254,12 @@ export function loadPlugin(dir: string, source: PluginView["source"], stateDir: 
     title: ours.title === undefined ? id : line(ours.title, "title", 60),
     summary: line(manifest.description, "The plugin's description", 400),
     version: typeof manifest.version === "string" ? manifest.version.slice(0, 40) : null,
-    fingerprint: fingerprintOf(dir, files),
+    fingerprint: fingerprintOf(dir, bodies),
     rules,
     skills,
     starts,
     others,
-    connections: connectionsOf(id, dir, dataDir(stateDir, id), files.includes("mcp.json") ? json(path.join(dir, "mcp.json"), "mcp.json") : { mcpServers: {} }, ours.allow)
+    connections: connectionsOf(id, dir, dataDir(stateDir, id), files.includes("mcp.json") ? json(read("mcp.json"), "mcp.json") : { mcpServers: {} }, ours.allow)
   };
 }
 
@@ -289,7 +291,7 @@ function connectionsOf(id: string, dir: string, data: string, raw: Raw, allowed:
     const server = name(key, "A connection's name", 24);
     const what = `The connection ${server}'s`;
     const spec = object(value, `The connection ${server}`);
-    const tools = list(allow[key], `allow for ${server}`, 40).map((tool) => {
+    const tools = list(Object.hasOwn(allow, key) ? allow[key] : undefined, `allow for ${server}`, 40).map((tool) => {
       if (typeof tool !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(tool)) throw new Error(`allow for ${server} must list plain tool names.`);
       return tool;
     });
@@ -420,11 +422,6 @@ export interface PluginHost {
 }
 const builtInOf = (host: PluginHost): string | null => (host.builtIn === undefined ? builtInPluginsDir() : host.builtIn);
 
-function shown(file: string): string {
-  const all = readFileSync(file, "utf8");
-  return all.length > MAX_SKILL_SHOWN ? `${all.slice(0, MAX_SKILL_SHOWN)}\n\n(The rest is in ${file}.)` : all;
-}
-
 export function listPlugins(host: PluginHost): PluginView[] {
   const state = readState(host.stateDir);
   return findPlugins(host.stateDir, builtInOf(host)).map(({ id, source, plugin, problem }) => {
@@ -442,8 +439,8 @@ export function listPlugins(host: PluginHost): PluginView[] {
       projects: choice?.projects ?? null,
       fingerprint: plugin.fingerprint,
       rules: plugin.rules,
-      skills: plugin.skills.map(({ name, description, file }) => ({ name, description, file, text: shown(file) })),
-      starts: plugin.starts.map(({ id, label, prompt, persona, allowTools }) => ({ id, label, prompt, persona, allowTools })),
+      skills: plugin.skills,
+      starts: plugin.starts,
       others: plugin.others,
       connections: plugin.connections.map((connection): PluginConnectionView => ({
         name: connection.name,

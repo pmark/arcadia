@@ -516,8 +516,9 @@ export function registerLoopCommands(program: Command): void {
   })());
   common(plugin.command("add <folder>").description("Copy a plugin folder in; it stays off until you turn it on")).action((folder: string, options: Opts) => run(() => {
     const from = folder.startsWith("~") ? folder : path.resolve(folder);
+    const before = new Map(api(options).plugins().map((item) => [item.id, item.fingerprint]));
     const plugins = api(options).changePlugin({ op: "add", folder: from });
-    print(options, plugins, () => ["Added, and off until you turn it on.", ...plugins.filter((item) => item.source === "added" && item.state === "off").map(pluginLine)]);
+    print(options, plugins, () => ["Added, and off until you turn it on.", ...plugins.filter((item) => item.source === "added" && before.get(item.id) !== item.fingerprint).map(pluginLine)]);
   })());
   common(plugin.command("on <id>").description("Show what a plugin adds, then turn it on with the --confirm code it gives").option("--project <slug...>", "only for these projects").option("--confirm <code>", "the code shown with what it adds")).action((id: string, options: Opts & { project?: string[]; confirm?: string }) => run(() => {
     const loopApi = api(options);
@@ -536,7 +537,10 @@ export function registerLoopCommands(program: Command): void {
       `${found.title} is ${found.state}. Turned on, it adds:`,
       ...(found.rules ? ["  Rules, for every worker there and the coordinator:", ...found.rules.split("\n").map((line) => `    ${line}`)] : []),
       ...found.skills.map((skill) => `  Skill: ${skill.name}. ${skill.description} Read it: ${skill.file}`),
-      ...found.starts.map((start) => `  Start: ${start.label}${start.allowTools.length ? " (searches and reads the web without asking)" : ""}`),
+      ...found.starts.flatMap((start) => [
+        `  Start: ${start.label}, by ${start.persona}${start.skill ? ` with ${start.skill}` : ""}${start.allowTools.length ? " (searches and reads the web without asking)" : ""}. Its task is "${start.title}", done when:`,
+        ...start.acceptance.map((item) => `    - ${item}`)
+      ]),
       ...found.connections.map((item) => `  Connection: ${item.name} (${[item.runs, ...item.settings].join("; ")}). ${item.kind === "program" ? "It runs on this computer as you. " : ""}${item.allow.length ? `Without asking: ${item.allow.join(", ")}.` : "Every use asks you."}${item.missing.length ? ` Not set here, so not used until it is: ${item.missing.join(", ")}.` : ""}`),
       ...(found.others.length ? [`  Other files: ${found.others.join(", ")}`] : []),
       `To turn it on: arcadia loop plugin on ${id}${options.project ? ` --project ${options.project.join(" ")}` : ""}${options.state ? ` --state '${options.state}'` : ""} --confirm ${code}`

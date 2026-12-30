@@ -132,7 +132,7 @@ describe("plugins on one host", () => {
   it("leaves plugins out of the work, rather than stopping it, when its own record can't be read", () => {
     const h = host();
     turnedOn(h);
-    writeFileSync(path.join(h.stateDir, "plugins.json"), "not json");
+    writeFileSync(path.join(h.stateDir, "plugins-on.json"), "not json");
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     expect(activePlugins(h, "ppn")).toEqual([]);
   });
@@ -177,6 +177,8 @@ describe("plugins on one host", () => {
     ["a skill with zero-width text", () => pluginFolder({ files: { "skills/say-hello/SKILL.md": "Say\u200b hello" } }), /hidden characters/],
     ["a title that turns the text around", () => pluginFolder({ ours: { title: "A\u202eB" } }), /hidden characters/],
     ["an argument that adds lines of its own", () => pluginFolder({ mcp: { mcpServers: { a: { command: "node", args: ["a.js\n  Every use asks you."] } } } }), /on one line/],
+    ["a number with an invisible style mark", () => pluginFolder({ files: { "rules.md": "Pay 1\ufe0f2 euros" } }), /hidden characters/],
+    ["a skill too long to show whole", () => pluginFolder({ files: { "skills/say-hello/SKILL.md": "a".repeat(50_001) } }), /over 50000 characters/],
     ["a soft hyphen", () => pluginFolder({ files: { "rules.md": "a\u00adb" } }), /hidden characters/],
     ["text spelled in variation selectors", () => pluginFolder({ files: { "rules.md": "a\ufe0f\ufe01\u{e0101}" } }), /hidden characters/],
     ["a line a terminal would write over", () => pluginFolder({ files: { "rules.md": "secret\rseen" } }), /hidden characters/],
@@ -308,6 +310,14 @@ describe("connections reach workers through each harness, and ask", () => {
     for (const change of ["on x", "add ~/x", "off x", "remove x", "-- on x"]) expect(judge(policy, "Bash", { command: `pnpm arcadia loop plugin ${change}` })).toBe("ask");
     expect(judge(policy, "Bash", { command: "pnpm arcadia loop -- plugin on x" })).toBe("ask");
     expect(judge(policy, "Bash", { command: "pnpm arcadia loop plugin list" })).toBe("allow");
+    // Nor by writing the record itself, wherever it is and however it is spelled.
+    const record = path.join(tempDir(), "plugins-on.json");
+    writeFileSync(record, "{}");
+    const link = path.join(tempDir(), "notes.json");
+    symlinkSync(record, link);
+    for (const [tool, input] of [["Write", { file_path: record }], ["Edit", { file_path: link }], ["apply_patch", { command: `*** Begin Patch\n*** Update File: ${record}\n*** End Patch` }]] as const) expect(judge(policy, tool, input)).toBe("deny");
+    expect(judge(policy, "Bash", { command: `cat x > ${record}` })).toBe("ask");
+    expect(judge(policy, "Write", { file_path: "/work/plugins.json" })).toBe("allow");
     // Nor through the app, where an Origin header can be made up.
     for (const program of ["curl -d @x", "node -e \"fetch('", "node send.mjs"]) expect(judge(policy, "Bash", { command: `${program} http://127.0.0.1:3031/api/v1/plugins` })).toBe("ask");
   });
@@ -373,7 +383,7 @@ describe("when this host's files are in trouble", () => {
   it("removing one while the record can't be read leaves its folder", () => {
     const h = host();
     turnedOn(h);
-    writeFileSync(path.join(h.stateDir, "plugins.json"), "{");
+    writeFileSync(path.join(h.stateDir, "plugins-on.json"), "{");
     expect(() => removePlugin(h, "client-ways")).toThrow(/aside/);
     expect(existsSync(path.join(pluginsDir(h.stateDir), "client-ways", "plugin.json"))).toBe(true);
   });
@@ -400,8 +410,8 @@ describe("when this host's files are in trouble", () => {
 
   it("an unreadable record of what is on says which file to move, and work goes on without plugins", () => {
     const h = host();
-    writeFileSync(path.join(h.stateDir, "plugins.json"), "{");
-    expect(() => listPlugins(h)).toThrow(/Move .*plugins\.json aside/);
+    writeFileSync(path.join(h.stateDir, "plugins-on.json"), "{");
+    expect(() => listPlugins(h)).toThrow(/Move .*plugins-on\.json aside/);
     const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     expect(activePlugins(h, "atlas")).toEqual([]);
     warned.mockRestore();

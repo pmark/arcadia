@@ -24,6 +24,7 @@
  * repository.
  */
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { askOperator } from "./loop-permit-server.mjs";
 
@@ -182,14 +183,38 @@ export function joinContinuations(line) {
   return line.replace(/\\\r?\n/g, "");
 }
 
+/** The files an edit names, as given and where links lead: Claude Code's file_path, or the file lines of a Codex patch. */
+function editedPaths(input) {
+  const patch = [input?.input, input?.patch, input?.command].flat().filter((item) => typeof item === "string").join("\n");
+  const named = [input?.file_path, input?.notebook_path, input?.path, ...[...patch.matchAll(/^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm)].map((match) => match[1].trim())];
+  return named.filter((item) => typeof item === "string" && item).flatMap((item) => {
+    const file = path.resolve(item);
+    try {
+      return [file, realpathSync(file)];
+    } catch {
+      return [file]; // not there yet
+    }
+  });
+}
+
+/** An absolute path rule, `//dir/file`, where ** stands for any folders and * for part of one name. Other path rules never match here. */
+function pathPatternMatches(pattern, file) {
+  if (!pattern.startsWith("//")) return false;
+  const source = pattern.slice(1).split(/(\*\*\/|\*)/).map((part) => (part === "**/" ? "(?:.*/)?" : part === "*" ? "[^/]*" : part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))).join("");
+  // Case is ignored, as a Mac's disk does.
+  return new RegExp(`^${source}$`, "i").test(file);
+}
+
 function matchesAny(rules, tool, input) {
   const command = tool === "Bash" ? commandOf(input).trim() : "";
   const segments = tool === "Bash" ? [...splitCommand(command), ...looseSegments(command)] : [];
+  const paths = tool === "Edit" || tool === "Write" ? editedPaths(input) : [];
   return rules.some((rule) => {
     const parsed = parseRule(rule);
-    if (!parsed || parsed.tool !== tool) return false;
+    // An Edit rule covers every tool that writes a file, as in Claude Code.
+    if (!parsed || (parsed.tool !== tool && !(parsed.tool === "Edit" && parsed.pattern !== undefined && tool === "Write"))) return false;
     if (parsed.pattern === undefined) return true;
-    if (tool !== "Bash") return false;
+    if (tool !== "Bash") return paths.some((file) => pathPatternMatches(parsed.pattern, file));
     return bashPatternMatches(parsed.pattern, command) || segments.some((segment) => bashPatternMatches(parsed.pattern, segment));
   });
 }
@@ -250,7 +275,7 @@ export async function guard(policy, hookInput) {
   if (!toolName) return denyOutput("Arcadia's worker guard couldn't tell what this call is, so it was refused.");
   const verdict = judge(policy, toolName, input);
   if (verdict === "allow") return null;
-  if (verdict === "deny") return denyOutput("Arcadia's worker rules never allow this (no merges, force pushes, history rewrites or Git config changes). Finish without it.");
+  if (verdict === "deny") return denyOutput("Arcadia's worker rules never allow this (no merges, force pushes, history rewrites, Git config changes or turning on plugins). Finish without it.");
   if (!policy.asksDir) return denyOutput("This isn't on the worker's allow list and Arcadia can't ask the operator right now. Finish without it, or end with a needs-you outcome that explains what you need.");
   const tool = FILE_TOOLS[toolName] ?? toolName;
   const alwaysScopes = readAlways(policy.alwaysFile);

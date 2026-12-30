@@ -249,10 +249,19 @@ function Adds({ plugin }: { plugin: PluginView }) {
       {starts.length > 0 && (
         <>
           <dt className="t-label">Starts work</dt>
-          <dd>
-            {starts.map((start) => start.label).join(", ")}
-            {starts.some((start) => start.allowTools.length > 0) && <span className="t-small plugin-quiet"> Their agents search and read the web without asking you.</span>}
-          </dd>
+          {starts.map((start) => (
+            <dd key={start.id}>
+              <span className="plugin-name">{start.label}</span>
+              {start.allowTools.length > 0 && <span className="t-small plugin-quiet plugin-about">{personaName(start.persona)} searches and reads the web without asking you.</span>}
+              <details className="plugin-skill">
+                <summary className="t-small">What {personaName(start.persona)} is told: {start.label}</summary>
+                <p className="t-small">The task is “{start.title}”{start.skill && `, following ${start.skill}`}. It's done when:</p>
+                <ul className="t-small">
+                  {start.acceptance.map((item) => <li key={item}>{item}</li>)}
+                </ul>
+              </details>
+            </dd>
+          ))}
         </>
       )}
       {skills.length > 0 && (

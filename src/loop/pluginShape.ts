@@ -14,6 +14,12 @@ export interface PluginStartView {
   prompt: string;
   /** Who does it: a crew id. */
   persona: string;
+  /** The task's title; {input} is the first line of what the operator typed. */
+  title: string;
+  /** The plugin's skill its worker follows. */
+  skill: string | null;
+  /** What its worker is told done means. */
+  acceptance: string[];
   /** Tools its worker may use without asking, beyond a worker's usual ones. */
   allowTools: string[];
 }
@@ -52,7 +58,7 @@ export interface PluginView {
   fingerprint: string;
   /** Standing rules it gives workers and the coordinator, as written. */
   rules: string | null;
-  /** text is the skill as its workers read it, cut when very long. */
+  /** text is the skill as its workers read it, whole. */
   skills: { name: string; description: string; file: string; text: string }[];
   starts: PluginStartView[];
   connections: PluginConnectionView[];

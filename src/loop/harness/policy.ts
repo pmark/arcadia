@@ -51,7 +51,7 @@ export const DEFAULT_WORKER_ALLOW = [
   "Bash(arcadia agent-ask vision:*)"
 ];
 
-/** Never allowed, whatever the allow list says: no merges, no history rewrites, no Git config changes. */
+/** Never allowed, whatever the allow list says: no merges, no history rewrites, no Git config changes, no turning on a plugin by hand. */
 export const DEFAULT_WORKER_DENY = [
   "Bash(gh pr merge:*)",
   "Bash(git push --force:*)",
@@ -67,7 +67,9 @@ export const DEFAULT_WORKER_DENY = [
   "Bash(git push * -uf*)",
   "Bash(git push * -fu*)",
   "Bash(git config:*)",
-  "Bash(git reset --hard:*)"
+  "Bash(git reset --hard:*)",
+  // The record of which plugins are on (plugins.ts), wherever it is. Edit covers every tool that writes a file.
+  "Edit(//**/plugins-on.json)"
 ];
 
 /**
@@ -118,6 +120,8 @@ export const DEFAULT_WORKER_ASK = [
   "Bash(*loop plugin remove *)",
   "Bash(*loop plugin -*)",
   "Bash(*loop -* plugin *)",
+  // The same change by hand, in the record itself.
+  "Bash(*plugins-on.json*)",
   // The same change through the app's own address, however the command sends it (node and pnpm are allowed above).
   "Bash(*/api/v1/plugins*)"
 ];

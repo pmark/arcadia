@@ -53,6 +53,7 @@ describe("#/plugins", () => {
     expect(text).toContain("Not set on this computer yet: BOARD_TOKEN.");
     expect(text).toContain("Write amounts in euros.");
     expect(text).toContain("Start with what sold best.");
+    expect(text).toContain("The note fits on one page");
     const some = [...main().querySelectorAll<HTMLInputElement>("input[type=radio]")][1];
     await press(some);
     expect(button("Turn on").disabled).toBe(true);
