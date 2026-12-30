@@ -175,6 +175,13 @@ is one caller (`lab.ts`). Its builder, file check, Worker with saves and play
 counts (`labWorker`) and its check for old experiments (`legacyPieces`) stay in
 `labSitePublish.ts`.
 
+Any other project's site goes through `publishing/projectSite.ts`: it builds
+merged main in a clean copy with the build the host's settings name
+(`src/loop/sitePublish.ts`), serves that build as a sandboxed Preview, and
+sends it with `sendSite` only on the verified operator's one-use press. A site
+with its own Wrangler config is deployed with it as it is (`config`). See
+docs/loop.md, "A project's site".
+
 ## Keeping this true
 
 Nothing here is generated, so it will drift unless it is edited alongside the

@@ -14,6 +14,7 @@ import type { BoardCameBack } from "./backBurner.js";
 import type { PlanParked } from "./planBurner.js";
 import type { PlainAsk } from "./plain.js";
 import type { ReleaseWatch } from "./releases.js";
+import type { CustomerPage } from "./customerPages.js";
 import type { Situation } from "./recovery.js";
 
 export const LOOP_SCHEMA = "arcadia-loop-v1" as const;
@@ -437,6 +438,7 @@ export interface LoopProjectSettings {
    * which the release count shows as such, never as zero.
    */
   releases?: ReleaseWatch[];
+  customerPages?: CustomerPage[];
 }
 
 export const PLACE_KINDS = ["live", "preview", "dev", "tool"] as const;

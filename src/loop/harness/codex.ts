@@ -19,6 +19,7 @@ import { parse as parseToml } from "smol-toml";
 import { artifactsEnabled } from "../artifacts.js";
 import { notesDirOf, notesHookPath, toolLogOf, workerNotesEnabled } from "../notes.js";
 import { asksDirOf, permitWaitMinutes, workerAsksEnabled } from "../permit.js";
+import { parseCodexChecklist, parseCodexTranscript } from "./codexTranscript.js";
 import { saysUsageLimit } from "./limits.js";
 import { codexConnectionAllow, codexServers } from "../plugins.js";
 import { DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY } from "./policy.js";
@@ -437,5 +438,8 @@ export const codexHarness: HarnessAdapter = {
       }
     }
     return null;
-  }
+  },
+
+  // The task session view reads the transcript with these (src/loop/session.ts).
+  session: { entries: parseCodexTranscript, checklist: parseCodexChecklist }
 };

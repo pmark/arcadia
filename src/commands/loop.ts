@@ -1448,6 +1448,16 @@ function registerReleaseCommands(loop: Command, common: (command: Command) => Co
         ? record.problems.map((problem) => `${problem.project} ${problem.channel}: ${problem.reason} First seen ${problem.firstSeenAt}, confirmed ${problem.confirmedAt}, ${problem.endedAt ? `ended ${problem.endedAt}${problem.endedReason === "watch-removed" ? " (watch removed)" : problem.endedReason === "never-live" ? " (never seen on the App Store)" : ""}` : "ongoing"}.`)
         : ["No confirmed live-product problems recorded."]);
     })());
+  common(releases.command("pages <slug>").description("Show or set a product's public customer pages on this host")
+    .option("--set <json>", "Replace the list with JSON (use [] to remove all pages)"))
+    .action((slug: string, options: Opts & { set?: string }) => run(async () => {
+      const loopApi = api(options);
+      const settings = options.set === undefined ? loopApi.getProject(slug).settings
+        : loopApi.updateSettings(slug, { customerPages: JSON.parse(options.set) });
+      const pages = settings.customerPages ?? [];
+      print(options, { slug, pages }, () => pages.length ? pages.map((page) => `${page.label} — ${page.url}${page.text ? ` · Text: ${page.text}` : ""}${page.link ? ` · Link: ${page.link}` : ""}`)
+        : [`${slug} has no customer pages configured.`]);
+    })());
   common(releases.command("check").description("Read each tracked project's App Store listing and public sites once, and record new releases"))
     .action((options: Opts) => run(async () => {
       const report = await api(options).checkReleases();

@@ -1,0 +1,455 @@
+/**
+ * Any Project's site, from Operator: Preview builds merged main in a clean copy and serves that exact build
+ * with what changed since the live one; Publish sends that build with core publishing (site.ts), only on the
+ * operator's own press on it, then records the release and lets the board close the waiting deploy step.
+ *
+ * The settings live in the host's settings (src/loop/sitePublish.ts). A site with its own Wrangler config at
+ * the top of its repository keeps it: it is used as it is and nothing is written over it. Nothing here runs
+ * on a merge, a plan or an agent's word: the handler calls preview and publish only for the verified
+ * operator, and publish needs the one-use press this module gave for that build.
+ */
+import { execFile } from "node:child_process";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { delimiter, dirname, extname, join, sep } from "node:path";
+import {
+  firstSent, readSitePublish, recordFirstSent, recordSitePublish, recordSiteRelease, saveSiteSettings, siteSettingsFor, siteSettingsProblem, siteVersion,
+  type SiteSettings
+} from "../../../../src/loop/sitePublish.ts";
+import { OperatorError } from "../../src/contract/operator.ts";
+import { SITE_PREVIEW_PREFIX, shortSha, type ProjectSiteChanges, type ProjectSiteGuess, type ProjectSitePreview, type ProjectSitePublished, type ProjectSiteSettings, type ProjectSiteView } from "../../src/contract/projectSite.ts";
+import type { FetchOptions } from "../publicFetch.ts";
+import { sendSite, siteAddress, versionMarker, type Wrangler } from "./site.ts";
+
+const fail = (message: string) => new OperatorError("conflict", message);
+const OWN_CONFIGS = ["wrangler.jsonc", "wrangler.json", "wrangler.toml"];
+const BUILDS = "site-builds";
+const ID = /^[0-9a-f]{12}$/;
+const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const BUILD_MINUTES = 20;
+
+/** Runs one program and says how it went; output is kept for the operator's own error line only. */
+export type Run = (file: string, args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number }) => Promise<{ ok: boolean; out: string }>;
+const run: Run = (file, args, opts) => new Promise((resolve) => {
+  execFile(file, args, { cwd: opts.cwd, env: opts.env, timeout: opts.timeoutMs, maxBuffer: 32 * 1024 * 1024 }, (error, stdout, stderr) => {
+    resolve({ ok: !error, out: `${stdout}${stderr}`.trim() });
+  });
+});
+
+export interface ProjectSitesOptions {
+  /** The loop's state folder: the host's settings, the publish record and the release record live here. */
+  stateDir: string;
+  /** The app's own state folder: builds and the preview secret live here. */
+  webState: string;
+  /** A registered Project's title and checkout, or null. */
+  project: (slug: string) => { title: string; repoPath: string | null } | null;
+  env: NodeJS.ProcessEnv;
+  /** After a confirmed Publish: refreshes the board so the waiting deploy step can close; resolves with this project's step codes it closed. */
+  afterPublish?: (slug: string) => Promise<string[]>;
+  run?: Run;
+  wrangler?: Wrangler;
+  fetch?: FetchOptions;
+  now?: () => Date;
+}
+
+export interface ProjectSites {
+  open(slug: string): Promise<ProjectSiteView>;
+  save(slug: string, settings: unknown): Promise<ProjectSiteView>;
+  preview(slug: string): Promise<ProjectSiteView>;
+  publish(slug: string, input: { build: string; press: string }): Promise<ProjectSitePublished>;
+  /** Serves a preview under SITE_PREVIEW_PREFIX; false when the path isn't one. */
+  serve(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean>;
+  publishing(): boolean;
+}
+
+/** What a build keeps beside its clean copy, as build.json. */
+interface BuildRecord {
+  id: string;
+  slug: string;
+  sha: string;
+  builtAt: string;
+  settings: string;
+  ownConfig: string | null;
+  worker: string;
+  files: string[];
+  hashes: Record<string, string>;
+  digest: string;
+  changes: ProjectSiteChanges;
+  missing: string[];
+  press: string | null;
+}
+
+const readText = (file: string) => {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+};
+
+function writeWhole(file: string, bytes: string): void {
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, bytes, { mode: 0o600 });
+  renameSync(tmp, file);
+}
+
+/** The Worker name a Wrangler config gives, when it is a plain one. */
+export function configName(text: string | null): string | null {
+  if (!text) return null;
+  const m = /^\s*"?name"?\s*[:=]\s*"([a-z0-9][a-z0-9-]{0,62})"/m.exec(text);
+  return m ? m[1] : null;
+}
+
+/** The folder a Wrangler config serves, when it says. */
+const configAssets = (text: string | null) => (text ? /"?directory"?\s*[:=]\s*"(?:\.\/)?([^"]+?)\/?"/.exec(text)?.[1] ?? null : null);
+
+/** The guided setup's first answers, read from the Project's checkout. Never runs anything. */
+export function guessSite(repoPath: string | null, slug: string): { guess: ProjectSiteGuess; ownConfig: string | null } {
+  const notes: string[] = [];
+  const has = (name: string) => !!repoPath && existsSync(join(repoPath, name));
+  const ownConfig = OWN_CONFIGS.find(has) ?? null;
+  const configText = ownConfig && repoPath ? readText(join(repoPath, ownConfig)) : null;
+  let build = "";
+  try {
+    const pkg = repoPath ? (JSON.parse(readFileSync(join(repoPath, "package.json"), "utf8")) as { scripts?: Record<string, unknown> }) : null;
+    if (pkg && typeof pkg.scripts?.build === "string") {
+      build = has("pnpm-lock.yaml") ? "pnpm install --frozen-lockfile && pnpm run build" : has("yarn.lock") ? "yarn install --frozen-lockfile && yarn build" : has("package-lock.json") ? "npm ci && npm run build" : "npm install && npm run build";
+      notes.push("package.json has a build script, so the site is built with it in a clean copy.");
+    }
+  } catch {
+    // No package.json: the folder is the site as it is.
+  }
+  if (!build) notes.push("No build script was found, so the folder is published as it is.");
+  const fromConfig = configAssets(configText);
+  const out = fromConfig ?? ["dist", "build", "public", "out", "_site", "site"].find(has) ?? ".";
+  notes.push(fromConfig ? `${ownConfig} serves ${fromConfig}, so that folder holds the built site.` : out === "." ? "No usual build folder was found; the repository's top is the site." : `${out} looks like the built site's folder.`);
+  const named = configName(configText);
+  if (ownConfig) notes.push(`${ownConfig} is the site's own Cloudflare config; Publish uses it as it is.`);
+  const route = configText ? /"?pattern"?\s*[:=]\s*"([a-z0-9.-]+\.[a-z]{2,})"/i.exec(configText)?.[1] : undefined;
+  return { guess: { build, out, worker: named ?? slug, address: route ? `https://${route}/` : "", notes }, ownConfig };
+}
+
+/** Every regular file under `root`, sorted; a link or special file is refused, named. */
+function listFiles(root: string, prefix = ""): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(join(root, prefix), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    const name = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) out.push(...listFiles(root, name));
+    else if (entry.isFile()) out.push(name);
+    else throw fail(`The build left a link or special file, ${name}, so it can't be previewed or sent.`);
+  }
+  return out;
+}
+
+/** The built site's files: with the repository's top as the site, its Wrangler config isn't one of them. */
+const siteFiles = (outDir: string, settings: SiteSettings) => listFiles(outDir).filter((file) => settings.out !== "." || !OWN_CONFIGS.includes(file));
+
+const sha256 = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
+
+/** Pins the exact files (names and bytes) and the site's own config, so Publish sends what Preview showed. */
+function digestOf(outDir: string, files: string[], config: string | null): string {
+  const hash = createHash("sha256");
+  for (const file of files) hash.update(JSON.stringify([file, sha256(readFileSync(join(outDir, file)))]));
+  if (config) hash.update(readFileSync(config));
+  return hash.digest("hex");
+}
+
+/** What must appear and doesn't, a line each. */
+export function missingFrom(outDir: string, settings: SiteSettings): string[] {
+  return settings.must.flatMap((must) => {
+    const file = join(outDir, must.file);
+    if (!existsSync(file) || !statSync(file).isFile()) return [`${must.label}: the build has no ${must.file}`];
+    if (must.text && !readFileSync(file, "utf8").includes(must.text)) return [`${must.label}: ${must.file} doesn't contain “${must.text}”`];
+    return [];
+  });
+}
+
+/** A build's environment: what a build tool needs, never Arcadia's keys or the host's other secrets. */
+function buildEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const child: NodeJS.ProcessEnv = Object.fromEntries(["HOME", "USER", "TMPDIR", "LANG", "TERM", "SHELL"].flatMap((key) => (env[key] ? [[key, env[key]]] : [])));
+  child.PATH = [env.PATH, env.HOME && join(env.HOME, ".local/bin"), dirname(process.execPath)].filter(Boolean).join(delimiter);
+  child.CI = "1";
+  return child;
+}
+
+const tail = (text: string) => (text.length > 600 ? `…${text.slice(-600)}` : text);
+
+export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
+  const exec = opts.run ?? run;
+  const now = opts.now ?? (() => new Date());
+  const root = join(opts.webState, BUILDS);
+  const secret = (() => {
+    const file = join(opts.webState, "site-preview-secret");
+    const kept = readText(file);
+    if (kept && Buffer.from(kept.trim(), "base64url").length >= 32) return Buffer.from(kept.trim(), "base64url");
+    const made = randomBytes(32);
+    writeWhole(file, made.toString("base64url"));
+    return made;
+  })();
+  const tokenFor = (slug: string, id: string) => createHmac("sha256", secret).update(`${slug}/${id}`).digest("base64url");
+  const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+  let sending = false;
+  let queue: Promise<unknown> = Promise.resolve();
+  /** One preview or publish at a time on this host. */
+  const serial = <T,>(work: () => Promise<T>): Promise<T> => {
+    const next = queue.then(work, work);
+    queue = next.catch(() => undefined);
+    return next;
+  };
+
+  const project = (slug: string) => {
+    if (!SLUG.test(slug)) throw new OperatorError("invalid", "That isn't a project's name.");
+    const found = opts.project(slug);
+    if (!found) throw new OperatorError("not_found", `There's no project ${slug} on this host.`);
+    return found;
+  };
+  const buildsOf = (slug: string) => join(root, slug);
+  const readBuild = (slug: string): { record: BuildRecord; dir: string } | null => {
+    try {
+      for (const id of readdirSync(buildsOf(slug))) {
+        if (!ID.test(id)) continue;
+        const text = readText(join(buildsOf(slug), id, "build.json"));
+        if (text) return { record: JSON.parse(text) as BuildRecord, dir: join(buildsOf(slug), id) };
+      }
+    } catch {
+      // No build yet.
+    }
+    return null;
+  };
+  const keep = (dir: string, record: BuildRecord) => writeWhole(join(dir, "build.json"), `${JSON.stringify(record, null, 2)}\n`);
+  const previewOf = (record: BuildRecord): ProjectSitePreview => ({
+    id: record.id, sha: record.sha, builtAt: record.builtAt, files: record.files.length, changes: record.changes, missing: record.missing, press: record.press,
+    href: `${SITE_PREVIEW_PREFIX}${record.slug}/${record.id}.${tokenFor(record.slug, record.id)}/`
+  });
+
+  function view(slug: string): ProjectSiteView {
+    const found = project(slug);
+    const settings = siteSettingsFor(opts.stateDir, slug);
+    const { guess, ownConfig } = guessSite(found.repoPath, slug);
+    const live = readSitePublish(opts.stateDir, slug);
+    const kept = readBuild(slug)?.record;
+    // A preview made with other settings than these would publish something they don't say.
+    const preview = kept && settings && kept.settings === JSON.stringify(settings) ? previewOf(kept) : null;
+    return { project: slug, title: found.title, settings, guess, ownConfig, live: live && { sha: live.sha, address: live.address, at: live.at, buildId: live.buildId }, preview, sending };
+  }
+
+  /** Whether the Project's repository has a remote named origin. */
+  async function hasOrigin(repo: string): Promise<boolean> {
+    return (await exec("git", ["-C", repo, "remote", "get-url", "origin"], { cwd: repo, env: buildEnv(opts.env), timeoutMs: 10_000 })).ok;
+  }
+
+  /** Merged main's commit: GitHub's, fetched now, when the project has a remote; its own main otherwise. */
+  async function mergedMain(repo: string): Promise<string> {
+    const env = buildEnv(opts.env);
+    let ref = "refs/heads/main";
+    if (await hasOrigin(repo)) {
+      const fetched = await exec("git", ["-C", repo, "fetch", "-q", "origin", "main"], { cwd: repo, env, timeoutMs: 120_000 });
+      if (!fetched.ok) throw fail("Couldn't fetch merged main from the project's remote, so nothing was built. Check the host's network and GitHub sign-in.");
+      ref = "refs/remotes/origin/main";
+    }
+    const sha = await exec("git", ["-C", repo, "rev-parse", "--verify", `${ref}^{commit}`], { cwd: repo, env, timeoutMs: 10_000 });
+    if (!sha.ok || !/^[0-9a-f]{40}$/.test(sha.out)) throw fail("The project has no main branch to build.");
+    return sha.out;
+  }
+
+  async function changesSince(repo: string, sha: string, live: ReturnType<typeof readSitePublish>, hashes: Record<string, string>): Promise<ProjectSiteChanges> {
+    if (!live) return { first: true, commits: [], more: 0, added: Object.keys(hashes), changed: [], removed: [] };
+    const env = buildEnv(opts.env);
+    const range = `${live.sha}..${sha}`;
+    const log = await exec("git", ["-C", repo, "log", "--format=%h %s", "--max-count=20", range], { cwd: repo, env, timeoutMs: 15_000 });
+    const count = await exec("git", ["-C", repo, "rev-list", "--count", range], { cwd: repo, env, timeoutMs: 15_000 });
+    const commits = log.ok && log.out ? log.out.split("\n").map((line) => line.slice(0, 160)) : [];
+    const before = live.hashes ?? {};
+    return {
+      first: false,
+      commits,
+      more: count.ok ? Math.max(0, Number(count.out) - commits.length) : 0,
+      added: Object.keys(hashes).filter((file) => !(file in before)),
+      changed: Object.keys(hashes).filter((file) => file in before && before[file] !== hashes[file]),
+      removed: Object.keys(before).filter((file) => !(file in hashes))
+    };
+  }
+
+  async function makePreview(slug: string): Promise<ProjectSiteView> {
+    const found = project(slug);
+    const settings = siteSettingsFor(opts.stateDir, slug);
+    if (!settings) throw fail("Set the site up first: how it is built, its folder and its address.");
+    if (!found.repoPath || !existsSync(found.repoPath)) throw fail("The project's checkout isn't on this host, so its site can't be built.");
+    const sha = await mergedMain(found.repoPath);
+    mkdirSync(buildsOf(slug), { recursive: true, mode: 0o700 });
+    const id = randomBytes(6).toString("hex");
+    const dir = join(buildsOf(slug), id);
+    const copy = join(dir, "copy");
+    mkdirSync(copy, { recursive: true, mode: 0o700 });
+    try {
+      // A clean copy: merged main's files only, nothing from the working folder, no history.
+      const env = buildEnv(opts.env);
+      const archived = await exec("/bin/sh", ["-c", 'git -C "$1" archive --format=tar "$2" | tar -x -f - -C "$3"', "sh", found.repoPath, sha, copy], { cwd: dir, env, timeoutMs: 300_000 });
+      if (!archived.ok) throw fail(`Couldn't make a clean copy of merged main: ${tail(archived.out)}`);
+      const ownConfig = OWN_CONFIGS.find((name) => existsSync(join(copy, name))) ?? null;
+      if (settings.build) {
+        const built = await exec("/bin/sh", ["-c", settings.build], { cwd: copy, env, timeoutMs: BUILD_MINUTES * 60_000 });
+        if (!built.ok) throw fail(`The site's build failed, so there is nothing to preview: ${tail(built.out) || "it gave no reason"}`);
+      }
+      const outDir = settings.out === "." ? copy : join(copy, settings.out);
+      if (!existsSync(outDir) || !lstatSync(outDir).isDirectory() || !realpathSync(outDir).startsWith(realpathSync(copy))) throw fail(`The build left no ${settings.out} folder. Check the site's folder in its settings.`);
+      if (!existsSync(join(outDir, "index.html"))) throw fail(`${settings.out}/index.html isn't there, so the build isn't a site Publish can check.`);
+      const files = siteFiles(outDir, settings);
+      const hashes = Object.fromEntries(files.map((file) => [file, sha256(readFileSync(join(outDir, file)))]));
+      const missing = missingFrom(outDir, settings);
+      const changes = await changesSince(found.repoPath, sha, readSitePublish(opts.stateDir, slug), hashes);
+      // Publish confirms this build at the address by finding this mark in its front page.
+      appendFileSync(join(outDir, "index.html"), versionMarker(id));
+      const worker = settings.worker ?? configName(ownConfig ? readText(join(copy, ownConfig)) : null) ?? slug;
+      const record: BuildRecord = {
+        id, slug, sha, builtAt: now().toISOString(), settings: JSON.stringify(settings), ownConfig, worker, files, hashes,
+        digest: digestOf(outDir, files, ownConfig ? join(copy, ownConfig) : null), changes, missing,
+        press: missing.length ? null : randomBytes(18).toString("base64url")
+      };
+      keep(dir, record);
+      for (const other of readdirSync(buildsOf(slug))) if (other !== id) rmSync(join(buildsOf(slug), other), { recursive: true, force: true });
+      return view(slug);
+    } catch (error) {
+      rmSync(dir, { recursive: true, force: true });
+      if (error instanceof OperatorError) throw error;
+      throw fail(`Couldn't build the site: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  async function publish(slug: string, input: { build: string; press: string }): Promise<ProjectSitePublished> {
+    const found = project(slug);
+    const settings = siteSettingsFor(opts.stateDir, slug);
+    const kept = readBuild(slug);
+    if (!settings || !kept || kept.record.id !== input.build) throw fail("That preview isn't the latest one; open a fresh preview before publishing.");
+    const { record, dir } = kept;
+    if (record.settings !== JSON.stringify(settings)) throw fail("The site's settings changed after this preview; preview again before publishing.");
+    if (record.missing.length) throw fail(`Publish is refused: ${record.missing.join("; ")}. Fix the site, merge it and preview again.`);
+    if (!record.press || !same(record.press, input.press)) throw fail("Publish needs your press on this exact preview. Press Publish on it again.");
+    // One press, one attempt: whatever happens next, this press is spent.
+    keep(dir, { ...record, press: null });
+    const copy = join(dir, "copy");
+    const outDir = settings.out === "." ? copy : join(copy, settings.out);
+    if (digestOf(outDir, record.files, record.ownConfig ? join(copy, record.ownConfig) : null) !== record.digest || siteFiles(outDir, settings).join("\n") !== record.files.join("\n")) {
+      throw fail("The saved preview changed on this host; open a fresh preview before publishing.");
+    }
+    const address = siteAddress(settings.address);
+    const live = readSitePublish(opts.stateDir, slug);
+    const first = firstSent(opts.stateDir, slug);
+    sending = true;
+    try {
+      try {
+        await sendSite({
+          dir: copy, id: record.id, name: record.worker, address,
+          published: Boolean(live && live.worker === record.worker),
+          // Naming the Worker in the site's settings is the operator saying this Worker is this site's own.
+          known: Boolean(settings.worker) || (live?.address === address.href && live.worker === record.worker) || (first?.address === address.href && first.worker === record.worker),
+          addressHint: "name the Worker in the site's settings if it is this site's own",
+          ...(record.ownConfig ? { config: record.ownConfig } : { worker: { assets: { directory: settings.out === "." ? "." : `./${settings.out}` } } }),
+          onFirst: () => recordFirstSent(opts.stateDir, slug, record.worker, address.href),
+          env: opts.env, network: opts.fetch, wrangler: opts.wrangler
+        });
+      } catch (error) {
+        // A failed send leaves the build: a new press on it may try again.
+        keep(dir, { ...record, press: randomBytes(18).toString("base64url") });
+        throw error;
+      }
+      const at = now();
+      recordSitePublish(opts.stateDir, slug, { sha: record.sha, buildId: record.id, address: address.href, worker: record.worker, at: at.toISOString(), hashes: record.hashes });
+      const said = [`The new version (${shortSha(record.sha)}) answers at ${address.href}.`];
+      const changes = record.changes.commits.length ? record.changes.commits.slice(0, 5).join("; ") : record.changes.first ? "First publish from Operator" : null;
+      const entry = recordSiteRelease(opts.stateDir, { project: slug, product: found.title, address: address.href, sha: record.sha, buildId: record.id, changes, now: at });
+      said.push(entry ? `Recorded as ${entry.kind === "rollback" ? "a return to" : "release"} ${siteVersion(record.sha)} on the Releases page.` : "That version was already the live release, so the record is unchanged.");
+      const closed = await opts.afterPublish?.(slug).catch(() => null);
+      if (closed && closed.length) said.push(`The waiting deploy step closed by itself (${closed.length === 1 ? "1 step" : `${closed.length} steps`}).`);
+      else if (opts.afterPublish) said.push("No waiting deploy step had a site change this version holds yet; one closes once the board reads its pull requests.");
+      return { view: view(slug), said };
+    } finally {
+      sending = false;
+    }
+  }
+
+  const TYPES: Record<string, string> = {
+    ".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8", ".xml": "application/xml; charset=utf-8", ".txt": "text/plain; charset=utf-8", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json",
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".avif": "image/avif", ".ico": "image/x-icon",
+    ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf", ".mp3": "audio/mpeg", ".mp4": "video/mp4", ".webm": "video/webm", ".wasm": "application/wasm"
+  };
+
+  /** Root-relative links in a page or style sheet point into the preview, so the build shows as it will at its address. */
+  const rebase = (body: string, base: string, type: string) => type.startsWith("text/html")
+    ? body.replace(/(\s(?:href|src|action|poster)\s*=\s*["'])\/(?!\/)/gi, `$1${base}`).replace(/(url\(\s*["']?)\/(?!\/)/gi, `$1${base}`)
+    : type.startsWith("text/css") ? body.replace(/(url\(\s*["']?)\/(?!\/)/gi, `$1${base}`) : body;
+
+  async function serve(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean> {
+    if (!pathname.startsWith(SITE_PREVIEW_PREFIX)) return false;
+    const send = (status: number, body: Buffer | string, type = "text/plain; charset=utf-8") => {
+      res.statusCode = status;
+      // An opaque origin: the build's scripts run, but can never call the operator API as the operator.
+      res.setHeader("content-security-policy", "sandbox allow-scripts allow-forms allow-popups allow-modals");
+      res.setHeader("content-type", type);
+      res.setHeader("x-content-type-options", "nosniff");
+      res.setHeader("cache-control", "no-store");
+      res.setHeader("referrer-policy", "no-referrer");
+      res.end(body);
+      return true;
+    };
+    if (req.method !== "GET" && req.method !== "HEAD") return send(405, "A preview only answers GET.");
+    if (req.headers.origin && req.headers.origin !== "null") return send(403, "A preview answers only its own pages.");
+    let parts: string[];
+    try {
+      parts = pathname.slice(SITE_PREVIEW_PREFIX.length).split("/").map(decodeURIComponent);
+    } catch {
+      return send(404, "There's no such page in this preview.");
+    }
+    const [slug, seg, ...rest] = parts;
+    const m = /^([0-9a-f]{12})\.([A-Za-z0-9_-]{43})$/.exec(seg ?? "");
+    if (!slug || !SLUG.test(slug) || !m || !same(m[2], tokenFor(slug, m[1]))) return send(404, "There's no such preview. Open a fresh one from the project's Site.");
+    const kept = readBuild(slug);
+    if (!kept || kept.record.id !== m[1]) return send(404, "This preview was replaced by a newer one. Open it again from the project's Site.");
+    const settings = JSON.parse(kept.record.settings) as SiteSettings;
+    const outDir = realpathSync(settings.out === "." ? join(kept.dir, "copy") : join(kept.dir, "copy", settings.out));
+    const base = `${SITE_PREVIEW_PREFIX}${slug}/${seg}/`;
+    if (rest.some((part) => part === ".." || part.startsWith(".")) || (settings.out === "." && OWN_CONFIGS.includes(rest.join("/")))) return send(404, "There's no such page in this preview.");
+    try {
+      let real = realpathSync(join(outDir, ...rest.filter(Boolean)));
+      if (real !== outDir && !real.startsWith(outDir + sep)) return send(404, "There's no such page in this preview.");
+      if (statSync(real).isDirectory()) {
+        if (!pathname.endsWith("/")) {
+          res.setHeader("location", `${pathname}/`);
+          return send(308, "");
+        }
+        real = join(real, "index.html");
+      } else if (!existsSync(real) && existsSync(`${real}.html`)) real = `${real}.html`;
+      const type = TYPES[extname(real).toLowerCase()] ?? "application/octet-stream";
+      const bytes = readFileSync(real);
+      return send(200, type.startsWith("text/html") || type.startsWith("text/css") ? rebase(bytes.toString("utf8"), base, type) : bytes, type);
+    } catch {
+      const missing = join(outDir, "404.html");
+      return existsSync(missing) ? send(404, rebase(readFileSync(missing, "utf8"), base, "text/html"), TYPES[".html"]) : send(404, "There's no such page in this preview.");
+    }
+  }
+
+  return {
+    open: async (slug) => view(slug),
+    async save(slug, settings) {
+      project(slug);
+      const problem = siteSettingsProblem(settings);
+      if (problem) throw new OperatorError("invalid", problem);
+      try {
+        siteAddress((settings as ProjectSiteSettings).address.trim());
+      } catch (error) {
+        throw new OperatorError("invalid", error instanceof Error ? error.message : String(error));
+      }
+      return serial(async () => {
+        saveSiteSettings(opts.stateDir, slug, settings as SiteSettings);
+        return view(slug);
+      });
+    },
+    preview: (slug) => serial(() => makePreview(slug)),
+    publish: (slug, input) => serial(() => publish(slug, input)),
+    serve,
+    publishing: () => sending
+  };
+}

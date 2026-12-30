@@ -4,7 +4,8 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
 import { claudeHarness } from "../src/loop/harness/claude.js";
-import { findTranscript, HIDDEN_ENV_OUTPUT, LAST_OUTPUT_LIMIT, lastOutputOf,operatorWords, OUTPUT_HEAD, OUTPUT_TAIL, parseChecklist, parseTranscript, progressOf, taskActiveAt, toolTarget, trimOutput, type SessionEntry } from "../src/loop/session.js";
+import { HIDDEN_ENV_OUTPUT, LAST_OUTPUT_LIMIT, lastOutputOf, operatorWords, OUTPUT_HEAD, OUTPUT_TAIL, progressOf, taskActiveAt, toolTarget, trimOutput, type SessionEntry } from "../src/loop/session.js";
+import { findTranscript, parseChecklist, parseTranscript } from "../src/loop/harness/claudeTranscript.js";
 import { resumeBrief } from "../src/loop/tick.js";
 import { CliWorkerLauncher } from "../src/loop/workers.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
@@ -236,24 +237,24 @@ describe("the worker's own checklist", () => {
     const file = path.join(config, "projects", "x", `${SESSION}.jsonl`);
     writeFileSync(file, [TRANSCRIPT, todo([{ content: "A", status: "completed" }, { content: "B", status: "in_progress", activeForm: "Doing B" }])].join("\n"));
     const task = api.getProject("ppn").tasks.find((t) => t.id === taskId)!;
-    expect(api.taskProgress(task, { configDir: config })).toEqual({ done: 1, total: 2, now: "Doing B" });
-    expect(api.taskSession("ppn", taskId, { configDir: config }).checklist).toHaveLength(2);
-    expect(api.taskProgress({ ...task, status: "done" }, { configDir: config })).toBeNull();
-    expect(api.taskProgress(task, { configDir: tempDir() })).toBeNull();
+    expect(api.taskProgress(task, { env: { CLAUDE_CONFIG_DIR: config } })).toEqual({ done: 1, total: 2, now: "Doing B" });
+    expect(api.taskSession("ppn", taskId, { env: { CLAUDE_CONFIG_DIR: config } }).checklist).toHaveLength(2);
+    expect(api.taskProgress({ ...task, status: "done" }, { env: { CLAUDE_CONFIG_DIR: config } })).toBeNull();
+    expect(api.taskProgress(task, { env: { CLAUDE_CONFIG_DIR: tempDir() } })).toBeNull();
     // When it last wrote, for the Work list's "stuck": the transcript's own time, and nothing once it ended.
-    expect(Date.parse(api.taskActiveAt(task, { configDir: config })!)).toBeGreaterThan(Date.now() - 60_000);
-    expect(api.taskActiveAt({ ...task, status: "done" }, { configDir: config })).toBeNull();
-    expect(api.taskActiveAt(task, { configDir: tempDir() })).toBeNull();
+    expect(Date.parse(api.taskActiveAt(task, { env: { CLAUDE_CONFIG_DIR: config } })!)).toBeGreaterThan(Date.now() - 60_000);
+    expect(api.taskActiveAt({ ...task, status: "done" }, { env: { CLAUDE_CONFIG_DIR: config } })).toBeNull();
+    expect(api.taskActiveAt(task, { env: { CLAUDE_CONFIG_DIR: tempDir() } })).toBeNull();
     // Another agent's session is never here: the folders aren't searched again on every read, but a late transcript is found soon.
     const late = tempDir();
-    expect(taskActiveAt(task, { configDir: late })).toBeNull();
+    expect(taskActiveAt(task, { env: { CLAUDE_CONFIG_DIR: late } })).toBeNull();
     cpSync(config, late, { recursive: true });
-    expect(taskActiveAt(task, { configDir: late })).toBeNull();
+    expect(taskActiveAt(task, { env: { CLAUDE_CONFIG_DIR: late } })).toBeNull();
     const env = { CLAUDE_CONFIG_DIR: late };
     expect(claudeHarness.transcriptOf?.(SESSION, env)).toBeNull();
     vi.spyOn(Date, "now").mockReturnValue(Date.now() + 16_000);
     expect(claudeHarness.transcriptOf?.(SESSION, env)).toBe(path.join(late, "projects", "x", `${SESSION}.jsonl`));
-    expect(taskActiveAt(task, { configDir: late })).not.toBeNull();
+    expect(taskActiveAt(task, { env: { CLAUDE_CONFIG_DIR: late } })).not.toBeNull();
     vi.restoreAllMocks();
   });
 
@@ -268,9 +269,9 @@ describe("the worker's own checklist", () => {
     mkdirSync(path.join(config, "projects", "x"), { recursive: true });
     writeFileSync(path.join(config, "projects", "x", `${SESSION}.jsonl`), TRANSCRIPT);
     const task = api.getProject("ppn").tasks.find((t) => t.id === taskId)!;
-    expect(api.taskLastOutput(task, { configDir: config })).toBe("Saving on each step now.");
-    expect(api.taskLastOutput({ ...task, status: "done" }, { configDir: config })).toBeNull();
-    expect(api.taskLastOutput(task, { configDir: tempDir() })).toBeNull();
+    expect(api.taskLastOutput(task, { env: { CLAUDE_CONFIG_DIR: config } })).toBe("Saving on each step now.");
+    expect(api.taskLastOutput({ ...task, status: "done" }, { env: { CLAUDE_CONFIG_DIR: config } })).toBeNull();
+    expect(api.taskLastOutput(task, { env: { CLAUDE_CONFIG_DIR: tempDir() } })).toBeNull();
   });
 
   it("names the coding agent a task's latest attempt ran on, and unknown when its run folder is gone", async () => {
@@ -297,10 +298,10 @@ describe("task session and Resume", () => {
     const config = tempDir();
     mkdirSync(path.join(config, "projects", "x"), { recursive: true });
     writeFileSync(path.join(config, "projects", "x", `${SESSION}.jsonl`), TRANSCRIPT);
-    const session = api.taskSession("ppn", taskId, { configDir: config });
+    const session = api.taskSession("ppn", taskId, { env: { CLAUDE_CONFIG_DIR: config } });
     expect(session).toMatchObject({ sessionId: SESSION, running: true, found: true, resumeRefusal: expect.stringMatching(/running/) });
     expect(session.entries.length).toBeGreaterThan(3);
-    expect(api.taskSession("ppn", taskId, { configDir: tempDir() }).found).toBe(false);
+    expect(api.taskSession("ppn", taskId, { env: { CLAUDE_CONFIG_DIR: tempDir() } }).found).toBe(false);
   });
 
   it("resumes a finished session as a new operator attempt in the same session", async () => {

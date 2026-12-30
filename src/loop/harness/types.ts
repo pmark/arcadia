@@ -7,6 +7,7 @@
  */
 import type { PluginConnection } from "../plugins.js";
 import type { AttemptUsage } from "../types.js";
+import type { SessionReader } from "./transcript.js";
 
 /** What a harness can do for a worker. `guard` is required: the launcher refuses a run whose guard isn't in effect. */
 export interface HarnessCapabilities {
@@ -81,8 +82,14 @@ export interface HarnessAdapter {
   usageLimitMessage?(runDir: string): string | null;
   /** The text the worker's outcome line is in. */
   outcomeText(runDir: string): string;
-  /** The session's transcript file, for the stall check, or null. */
+  /** The session's transcript file, for the stall check and the session reader, or null. */
   transcriptOf?(sessionId: string, env: NodeJS.ProcessEnv): string | null;
+  /**
+   * Reads that transcript as the operator app's conversation and checklist
+   * (src/loop/session.ts), the same kinds of entry whichever agent wrote it.
+   * Required with capabilities.transcript.
+   */
+  readonly session?: SessionReader;
   /** More files that move while the session works (a subagent's transcripts), for the stall check. */
   activityFiles?(sessionId: string, transcript: string): string[];
   /**

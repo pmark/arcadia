@@ -65,6 +65,14 @@ export function ReleasesBody({ view }: { view: ReleasesView }) {
                         {release.version} on {channelWords(release.channel)}, usable {momentWords(release.firstUsableAt, view.timeZone)}
                         {release.changes ? `: ${release.changes.split("\n")[0].slice(0, 140)}` : ""}
                         {release.addedLater ? " (added later)" : ""} · <ExtLink url={release.link} />
+                        {release.health ? (
+                          <div style={{ overflowWrap: "anywhere" }}>
+                            <p>{release.health.failures.length ? "Release check found a problem" : "Release check passed"} · {momentWords(release.health.at, view.timeZone)}</p>
+                            {release.health.failures.length > 0 && <ul>{release.health.failures.map(({ label, reason }) => (
+                              <li key={label}>{label} · {reason}</li>
+                            ))}</ul>}
+                          </div>
+                        ) : <p className="muted">No release check recorded.</p>}
                       </li>
                     ))}
                   </ul>
@@ -84,6 +92,20 @@ export function ReleasesBody({ view }: { view: ReleasesView }) {
           Not tracked, so not counted: {view.notTracked.map((product) => product.title).join(", ")}.
         </p>
       )}
+      {view.customerPages && <details className="panel">
+        <summary className="t-heading">Customer pages</summary>
+        {view.customerPages.length ? <ul className="stack" style={{ overflowWrap: "anywhere" }}>
+          {view.customerPages.map(({ slug, title, pages }) => <li key={slug}>
+            <h3 className="t-label">{title}</h3>
+            <ul className="stack">{pages.map(({ label, url, text, link, last }) => <li key={url} className="t-small">
+              {label} · <ExtLink url={url} />
+              {text && <p>Expected text “{text}”</p>}
+              {link && <p>Expected link <ExtLink url={link} /></p>}
+              <p>{last ? `${last.problem ?? "Passed"} · ${momentWords(last.at, view.timeZone)}` : "Waiting for the first check."}</p>
+            </li>)}</ul>
+          </li>)}
+        </ul> : <p className="t-small">No customer pages are configured on this host.</p>}
+      </details>}
       <section className="panel stack releases-waiting" aria-labelledby="releases-waiting">
         <h2 id="releases-waiting" className="t-heading">
           Finished, not yet with customers

@@ -27,6 +27,8 @@ import { ConversationStore, createLoopSource, type LoopApiLike } from "./loopSou
 import { createAskCards, liveAskSettler, livePendingAskReader, type AskCardsOptions } from "./agentAsks.ts";
 import { createVisionSource, recoverOperatorVision } from "./vision.ts";
 import { createLab, labOn } from "./lab.ts";
+import { createProjectSites } from "./publishing/projectSite.ts";
+import { readBoard } from "../../../src/loop/board.ts";
 import { createLabIdeas } from "./labIdeas.ts";
 import { createAgentSdkIris, createAgentSdkSiteIris } from "./agentSdkRuntime.ts";
 import { boardStepKnown } from "../../../src/loop/workInputs.ts";
@@ -395,6 +397,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     if (reviewing) out.push(reviewing === 1 ? "a review" : `${reviewing} reviews`);
     if (flowBusy()) out.push("the PR sweep");
     if (lab?.publishing()) out.push("your site publishing");
+    if (sites?.publishing()) out.push("a project's site publishing");
     // A poll can be executing approved host commands and recording their receipts.
     if (pollingWorkers) out.push("the worker poll");
     if ((coordinator?.turns?.() ?? 0) > 0) out.push(`${coordinatorName()}'s reply`);
@@ -491,13 +494,29 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const session = sessionFromEnv(env, pairBaseFor(opts.allowedHosts, opts.port ?? 3031));
   // The Lab of quick experiments makes Projects, so it is off wherever making projects is (or ARCADIA_LAB=0).
   const lab = labOn(env) && env[NEW_PROJECT_ENV] !== "0" ? createLab({ source, stateDir: webState, env, pictures: coordinator ? pictures : undefined, siteIris: coordinator && (env.ARCADIA_COORDINATOR_CHAT ?? "").trim().toLowerCase() === "agent-sdk" ? createAgentSdkSiteIris({ ...(env.ARCADIA_LAB_IRIS_MODEL ? { model: env.ARCADIA_LAB_IRIS_MODEL } : {}) }) : undefined }) : undefined;
+  // Any Project's site: settings, Preview and Publish, the last only on the verified operator's press (publishing/projectSite.ts).
+  const sites = env.ARCADIA_PROJECT_SITES === "0" ? undefined : createProjectSites({
+    stateDir: opts.stateDir,
+    webState,
+    env,
+    project: (slug) => {
+      const found = store.readProject(slug);
+      return found ? { title: found.title, repoPath: found.repoPath ?? null } : null;
+    },
+    // A confirmed Publish refreshes the board at once, so the deploy step its change waits on can close.
+    afterPublish: refresh ? async (slug) => {
+      const deployed = ((await refresh()) as { deployed?: string[] } | undefined)?.deployed ?? [];
+      const steps = readBoard(opts.stateDir)?.steps ?? [];
+      return deployed.filter((code) => steps.some((step) => step.code === code && step.project === slug));
+    } : undefined
+  });
   // The Lab's idea board and Your site reach Iris only with the Agent SDK coordinator (one no-tools turn; ARCADIA_LAB_IRIS_MODEL).
   const chat = (env.ARCADIA_COORDINATOR_CHAT ?? "").trim().toLowerCase();
   const labIdeas = lab
     ? createLabIdeas({ stateDir: webState, lab, source, pictures: coordinator ? pictures : undefined, iris: coordinator && chat === "agent-sdk" ? createAgentSdkIris({ ...(env.ARCADIA_LAB_IRIS_MODEL ? { model: env.ARCADIA_LAB_IRIS_MODEL } : {}) }) : undefined })
     : undefined;
   void labIdeas?.sweep().catch((error: unknown) => log(`The Lab idea board's start-up sweep failed: ${error instanceof Error ? error.message : String(error)}`));
-  const server = createServer(operatorAppHandler({ governedActivations, authenticateActivation: (req) => authenticatedActivation(req, env.ARCADIA_OPERATOR_LOGIN), activationSetup: activationSetup(env.ARCADIA_OPERATOR_LOGIN), source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined, library, pictures: coordinator ? pictures : undefined, askRouter: coordinator ? askRouter : undefined, learned, plugins, selfSlug: selfProject(env), appUpdate: selfRestart ?? channelUpdate, lab, labIdeas, drafts, speech: env.ARCADIA_APP_VOICE === "0" ? undefined : createLocalSpeech({ env }), ears: hostEarsFromEnv(env, log), backupHealth: opts.workspaceBackup?.health }));
+  const server = createServer(operatorAppHandler({ governedActivations, authenticateActivation: (req) => authenticatedActivation(req, env.ARCADIA_OPERATOR_LOGIN), activationSetup: activationSetup(env.ARCADIA_OPERATOR_LOGIN), source, coordinator, session, distDir, allowedHosts: opts.allowedHosts, prFlow, assets: opts.assetsDir ? workspaceAssetReader(opts.assetsDir) : undefined, library, pictures: coordinator ? pictures : undefined, askRouter: coordinator ? askRouter : undefined, learned, plugins, selfSlug: selfProject(env), appUpdate: selfRestart ?? channelUpdate, lab, labIdeas, sites, drafts, speech: env.ARCADIA_APP_VOICE === "0" ? undefined : createLocalSpeech({ env }), ears: hostEarsFromEnv(env, log), backupHealth: opts.workspaceBackup?.health }));
   const host = opts.host ?? "127.0.0.1";
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
