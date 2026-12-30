@@ -1288,6 +1288,14 @@ function expandBraceWord(item: string): string[] | null {
   return words.length > BRACE_WORDS ? null : words;
 }
 
+/**
+ * awk that only picks lines: conditions on the line number, a plain /pattern/ or a counter, and print, next, exit or a
+ * counter change. No word after print, quote, pipe, call or variable file name, so it can write, run or open nothing.
+ */
+const AWK_TEST = String.raw`!?(?:\/[\w^$#.: *-]{1,60}\/|[a-z](?: ?[=!<>]= ?\d{1,6}| ?[<>] ?\d{1,6})?|(?:FNR|NR) ?(?:[=!<>]=|[<>]) ?\d{1,6})`;
+const AWK_STEP = String.raw`(?:if ?\(${AWK_TEST}\) ?)?(?:print(?: \$0)?|next|exit|[a-z](?:\+\+| ?= ?\d{1,3}))`;
+const AWK_PRINT = new RegExp(`^(?: *(?:${AWK_TEST}(?: ?(?:&&|\\|\\|) ?${AWK_TEST})* ?)?\\{ ?${AWK_STEP}(?: ?; ?${AWK_STEP})*;? ?\\})+ *$`);
+
 /** Programs that only read the files they are given, so a pattern may stand for them. */
 const STAR_READERS = new Set(["rg", "ls", "wc", "head", "tail", "cat"]);
 /** More names than this are not worth reading one by one: the pattern is left unread. */
@@ -1563,6 +1571,8 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   // Which programs run, by name only: a full command line (args, command, or -f) can carry a key.
   if (name === "ps" && args.length === 2 && args[0] === "-axo" && /^((pid|ppid|state|stat|etime|time|%cpu|%mem|comm)(,(?!$)|$)){1,9}$/.test(args[1])) return { kind: "look", routine: true };
   if (name === "arcadia-app" && args.length === 1 && args[0] === "status") return { kind: "look", routine: true };
+  // "awk '/^---$/{n++} {print} n==2{exit}' PROJECT.md": prints lines of its own files, and nothing else.
+  if (name === "awk" && args.length > 1 && AWK_PRINT.test(args[0]) && args.slice(1).every((file) => !/^-|=/.test(file))) return routineRead(args.slice(1), where);
   // "mise which node": where a program is installed.
   if (name === "mise" && args.length === 2 && args[0] === "which" && /^[a-z][\w-]{0,40}$/.test(args[1])) return { kind: "look", routine: true };
   // What kind of computer this is, never its name.
