@@ -44,6 +44,12 @@ export function UsagePanel({ view }: { view: ProductUsageView }) {
   return (
     <section className="panel stack usage" aria-labelledby={id} style={{ overflowWrap: "anywhere" }}>
       <h2 id={id} className="t-heading">Customers</h2>
+      {view.changes?.length ? (
+        <section className="stack">
+          <h3 className="t-label">Changes you chose</h3>
+          {view.changes.map((change) => <p key={change} className="t-small">{change}</p>)}
+        </section>
+      ) : null}
       <p className="t-small">Whether people find {view.title}, use it and buy it, from the reports this Mac keeps.</p>
       <ul className="stack usage-lines">
         {view.lines.map((line) => (

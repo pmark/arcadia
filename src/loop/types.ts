@@ -735,6 +735,8 @@ export interface CardIcon {
 }
 
 export interface DecisionCard {
+  /** The host's weekly suggestion and its public follow-up. */
+  trial?: import("./productAdvice.js").Trial;
   id: string;
   project: string;
   taskId: string | null;
