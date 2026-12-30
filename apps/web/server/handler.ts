@@ -299,7 +299,13 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
         const plugins = opts.plugins;
         if (!plugins) return send(res, 503, { error: "unavailable", message: "This host's loop has no plugins yet; update the Arcadia checkout." });
         const view = (list: PluginView[]): PluginsView => ({ plugins: list, canStart: !!plugins.start });
-        if (req.method === "GET" && path === PLUGINS_PATH) return send(res, 200, view(plugins.list()));
+        if (req.method === "GET" && path === PLUGINS_PATH) {
+          try {
+            return send(res, 200, view(plugins.list()));
+          } catch (error) {
+            throw new OperatorError("conflict", error instanceof Error ? error.message : String(error)); // it says how to put it right
+          }
+        }
         if (req.method !== "POST") return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
         // The operator's own press in the app: a page always sends its Origin (crossSite has checked it is this one).
         if (!req.headers.origin) return send(res, 403, { error: "forbidden", message: "Change plugins from the Plugins page, or with arcadia loop plugin in your terminal." });

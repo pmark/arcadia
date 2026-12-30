@@ -56,7 +56,7 @@ const MCP = {
     tracker: { type: "http", url: "https://tracker.example/mcp", headers: { Authorization: "Bearer ${TRACKER_TOKEN}", "X-Team": "${TRACKER_TEAM}", "X-Plain": "a" } }
   }
 };
-const connected = () => pluginFolder({ mcp: MCP, ours: { allow: { crm: ["search"] } }, files: { "server.mjs": "" } });
+const connected = () => pluginFolder({ mcp: MCP, ours: { allow: { crm: ["search", "find-notes"] } }, files: { "server.mjs": "" } });
 
 class FakeLauncher implements WorkerLauncher {
   readonly name = "fake";
@@ -167,6 +167,8 @@ describe("plugins on one host", () => {
     ["a secret in the arguments", () => pluginFolder({ mcp: { mcpServers: { a: { command: "x", args: ["${TOKEN}"] } } } }), /Put secrets in env/],
     ["a renamed secret", () => pluginFolder({ mcp: { mcpServers: { a: { command: "x", env: { A: "${B}" } } } } }), /the same name/],
     ["allowing a connection it lacks", () => pluginFolder({ ours: { allow: { a: ["b"] } } }), /isn't a connection/],
+    ["a secret written in a header", () => pluginFolder({ mcp: { mcpServers: { a: { type: "http", url: "https://a.example", headers: { Authorization: "Bearer sk-live" } } } } }), /looks like a secret/],
+    ["a secret written in env", () => pluginFolder({ mcp: { mcpServers: { a: { command: "node", env: { CRM_TOKEN: "abc" } } } } }), /looks like a secret/],
     ["allowing every tool", () => pluginFolder({ mcp: MCP, ours: { allow: { crm: ["*"] } } }), /plain tool names/]
   ])("refuses %s, leaving nothing behind", (_what, folder, why) => {
     const h = host();
@@ -240,7 +242,7 @@ describe("connections reach workers through each harness, and ask", () => {
     const h = host({ CRM_TOKEN: "s3cret" });
     turnedOn(h, connected());
     const [crm, tracker] = view(h).connections;
-    expect(crm).toMatchObject({ name: "crm", kind: "program", allow: ["search"], missing: [] });
+    expect(crm).toMatchObject({ name: "crm", kind: "program", settings: ["MODE=read", "CRM_TOKEN from this computer"], allow: ["search", "find-notes"], missing: [] });
     expect(tracker).toMatchObject({ name: "tracker", kind: "address", runs: "https://tracker.example/mcp", allow: [], missing: ["TRACKER_TOKEN", "TRACKER_TEAM"] });
     expect(JSON.stringify(view(h))).not.toContain("s3cret");
   });
@@ -250,13 +252,13 @@ describe("connections reach workers through each harness, and ask", () => {
     const context = launchContext(h);
     const { argv } = claudeHarness.launch({ ...context, env: { ...context.env, CRM_TOKEN: "s3cret" } });
     const { mcpServers } = JSON.parse(readFileSync(path.join(context.runDir, "mcp.json"), "utf8"));
-    expect(Object.keys(mcpServers)).toEqual(["arcadia", "plugin_client-ways_crm", "plugin_client-ways_tracker"]);
-    expect(mcpServers["plugin_client-ways_crm"].env).toEqual({ MODE: "read", CRM_TOKEN: "${CRM_TOKEN}" });
-    expect(mcpServers["plugin_client-ways_crm"].args[0]).toBe(path.join(pluginsDir(h.stateDir), "client-ways", "server.mjs"));
-    expect(existsSync(mcpServers["plugin_client-ways_crm"].args[2])).toBe(true);
-    expect(mcpServers["plugin_client-ways_tracker"].headers).toEqual({ "X-Plain": "a", Authorization: "Bearer ${TRACKER_TOKEN}", "X-Team": "${TRACKER_TEAM}" });
+    expect(Object.keys(mcpServers)).toEqual(["arcadia", "plugin_client_ways_TO_crm", "plugin_client_ways_TO_tracker"]);
+    expect(mcpServers["plugin_client_ways_TO_crm"].env).toEqual({ PYTHONDONTWRITEBYTECODE: "1", MODE: "read", CRM_TOKEN: "${CRM_TOKEN}" });
+    expect(mcpServers["plugin_client_ways_TO_crm"].args[0]).toBe(path.join(pluginsDir(h.stateDir), "client-ways", "server.mjs"));
+    expect(existsSync(mcpServers["plugin_client_ways_TO_crm"].args[2])).toBe(true);
+    expect(mcpServers["plugin_client_ways_TO_tracker"].headers).toEqual({ "X-Plain": "a", Authorization: "Bearer ${TRACKER_TOKEN}", "X-Team": "${TRACKER_TEAM}" });
     const allowed = argv[argv.indexOf("--allowedTools") + 1].split(",");
-    expect(allowed.filter((rule) => rule.startsWith("mcp__"))).toEqual(["mcp__plugin_client-ways_crm__search"]);
+    expect(allowed.filter((rule) => rule.startsWith("mcp__"))).toEqual(["mcp__plugin_client_ways_TO_crm__search", "mcp__plugin_client_ways_TO_crm__find-notes"]);
     expect(argv[argv.indexOf("--permission-mode") + 1]).toBe("acceptEdits");
     expect(argv.filter((arg) => arg === "--mcp-config")).toHaveLength(1);
   });
@@ -273,15 +275,38 @@ describe("connections reach workers through each harness, and ask", () => {
     const { argv } = codexHarness.launch({ ...context, env: { ...context.env, CRM_TOKEN: "s3cret" } });
     const set = argv.filter((arg) => arg.startsWith("mcp_servers.plugin_"));
     const crm = parseToml(set[0]) as { mcp_servers: Record<string, Record<string, unknown>> };
-    expect(crm.mcp_servers["plugin_client-ways_crm"]).toMatchObject({ command: "node", env: { MODE: "read" }, env_vars: ["CRM_TOKEN"] });
+    expect(crm.mcp_servers["plugin_client_ways_TO_crm"]).toMatchObject({ command: "node", env: { MODE: "read" }, env_vars: ["CRM_TOKEN"] });
     expect(set[1]).toContain('bearer_token_env_var = "TRACKER_TOKEN"');
     expect(argv.join(" ")).not.toContain("s3cret");
     const policy = JSON.parse(readFileSync(path.join(context.runDir, "guard.json"), "utf8"));
-    expect(judge(policy, "mcp__plugin_client-ways_crm__search", {})).toBe("allow");
-    expect(judge(policy, "mcp__plugin_client-ways_crm__delete", {})).toBe("ask");
-    expect(judge(policy, "mcp__plugin_client-ways_tracker__search", {})).toBe("ask");
+    expect(judge(policy, "mcp__plugin_client_ways_TO_crm__search", {})).toBe("allow");
+    expect(judge(policy, "mcp__plugin_client_ways_TO_crm__find_notes", {})).toBe("allow"); // as Codex spells find-notes to its hooks
+    expect(judge(policy, "mcp__plugin_client_ways_TO_crm__delete", {})).toBe("ask");
+    expect(judge(policy, "mcp__plugin_client_ways_TO_tracker__search", {})).toBe("ask");
     // pnpm is on every worker's allow list, but a worker can't turn a plugin on for itself.
-    expect(judge(policy, "Bash", { command: "pnpm arcadia loop plugin on client-ways" })).toBe("ask");
+    for (const change of ["on x", "add ~/x", "off x", "remove x", "-- on x"]) expect(judge(policy, "Bash", { command: `pnpm arcadia loop plugin ${change}` })).toBe("ask");
+    expect(judge(policy, "Bash", { command: "pnpm arcadia loop plugin list" })).toBe("allow");
+  });
+});
+
+describe("when this host's files are in trouble", () => {
+  it("a plugin whose data folder can't be made loses its connections, not the worker", () => {
+    const h = host();
+    turnedOn(h, connected());
+    writeFileSync(path.join(h.stateDir, "plugin-data"), "in the way");
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect(connectionsFor(h, activePlugins(h, "atlas"))).toEqual([]);
+    expect(warned).toHaveBeenCalledOnce();
+    warned.mockRestore();
+  });
+
+  it("an unreadable record of what is on says which file to move, and work goes on without plugins", () => {
+    const h = host();
+    writeFileSync(path.join(h.stateDir, "plugins.json"), "{");
+    expect(() => listPlugins(h)).toThrow(/Move .*plugins\.json aside/);
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect(activePlugins(h, "atlas")).toEqual([]);
+    warned.mockRestore();
   });
 });
 

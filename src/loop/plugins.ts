@@ -53,7 +53,10 @@ export interface PluginStart extends PluginStartView {
 
 /** One MCP server, checked, before any harness spells it its own way. Secrets stay as names of environment variables. */
 export interface PluginConnection {
-  /** The server name a harness knows it by: plugin_<id>_<name>. The prefix keeps it apart from Arcadia's and the operator's own servers. */
+  /**
+   * The server name a harness knows it by: plugin_<id>_TO_<name>, hyphens as underscores. The prefix keeps it apart from
+   * Arcadia's and the operator's own servers; the capitals keep a-b + c apart from a + b-c.
+   */
   server: string;
   name: string;
   allow: string[];
@@ -228,6 +231,9 @@ const ENV_NAME = "[A-Za-z_][A-Za-z0-9_]*";
 const WHOLE_ENV = new RegExp(`^\\$\\{(${ENV_NAME})\\}$`);
 const BEARER_ENV = new RegExp(`^Bearer \\$\\{(${ENV_NAME})\\}$`);
 
+/** Names whose value should never sit in a plugin's files. */
+const SECRET_NAME = /token|secret|passw|credential|cookie|api[-_]?key|private[-_]?key|access[-_]?key/i;
+
 function connectionsOf(id: string, dir: string, data: string, raw: Raw, allowed: unknown): PluginConnection[] {
   const servers = Object.entries(object(raw.mcpServers, "mcp.json's mcpServers"));
   if (servers.length > MAX_CONNECTIONS) throw new Error(`It holds more than ${MAX_CONNECTIONS} connections.`);
@@ -248,7 +254,8 @@ function connectionsOf(id: string, dir: string, data: string, raw: Raw, allowed:
       if (typeof tool !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(tool)) throw new Error(`allow for ${server} must list plain tool names.`);
       return tool;
     });
-    const base = { server: `plugin_${id}_${server}`, name: server, allow: tools };
+    // Codex shows its hooks every other character as "_", so a hyphen here would never match an allow rule there.
+    const base = { server: `plugin_${id}_TO_${server}`.replaceAll("-", "_"), name: server, allow: tools };
     if (typeof spec.url === "string") {
       if (spec.type !== undefined && spec.type !== "http" && spec.type !== "streamable-http") throw new Error(`${what} type must be http.`);
       const at = URL.canParse(spec.url) ? new URL(spec.url) : null;
@@ -261,6 +268,7 @@ function connectionsOf(id: string, dir: string, data: string, raw: Raw, allowed:
         if (!/^[A-Za-z0-9-]{1,80}$/.test(header) || typeof item !== "string" || /[\r\n]/.test(item)) throw new Error(`${what} header ${header.slice(0, 80)} isn't valid.`);
         const bearer = header.toLowerCase() === "authorization" ? BEARER_ENV.exec(item) : null;
         const whole = WHOLE_ENV.exec(item);
+        if (!bearer && !whole && (SECRET_NAME.test(header) || header.toLowerCase() === "authorization")) throw new Error(`${what} header ${header} looks like a secret. Name an environment variable instead, as "${header.toLowerCase() === "authorization" ? "Bearer " : ""}\${NAME}".`);
         if (bearer) bearerEnv = bearer[1];
         else if (whole) envHeaders[header] = whole[1];
         else headers[header] = filled(item, `${what} header ${header}`);
@@ -280,7 +288,8 @@ function connectionsOf(id: string, dir: string, data: string, raw: Raw, allowed:
         // Codex passes a variable on under its own name only, so both sides must agree.
         if (whole[1] !== key) throw new Error(`${what} env ${key} must read \${${key}}, the same name.`);
         envNames.push(key);
-      } else env[key] = filled(item, `${what} env ${key}`);
+      } else if (SECRET_NAME.test(key)) throw new Error(`${what} env ${key} looks like a secret. Write "\${${key}}" and set it where Arcadia runs.`);
+      else env[key] = filled(item, `${what} env ${key}`);
     }
     return { ...base, transport: { kind: "program" as const, command, args: list(spec.args, `${what} args`, 60).map((arg) => filled(arg, `${what} args`)), env, envNames } };
   });
@@ -292,13 +301,25 @@ function neededNames(connection: PluginConnection): string[] {
   return t.kind === "program" ? t.envNames : [...(t.bearerEnv ? [t.bearerEnv] : []), ...Object.values(t.envHeaders)];
 }
 
+/** What it is started with, for the operator to read before turning it on: a setting can change what a program does. */
+function settingsOf({ transport: t }: PluginConnection): string[] {
+  return t.kind === "program"
+    ? [...Object.entries(t.env).map(([key, value]) => `${key}=${value}`), ...t.envNames.map((key) => `${key} from this computer`)]
+    : [...Object.entries(t.headers).map(([key, value]) => `${key}: ${value}`), ...(t.bearerEnv ? [`Authorization from ${t.bearerEnv}`] : []), ...Object.entries(t.envHeaders).map(([key, from]) => `${key} from ${from}`)];
+}
+
 // ---------- which are on ----------
 
 function readState(stateDir: string): PluginState {
   const file = stateFile(stateDir);
   if (!existsSync(file)) return { version: 1, on: {} };
-  const value = JSON.parse(readFileSync(file, "utf8")) as PluginState;
-  if (!value || typeof value !== "object" || !value.on || typeof value.on !== "object") throw new Error("plugins.json isn't a plugins file.");
+  let value: PluginState | null = null;
+  try {
+    value = JSON.parse(readFileSync(file, "utf8")) as PluginState | null;
+  } catch {
+    // Said below, with what to do about it.
+  }
+  if (!value || typeof value !== "object" || !value.on || typeof value.on !== "object") throw new Error(`The record of which plugins are on can't be read, so none are used. Move ${file} aside, then turn your plugins on again.`);
   return value;
 }
 
@@ -371,6 +392,7 @@ export function listPlugins(host: PluginHost): PluginView[] {
         name: connection.name,
         kind: connection.transport.kind,
         runs: connection.transport.kind === "program" ? [connection.transport.command, ...connection.transport.args].join(" ") : connection.transport.url,
+        settings: settingsOf(connection),
         allow: connection.allow,
         missing: neededNames(connection).filter((key) => !host.env[key])
       }))
@@ -508,19 +530,33 @@ export function pluginLines(plugins: readonly LoadedPlugin[]): string[] {
   return lines;
 }
 
-/** Makes each program's own data folder, for ${PLUGIN_DATA}. */
+/** The connections a worker starts with, each plugin's data folder made. A plugin whose folder can't be made loses its connections, not the worker. */
 export function connectionsFor(host: PluginHost, plugins: readonly LoadedPlugin[]): PluginConnection[] {
-  for (const plugin of plugins) if (plugin.connections.length) mkdirSync(dataDir(host.stateDir, plugin.id), { recursive: true });
-  return plugins.flatMap((plugin) => plugin.connections);
+  return plugins.flatMap((plugin) => {
+    if (plugin.connections.length === 0) return [];
+    try {
+      mkdirSync(dataDir(host.stateDir, plugin.id), { recursive: true });
+      return plugin.connections;
+    } catch (error) {
+      console.warn(`[arcadia] ${plugin.id}'s connections left out: ${error instanceof Error ? error.message : String(error)}`);
+      return [];
+    }
+  });
 }
+
+/** Python writes __pycache__ beside a program it runs; in a plugin's folder that would read as changed files and stop the plugin. */
+const PROGRAM_ENV = { PYTHONDONTWRITEBYTECODE: "1" };
 
 /** The allow rules for the tools a plugin named as needing no asking. */
 export const connectionAllow = (connections: readonly PluginConnection[]): string[] => connections.flatMap((c) => c.allow.map((tool) => `mcp__${c.server}__${tool}`));
 
+/** The same rules under the names Codex shows its hooks: every character but letters, digits and _ becomes _. */
+export const codexConnectionAllow = (connections: readonly PluginConnection[]): string[] => connectionAllow(connections).map((rule) => rule.replace(/[^A-Za-z0-9_]/g, "_"));
+
 /** Claude Code's mcp.json entries. ${NAME} is filled in by Claude Code as it starts the server, so no secret is written down. */
 export function claudeServers(connections: readonly PluginConnection[]): Record<string, unknown> {
   return Object.fromEntries(connections.map(({ server, transport: t }) => [server, t.kind === "program"
-    ? { type: "stdio", command: t.command, args: t.args, env: { ...t.env, ...Object.fromEntries(t.envNames.map((key) => [key, `\${${key}}`])) } }
+    ? { type: "stdio", command: t.command, args: t.args, env: { ...PROGRAM_ENV, ...t.env, ...Object.fromEntries(t.envNames.map((key) => [key, `\${${key}}`])) } }
     : { type: "http", url: t.url, headers: { ...t.headers, ...(t.bearerEnv ? { Authorization: `Bearer \${${t.bearerEnv}}` } : {}), ...Object.fromEntries(Object.entries(t.envHeaders).map(([header, key]) => [header, `\${${key}}`])) } }]));
 }
 
@@ -528,7 +564,7 @@ export function claudeServers(connections: readonly PluginConnection[]): Record<
 export function codexServers(connections: readonly PluginConnection[]): Record<string, unknown> {
   return Object.fromEntries(connections.map(({ server, transport: t }) => [server, {
     ...(t.kind === "program"
-      ? { command: t.command, args: t.args, env: t.env, env_vars: t.envNames }
+      ? { command: t.command, args: t.args, env: { ...PROGRAM_ENV, ...t.env }, env_vars: t.envNames }
       : { url: t.url, http_headers: t.headers, ...(t.bearerEnv ? { bearer_token_env_var: t.bearerEnv } : {}), env_http_headers: t.envHeaders }),
     default_tools_approval_mode: "approve"
   }]));

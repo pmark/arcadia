@@ -88,8 +88,9 @@ bakery-client/
 - An address uses `"type": "http"`, `"url"` and `"headers"` instead. It must be
   `https`, except on this computer.
 - `${PLUGIN_ROOT}` is the plugin's folder and `${PLUGIN_DATA}` a folder it may
-  write in, which outlives updates.
-- **Never write a secret in a plugin.** Name an environment variable, as
+  write in, which outlives updates. A program must not write in its own folder:
+  that changes the plugin, and Arcadia stops using it.
+- **Never write a secret in a plugin.** Arcadia refuses the obvious ones. Name an environment variable, as
   `BOARD_TOKEN` above, and set it where Arcadia runs. The Plugins page says when
   one isn't set. In `env` both sides must have the same name; in headers use
   `"Bearer ${NAME}"` or `"${NAME}"`.
@@ -120,7 +121,8 @@ Removing keeps the folder in `.removed`.
 ## What keeps it safe, and what doesn't
 
 - Only the operator turns one on. No coordinator verb does, and a worker that
-  tries the command must ask.
+  runs the command asks first. That rule reads the command as typed, so it stops
+  a mistake, not a program set on getting round it.
 - Turning on records a fingerprint of every file. If a file changes later,
   Arcadia stops using the plugin and says so until the operator turns it on again.
 - A plugin holds no authority. Arcadia's own rules win over anything it says, and

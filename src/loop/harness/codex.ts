@@ -20,7 +20,7 @@ import { artifactsEnabled } from "../artifacts.js";
 import { notesDirOf, notesHookPath, toolLogOf, workerNotesEnabled } from "../notes.js";
 import { asksDirOf, permitWaitMinutes, workerAsksEnabled } from "../permit.js";
 import { saysUsageLimit } from "./limits.js";
-import { codexServers, connectionAllow } from "../plugins.js";
+import { codexConnectionAllow, codexServers } from "../plugins.js";
 import { DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY } from "./policy.js";
 import type { HarnessAdapter, HarnessLaunch, HarnessLaunchContext } from "./types.js";
 import { codexEventUsage } from "./usage.js";
@@ -298,7 +298,7 @@ export const codexHarness: HarnessAdapter = {
       if (asksDir) mkdirSync(asksDir, { recursive: true });
       const waitMinutes = permitWaitMinutes(context.env);
       const policy = {
-        allow: [...DEFAULT_WORKER_ALLOW, ...context.allowTools, ...connectionAllow(context.connections ?? [])],
+        allow: [...DEFAULT_WORKER_ALLOW, ...context.allowTools, ...codexConnectionAllow(context.connections ?? [])],
         deny: [...DEFAULT_WORKER_DENY],
         ask: [...DEFAULT_WORKER_ASK],
         asksDir,

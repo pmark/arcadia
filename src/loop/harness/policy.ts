@@ -111,9 +111,12 @@ export const DEFAULT_WORKER_ASK = [
   "Bash(*gh release upload*)",
   "Bash(*git push*--tags*)",
   "Bash(*git push*--follow-tags*)",
-  // What a plugin adds reaches every later worker, so turning one on or replacing one is the operator's (plugins.ts).
+  // What a plugin adds reaches every later worker, so changing which are on is the operator's (plugins.ts).
   "Bash(*loop plugin on *)",
-  "Bash(*loop plugin add *)"
+  "Bash(*loop plugin add *)",
+  "Bash(*loop plugin off *)",
+  "Bash(*loop plugin remove *)",
+  "Bash(*loop plugin -*)"
 ];
 
 /** A task's extra permissions, refusing anything that isn't a plain tool rule. */

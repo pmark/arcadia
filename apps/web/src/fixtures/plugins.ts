@@ -38,7 +38,7 @@ const seed = (): PluginView[] => [
     rules: "Write amounts in euros.\nReports are one page, sent on Fridays.",
     skills: [],
     starts: [],
-    connections: [{ name: "task-board", kind: "program", runs: "node server.mjs", allow: ["list_tasks"], missing: ["BOARD_TOKEN"] }]
+    connections: [{ name: "task-board", kind: "program", runs: "node server.mjs", settings: ["BOARD_TOKEN from this computer"], allow: ["list_tasks"], missing: ["BOARD_TOKEN"] }]
   }
 ];
 

@@ -25,6 +25,8 @@ export interface PluginConnectionView {
   kind: "program" | "address";
   /** The command line, or the address. */
   runs: string;
+  /** What it is started with: settings and headers as written, and the names of those read from this computer. */
+  settings: string[];
   /** Its tools that need no asking; every other one asks on a card. */
   allow: string[];
   /** Environment names it needs that this host doesn't have set. */

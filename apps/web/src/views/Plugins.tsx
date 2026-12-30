@@ -56,7 +56,7 @@ export function PluginsPage() {
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const [open, setOpen] = useState<string | null>(null);
   const projects: ProjectName[] = (portfolio.data?.projects ?? []).map(({ slug, title }) => ({ slug, title }));
-  const { view, state } = api;
+  const { view, state, problem } = api;
   if (state === "reading") return <Reading what="your plugins" />;
   const toggle = (key: string) => setOpen(open === key ? null : key);
   const on = view?.plugins.filter((plugin) => plugin.state === "on") ?? [];
@@ -68,7 +68,7 @@ export function PluginsPage() {
         <p className="t-small">Ways of working that are yours, kept apart from Arcadia itself.</p>
       </header>
       {!view ? (
-        <p className="panel" role={state === "error" ? "alert" : undefined}>{state === "error" ? "Couldn't read your plugins. Open this page again to retry." : "This Arcadia is too old for plugins. Update it, then come back."}</p>
+        <p className="panel" role={state === "error" ? "alert" : undefined}>{state === "error" ? (problem ?? "Couldn't read your plugins. Open this page again to retry.") : "This Arcadia is too old for plugins. Update it, then come back."}</p>
       ) : (
         <>
           {starts.length > 0 && (
@@ -249,7 +249,10 @@ function Adds({ plugin }: { plugin: PluginView }) {
       {starts.length > 0 && (
         <>
           <dt className="t-label">Starts work</dt>
-          <dd>{starts.map((start) => start.label).join(", ")}</dd>
+          <dd>
+            {starts.map((start) => start.label).join(", ")}
+            {starts.some((start) => start.allowTools.length > 0) && <span className="t-small plugin-quiet"> Their agents search and read the web without asking you.</span>}
+          </dd>
         </>
       )}
       {skills.length > 0 && (
@@ -288,6 +291,7 @@ function Connection({ connection: c }: { connection: PluginConnectionView }) {
     <div className="stack plugin-connection">
       <span className="plugin-name">{c.name}</span>
       <code className="t-small plugin-runs">{c.runs}</code>
+      {c.settings.length > 0 && <span className="t-small">Started with {c.settings.join(", ")}.</span>}
       <span className="t-small">{c.kind === "program" ? "Runs on this computer as you, with your access. Turn it on only if you trust who made it." : "Sends what agents ask it to a service on the web."}</span>
       <span className="t-small">{c.allow.length ? `Agents use ${c.allow.join(", ")} without asking. Anything else asks you.` : "Every use asks you."}</span>
       {c.missing.length > 0 && <span className="t-small">Not set on this computer yet: {c.missing.join(", ")}.</span>}

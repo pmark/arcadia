@@ -34,11 +34,12 @@ export function httpPlugins(base = ""): PluginsClient {
 
 let fixture: PluginsClient | null = null;
 
-export function usePlugins(): { view: PluginsView | null; state: "reading" | "ready" | "off" | "error"; change: (change: PluginChange) => Promise<PluginsView>; start: PluginsClient["start"] } {
+export function usePlugins(): { view: PluginsView | null; state: "reading" | "ready" | "off" | "error"; problem: string | null; change: (change: PluginChange) => Promise<PluginsView>; start: PluginsClient["start"] } {
   const overHttp = useOverHttp();
   const client = useRef<PluginsClient>(overHttp ? httpPlugins() : (fixture ??= createFixturePlugins()));
   const [view, setView] = useState<PluginsView | null>(null);
   const [state, setState] = useState<"reading" | "ready" | "off" | "error">("reading");
+  const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     client.current.view().then(
@@ -47,7 +48,11 @@ export function usePlugins(): { view: PluginsView | null; state: "reading" | "re
         setView(next);
         setState(next ? "ready" : "off");
       },
-      () => live && setState("error")
+      (error: unknown) => {
+        if (!live) return;
+        setProblem(error instanceof Error ? error.message : null);
+        setState("error");
+      }
     );
     return () => {
       live = false;
@@ -65,5 +70,5 @@ export function usePlugins(): { view: PluginsView | null; state: "reading" | "re
     }
   }, []);
   const start = useCallback((request: PluginStartRequest) => client.current.start(request), []);
-  return { view, state, change, start };
+  return { view, state, problem, change, start };
 }

@@ -527,7 +527,8 @@ export function registerLoopCommands(program: Command): void {
       `${found.title} is on for ${options.project?.join(", ") ?? "every project"}.`,
       ...(found.rules ? ["  Its rules reach every worker there and the coordinator."] : []),
       ...found.skills.map((skill) => `  Skill: ${skill.name}`),
-      ...found.connections.map((item) => `  Connection: ${item.name} (${item.runs}). ${item.kind === "program" ? "It runs on this computer as you. " : ""}${item.allow.length ? `Without asking: ${item.allow.join(", ")}.` : "Every use asks you."}${item.missing.length ? ` Not set here: ${item.missing.join(", ")}.` : ""}`)
+      ...found.starts.map((start) => `  Start: ${start.label}${start.allowTools.length ? " (searches and reads the web without asking)" : ""}`),
+      ...found.connections.map((item) => `  Connection: ${item.name} (${[item.runs, ...item.settings].join("; ")}). ${item.kind === "program" ? "It runs on this computer as you. " : ""}${item.allow.length ? `Without asking: ${item.allow.join(", ")}.` : "Every use asks you."}${item.missing.length ? ` Not set here: ${item.missing.join(", ")}.` : ""}`)
     ]);
   })());
   common(plugin.command("off <id>").description("Turn a plugin off; its files stay")).action((id: string, options: Opts) => run(() => {
