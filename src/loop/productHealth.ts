@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { raiseCard } from "./cards.js";
+import { customerPageProblem, type CustomerPage } from "./customerPages.js";
 import { localDay, loopGate, projectCap } from "./rails.js";
 import { channelOf, findVersion, readReleaseChecks, readReleaseRecord, recordFile as releaseFile, type ReleaseEntry, type ReleaseProject, type ReleaseReaders, type ReleaseWatch } from "./releases.js";
 import { type LoopStore, withFileLock, writeJsonAtomic } from "./store.js";
@@ -22,7 +23,7 @@ export interface ProductProblem {
 }
 
 export interface HealthRecord {
-  checks: Record<string, { at: string; failure: { since: string; count: number } | null; lastHealthyAt?: string }>;
+  checks: Record<string, { at: string; failure: { since: string; count: number } | null; lastHealthyAt?: string; page?: { expectation: string; problem: string | null } }>;
   problems: ProductProblem[];
   /** App Store channels a health check itself has found listed. */
   appsSeen?: string[];
@@ -49,23 +50,52 @@ const ERROR_HEADING = /^(?:[45]\d{2}\b|(?:error|page not found|not found|site no
 
 const MISSING = "Missing from the App Store.";
 
-async function problemWith(watch: ReleaseWatch, readers: ReleaseReaders): Promise<string | null> {
+type HealthWatch = ReleaseWatch | (CustomerPage & { kind: "page" });
+const healthChannel = (watch: HealthWatch) => watch.kind === "page" ? `page:${watch.url}` : channelOf(watch);
+const expectationOf = ({ text, link }: CustomerPage) => JSON.stringify([text ?? null, link ?? null]);
+const healthWatches = (project: ReleaseProject): HealthWatch[] => [
+  ...project.releases ?? [], ...project.customerPages?.map((page) => ({ ...page, kind: "page" as const })) ?? []
+];
+
+async function problemWith(watch: HealthWatch, readers: ReleaseReaders): Promise<string | null> {
   try {
     if (watch.kind === "app-store") {
       return await readers.app(watch.bundleId, watch.country ?? "us") ? null : MISSING;
     }
-    const { status, body } = await readers.site(watch.url);
+    const response = await readers.site(watch.url);
+    const { status, body } = response;
     if (status !== 200) return `HTTP ${status}.`;
     const headings = [...body.matchAll(/<(title|h1)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi)]
       .map((match) => match[2].replace(/<[^>]*>/g, "").trim());
     if (headings.some((heading) => ERROR_HEADING.test(heading))) return "Served an error or placeholder page.";
+    if (watch.kind === "page") return customerPageProblem(watch, response);
     if (watch.version !== undefined) {
       return findVersion(watch.version, body) ? null : "The expected page marker is missing.";
     }
     return headings.some(Boolean) ? null : "The page has no title or main heading.";
   } catch {
-    return watch.kind === "site" ? "The site did not answer." : "The App Store listing could not be reached.";
+    return watch.kind === "app-store" ? "The App Store listing could not be reached." : "The site did not answer.";
   }
+}
+
+export async function releaseHealthFailures(project: ReleaseProject, channel: string, readers: ReleaseReaders) {
+  const watches = healthWatches(project).filter((watch) => watch.kind === "page" || channelOf(watch) === channel);
+  const results = await Promise.all(watches.map(async (watch) => ({
+    label: watch.kind === "page" ? `${watch.label} (${watch.url})` : healthChannel(watch),
+    reason: await problemWith(watch, readers)
+  })));
+  return results.flatMap(({ label, reason }) => reason === null ? [] : [{ label, reason }]);
+}
+
+export function customerPageViews(stateDir: string, projects: ReleaseProject[]) {
+  const checks = readProductHealth(stateDir).checks;
+  return projects.flatMap(({ slug, title, customerPages }) => customerPages?.length ? [{
+    slug, title, pages: customerPages.map((page) => {
+      const check = checks[watchKey(slug, `page:${page.url}`)];
+      return { label: page.label, url: page.url, text: page.text, link: page.link,
+        last: check?.page?.expectation === expectationOf(page) ? { at: check.at, problem: check.page.problem } : null };
+    })
+  }] : []);
 }
 
 /**
@@ -95,11 +125,12 @@ async function connected(url: string, read: ReleaseReaders["site"]): Promise<boo
 /** One sample per watch. The host record is updated atomically after the public reads. */
 export async function checkProductHealth(store: LoopStore, projects: ReleaseProject[], readers: ReleaseReaders, now: Date, env: NodeJS.ProcessEnv): Promise<HealthRecord> {
   const { stateDir } = store;
-  const watches = projects.flatMap((project) => (project.releases ?? []).map((watch) => ({ project: project.slug, watch })));
+  const watches = projects.flatMap((project) => healthWatches(project).map((watch) => ({ project: project.slug, watch })));
   const samples = await Promise.all(watches.map(async ({ project, watch }) => {
     const found = await problemWith(watch, readers);
-    const control = CONTROL_SITES.find((url) => watch.kind !== "site" || new URL(watch.url).hostname !== new URL(url).hostname)!;
-    return { project, channel: channelOf(watch), app: watch.kind === "app-store", found, control };
+    const control = CONTROL_SITES.find((url) => watch.kind === "app-store" || new URL(watch.url).hostname.replace(/\.+$/, "") !== new URL(url).hostname)!;
+    const page = watch.kind === "page" ? { expectation: expectationOf(watch), problem: found } : undefined;
+    return { project, channel: healthChannel(watch), page, app: watch.kind === "app-store", found, control };
   }));
   const needed = new Set(samples.filter((sample) => sample.found !== null).map((sample) => sample.control));
   const controls = new Map(await Promise.all([...needed].map(async (url) => [url, await connected(url, readers.site)] as const)));
@@ -125,8 +156,8 @@ export async function checkProductHealth(store: LoopStore, projects: ReleaseProj
       changed = true;
     }
     for (const [key, check] of Object.entries(record.checks)) {
-      if (check.failure && check.at < at && titles.has(key.split(" ", 1)[0]) && !sampled.has(key)) {
-        record.checks[key] = { ...check, at, failure: null };
+      if ((check.failure || check.page) && check.at < at && titles.has(key.split(" ", 1)[0]) && !sampled.has(key)) {
+        record.checks[key] = { ...check, at, failure: null, page: undefined };
         changed = true;
       }
     }
@@ -138,7 +169,7 @@ export async function checkProductHealth(store: LoopStore, projects: ReleaseProj
         changed = true;
       }
     }
-    for (const { project, channel, app, found, control } of samples) {
+    for (const { project, channel, app, page, found, control } of samples) {
       // An app that never launched has nothing to break and no customer to affect. That needs proof: the release
       // check looked and found no listing, a readable record without the app, and no health check that found it.
       // A problem that ended by recovery is a check that found the app listed.
@@ -156,11 +187,12 @@ export async function checkProductHealth(store: LoopStore, projects: ReleaseProj
       // Concurrent runs can finish out of order. Ignore replays and older samples.
       if (previous && previous.at >= at) continue;
       const active = record.problems.find((entry) => entry.project === project && entry.channel === channel && entry.endedAt === null);
+      const comparable = previous?.page?.expectation === page?.expectation ? previous : undefined;
       const streak = reason !== null && controls.get(control)
-        ? { since: previous?.failure?.since ?? at, count: (previous?.failure?.count ?? 0) + 1 }
+        ? { since: comparable?.failure?.since ?? at, count: (comparable?.failure?.count ?? 0) + 1 }
         : null;
-      const lastHealthyAt = found === null ? at : previous?.lastHealthyAt;
-      record.checks[key] = { at, failure: streak, ...(lastHealthyAt ? { lastHealthyAt } : {}) };
+      const lastHealthyAt = found === null ? at : comparable?.lastHealthyAt;
+      record.checks[key] = { at, failure: streak, ...(lastHealthyAt ? { lastHealthyAt } : {}), ...(page ? { page } : {}) };
       changed = true;
       // A lookup that failed says nothing about the listing, so it closes nothing.
       if (active && reason === null && !(neverLive && found !== MISSING)) {
@@ -192,7 +224,7 @@ function latestChange(problem: ProductProblem, releases: ReleaseEntry[]): { entr
   let latest: ReleaseEntry | undefined;
   let latestAt = -Infinity;
   for (const entry of releases) {
-    if (entry.project !== problem.project || entry.channel !== problem.channel) continue;
+    if (entry.project !== problem.project || (!problem.channel.startsWith("page:") && entry.channel !== problem.channel)) continue;
     if (entry.kind !== "release" && entry.kind !== "rollback") continue;
     const date = entry.firstUsableAt ?? entry.recordedAt;
     if (typeof date !== "string") continue;
@@ -290,9 +322,10 @@ function outageInvestigation(store: LoopStore, problem: ProductProblem, releases
 }
 
 function outageBody(problem: ProductProblem, change: string, result: OutageInvestigation): string {
-  const website = problem.channel.startsWith("site:");
+  const page = problem.channel.startsWith("page:");
+  const website = page || problem.channel.startsWith("site:");
   const endpoint = problem.channel.slice(problem.channel.indexOf(":") + 1);
-  return `Customers are affected. ${problem.reason} ${website ? "" : `App ID: ${endpoint}. `}First seen ${utc(Date.parse(problem.firstSeenAt))}. ${change} ${result.finding} ${result.next} Any deploy or rollback requires your approval.`;
+  return `Customers are affected. ${page ? `${endpoint}. ` : ""}${problem.reason} ${website ? "" : `App ID: ${endpoint}. `}First seen ${utc(Date.parse(problem.firstSeenAt))}. ${change} ${result.finding} ${result.next} Any deploy or rollback requires your approval.`;
 }
 
 /** Project the saved episodes into the existing request journal under the health lock. */
@@ -331,12 +364,13 @@ function syncOutageCards(store: LoopStore, titles: Map<string, string>, record: 
       }
       if (card || !investigation) continue;
       const product = titles.get(problem.project);
-      const website = problem.channel.startsWith("site:");
+      const page = problem.channel.startsWith("page:");
+      const website = page || problem.channel.startsWith("site:");
       const endpoint = problem.channel.slice(problem.channel.indexOf(":") + 1);
       // An app has no link, so its ID keeps two apps of one Project apart, in pings too.
       const raised = raiseCard(file, {
         kind: "product-outage", project: problem.project, taskId: null, questionKey,
-        title: `${product} ${website ? "website" : "App Store listing"} is having a problem`,
+        title: `${product} ${page ? "customer page" : website ? "website" : "App Store listing"} is having a problem`,
         body: investigation.body,
         links: website ? [endpoint] : [],
         outageSince: problem.firstSeenAt

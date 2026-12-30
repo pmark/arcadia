@@ -96,8 +96,10 @@ import { keepMessages, nextCheckedAt } from "./instructions.js";
 import { closeCard } from "./recoverStuck.js";
 import { closeLiveReleases, storeProjects, type StoreReader, type StoreRelease } from "./appStore.js";
 import { appStoreHistory, productionDeploys, recordPastLines, repoProblem, type DeploySource, type GithubGet, type ImportReport as PastReleaseImport, type PastLine } from "./releaseImport.js";
-import { appStoreLookup, channelOf, checkReleases, publicSiteReader, readReleaseRecord, releaseSummary, releaseWatchesProblem, releaseWeeks, type AppLookup, type ReleaseCheckReport, type ReleaseProject, type ReleaseReaders, type ReleaseSummary, type ReleaseWatch, type ReleaseWeeks, type SiteReader } from "./releases.js";
-import { checkProductHealth, readProductHealth } from "./productHealth.js";
+import { appStoreLookup, channelOf, checkReleases, publicSiteReader, readReleaseRecord, recordReleaseHealth, releaseSummary, releaseWatchesProblem, releaseWeeks, type AppLookup, type ReleaseCheckReport, type ReleaseProject, type ReleaseReaders, type ReleaseSummary, type ReleaseWatch, type ReleaseWeeks, type SiteReader } from "./releases.js";
+import { checkProductHealth, customerPageViews, readProductHealth, releaseHealthFailures } from "./productHealth.js";
+import { customerPagesProblem } from "./customerPages.js";
+import { checkProductRenewals, publicRenewalReader } from "./productRenewal.js";
 import { productRecoveries } from "./productRecovery.js";
 import { changeTradeOffs, tradeOffViews, type TradeOffChange } from "./tradeOffs.js";
 import { finishedWaiting, type FinishedWaiting } from "./finishedWaiting.js";
@@ -1155,6 +1157,10 @@ export class LoopApi {
       const problem = releaseWatchesProblem(settings.releases);
       if (problem) throw new Error(problem);
     }
+    if (settings.customerPages !== undefined) {
+      const problem = customerPagesProblem(settings.customerPages);
+      if (problem) throw new Error(problem);
+    }
     return this.mutate(slug, (project) => {
       project.settings = { ...project.settings, ...settings };
       return project.settings;
@@ -1167,11 +1173,20 @@ export class LoopApi {
    * no repository, deploy, sign-in or key is touched.
    */
   async checkReleases(readers: ReleaseReaders = { app: appStoreLookup, site: publicSiteReader }): Promise<ReleaseCheckReport> {
-    return checkReleases(this.store.stateDir, this.releaseProjects(), readers, this.clock());
+    const { stateDir } = this.store;
+    return checkReleases(stateDir, this.releaseProjects(), readers, this.clock(), async (project, release) => {
+      const at = this.clock().toISOString();
+      const failures = await releaseHealthFailures(project, release.channel, readers);
+      recordReleaseHealth(stateDir, release, { at, failures });
+    });
   }
 
-  checkProductHealth(readers: ReleaseReaders = { app: appStoreLookup, site: publicSiteReader }) {
-    return checkProductHealth(this.store, this.releaseProjects(), readers, this.clock(), this.env);
+  async checkProductHealth(readers: ReleaseReaders = { app: appStoreLookup, site: publicSiteReader, renewal: publicRenewalReader }) {
+    const projects = this.releaseProjects();
+    const now = this.clock();
+    const health = await checkProductHealth(this.store, projects, readers, now, this.env);
+    if (readers.renewal) await checkProductRenewals(this.store, projects, readers.renewal, now);
+    return health;
   }
 
   productHealth() {
@@ -1235,20 +1250,21 @@ export class LoopApi {
    * reached customers yet with who it waits on (finishedWaiting.ts). Reads the
    * record, the board and the projects only.
    */
-  releaseWeeks(timeZone = VELOCITY_TIME_ZONE): ReleaseWeeks & { waiting: FinishedWaiting[] } {
+  releaseWeeks(timeZone = VELOCITY_TIME_ZONE): ReleaseWeeks & { waiting: FinishedWaiting[]; customerPages: ReturnType<typeof customerPageViews> } {
     const projects = this.releaseProjects();
     const weeks = releaseWeeks(this.store.stateDir, projects, this.clock(), timeZone);
     const { board } = readWorkBoard(this.store.stateDir);
     const { projects: loaded } = this.focusProjects();
     const appWatched = new Set(projects.filter((project) => project.releases?.some((watch) => watch.kind === "app-store")).map((project) => project.slug));
-    return { ...weeks, waiting: finishedWaiting({ board, projects: loaded, record: readReleaseRecord(this.store.stateDir), appWatched }) };
+    return { ...weeks, customerPages: customerPageViews(this.store.stateDir, projects),
+      waiting: finishedWaiting({ board, projects: loaded, record: readReleaseRecord(this.store.stateDir), appWatched }) };
   }
 
   private releaseProjects(): ReleaseProject[] {
     return this.store.listProjectSlugs().flatMap((slug) => {
       try {
         const project = this.store.readProject(slug);
-        return project ? [{ slug, title: project.title, releases: project.settings.releases }] : [];
+        return project ? [{ slug, title: project.title, releases: project.settings.releases, customerPages: project.settings.customerPages }] : [];
       } catch {
         // One unreadable project file mustn't stop the others being read.
         return [];
