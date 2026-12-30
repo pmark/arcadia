@@ -54,11 +54,15 @@ describe("a model choice in words", () => {
     expect(choiceFromWords("Add an effort estimate to the card")).toBeUndefined();
     expect(choiceFromWords("Fix the footer, do this with a smaller model and low effort.")).toEqual({ model: "light", effort: "low" });
     expect(choiceFromWords("Use gpt-5.4, high effort")).toEqual({ model: "gpt-5.4", effort: "high" });
+    expect(choiceFromWords("Run this task with a smaller model")).toEqual({ model: "light" });
+    expect(choiceFromWords("High effort.")).toEqual({ effort: "high" });
+    expect(choiceFromWords("Fix the footer, use high effort")).toEqual({ effort: "high" });
   });
 
   it.each([
     "Compare a smaller model with the current one",
     "Show low effort tasks first",
+    "Add buttons for low effort, maximum effort",
     "Document how to use opus",
     "Use Opus for the audio codec",
     "Don't use opus, keep the default",

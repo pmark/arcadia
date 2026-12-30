@@ -129,10 +129,10 @@ export function choiceFromWords(text: string): ModelChoice | undefined {
   // The ask also contains the work itself. Only interpret a complete instruction
   // clause so a mention in a longer description doesn't change the launch.
   const out: ModelChoice = {};
-  const unquoted = text.toLowerCase().replace(/"[^"]*"|“[^”]*”|`[^`]*`/g, "…");
+  const unquoted = text.trim().toLowerCase().replace(/"[^"]*"|“[^”]*”|`[^`]*`/g, "…").replace(/[.!]$/, "");
   for (const part of unquoted.split(/[,;!\n]|\.(?=\s|$)/)) {
     const words = part.trim().replace(/\s+/g, " ").replace(/^(?:but |and )?(?:please )?/, "").replace(/ please$/, "");
-    const directive = words.replace(/^(?:do|run) (?:it|this|this task) /, "");
+    const directive = words.replace(/^(?:do|run) (?:it|this(?: task)?) /, "");
     const model = /^(?:with|use|using|on|via) (?:the |a )?([a-z-]+ model|haiku|sonnet|opus|fable|(?:claude|gpt)-[a-z0-9._-]+)(?: (?:and|with|at) (.+))?$/.exec(directive);
     let name = model?.[1];
     if (name?.endsWith(" model")) {
@@ -144,8 +144,11 @@ export function choiceFromWords(text: string): ModelChoice | undefined {
     if (effortWords) {
       const effort = /^(minimal|low|medium|high|xhigh|max|maximum) (?:reasoning )?effort$/.exec(effortWords) ??
         /^effort (?:of |at )?(minimal|low|medium|high|xhigh|max)$/.exec(effortWords);
-      if (effort) out.effort = effort[1] === "maximum" ? "max" : effort[1];
-      else if (/^(?:think hard(?:er)?(?: about .+)?|more effort)$/.test(effortWords)) out.effort = "high";
+      // A bare level can stand alone or follow a model instruction. In a list
+      // of labels ("low effort, maximum effort") neither is a launch request.
+      if (effort && (model || out.model || effortWords !== words || part === unquoted)) {
+        out.effort = effort[1] === "maximum" ? "max" : effort[1];
+      } else if (/^(?:think hard(?:er)?(?: about .+)?|more effort)$/.test(effortWords)) out.effort = "high";
       else if (/^(?:less effort|quick and light|don't overthink)$/.test(effortWords)) out.effort = "low";
       else continue;
     }
