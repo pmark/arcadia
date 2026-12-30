@@ -19,12 +19,16 @@ image versions change, so check [pricing](https://avrea.com/pricing) and
 - **Public, such as Arcadia: no.** GitHub's standard machines are free there, and
   using Avrea would spend its credit for nothing.
 - **No workflows: nothing to do** until the repository gets its first one.
+- **New or copied: check it the same day.** A private repository started from the
+  Lab template or another repository keeps that copy's `runs-on` lines. Until
+  they are changed, its jobs use the shared GitHub allowance.
 
 ## Setting up a repository
 
 1. **Give Avrea access.** In the [Avrea console](https://console.avrea.com/),
    the GitHub App must cover the repository. If it was installed for selected
-   repositories only, add this one under GitHub's
+   repositories only, every new private repository must be added by hand;
+   choosing "All repositories" avoids that. Change it under GitHub's
    [Installed GitHub Apps](https://github.com/settings/installations) → Avrea →
    Configure. Only the operator can do this.
 2. **Change the label** on each job that should move:
@@ -107,6 +111,20 @@ concurrency:
 
 Do not add this to a workflow that deploys: even without cancelling, GitHub
 drops an older waiting run when a newer one joins the same group.
+
+## Files a job uploads
+
+Moving a job to Avrea does not move what it saves with `actions/upload-artifact`.
+Those files stay on GitHub, whose private repositories share a storage allowance:
+[500 MB on the Free plan, 1 GB on Pro](https://docs.github.com/en/billing/concepts/product-billing/github-actions).
+Beyond it, GitHub charges the same budget that its machines use. Upload only what
+someone opens, and set `retention-days` to a few days, because each file counts
+for every hour it is kept.
+
+```bash
+gh api "repos/<owner>/<repo>/actions/artifacts?per_page=100" \
+  --jq '[.artifacts[] | select(.expired | not) | .size_in_bytes] | add / 1e6'   # MB, newest 100
+```
 
 ## Caching
 
