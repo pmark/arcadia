@@ -1412,6 +1412,18 @@ function registerReleaseCommands(loop: Command, common: (command: Command) => Co
       print(options, { slug, pages }, () => pages.length ? pages.map((page) => `${page.label} — ${page.url}${page.text ? ` · Text: ${page.text}` : ""}${page.link ? ` · Link: ${page.link}` : ""}`)
         : [`${slug} has no customer pages configured.`]);
     })());
+  common(releases.command("usage <slug>").description("Show whether people find, use and buy a product, from this host's reports; or set where those reports are")
+    .option("--set <json>", "Replace the product's report sources with JSON (use [] to remove them all)"))
+    .action((slug: string, options: Opts & { set?: string }) => run(async () => {
+      const loopApi = api(options);
+      if (options.set !== undefined) loopApi.updateSettings(slug, { usage: JSON.parse(options.set) });
+      const usage = loopApi.productUsage(slug);
+      const said = (metric: (typeof usage.lines)[number]["metric"]) => metric.state === "measured"
+        ? `${metric.weeks.map((week) => `${week.start}..${week.end} ${week.value ?? "unknown"}${week.count !== undefined ? ` (${week.count})` : ""}`).join(", ")} · ${metric.source}, ${metric.asOf}${metric.stale ? ` · ${metric.stale}` : ""}`
+        : metric.state === "unavailable" ? `Unavailable: ${metric.why} (${metric.source}${metric.asOf ? `, ${metric.asOf}` : ""})`
+        : `Not connected: ${metric.why}${metric.setup ? ` · To connect (${metric.setup.minutes} min): ${metric.setup.page}, ${metric.setup.access}; key goes in ${metric.setup.keyPlace}${metric.setup.command ? `; then run: ${metric.setup.command}` : ""}` : ""}`;
+      print(options, usage, () => usage.live ? usage.lines.map((line) => `${line.label}: ${said(line.metric)}`) : [`${slug} has no live product on this host.`]);
+    })());
   common(releases.command("check").description("Read each tracked project's App Store listing and public sites once, and record new releases"))
     .action((options: Opts) => run(async () => {
       const report = await api(options).checkReleases();

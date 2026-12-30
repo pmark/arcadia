@@ -146,6 +146,7 @@ const SESSIONS_OFF = "This host's loop can't list sessions opened in coding agen
 /** The agents whose own sessions Activity can show (src/loop/directSessions.ts SESSION_AGENTS). */
 export const SESSION_AGENTS = ["claude", "codex", "opencode"] as const;
 export const RELEASES_OFF = "This host's loop can't show releases yet; update the Arcadia checkout.";
+export const USAGE_OFF = "This host's loop can't show who finds and uses its products yet; update the Arcadia checkout.";
 const VELOCITY_OFF = "This host's loop can't count velocity yet; update the Arcadia checkout.";
 
 interface RouteDef {
@@ -557,6 +558,14 @@ export const ROUTES = {
     call: (s, pr) => {
       if (!s.velocity) throw new OperatorError("unavailable", VELOCITY_OFF);
       return s.velocity(p(pr, "slug"));
+    }
+  },
+  usage: {
+    method: "GET",
+    path: "/projects/:slug/usage",
+    call: (s, pr) => {
+      if (!s.usage) throw new OperatorError("unavailable", USAGE_OFF);
+      return s.usage(p(pr, "slug"));
     }
   },
   releases: {

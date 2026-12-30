@@ -132,6 +132,22 @@
       "built": "Catch me up and the brief's Hear it button play Arcadia's own voice (the host's /speech route) on the device that pressed them; when that voice can't be reached the words stay on screen and the screen says so.",
       "missing": "With voice mode on, opening #/brief and the spoken \"brief me\" command still read the brief with the voice mode's own reader (the device's speech), not the host's voice.",
       "status": "open"
+    },
+    {
+      "id": "NB-live-products-app-store-connect",
+      "asked": "Each product shows four weeks of visitors or installs, enquiries or sales, and App Store ratings, where a source has them, with source and date.",
+      "askedSource": "Plan live-products, task \"Show whether people find it, use it and buy it\", criterion 3",
+      "built": "Sites show four weeks of visitors and the week's enquiries from the host's reports; apps show their public App Store rating, saved weekly by the health check.",
+      "missing": "App installs and App Store sales: Arcadia has no App Store Connect reader, so they show Not connected and no key is asked for.",
+      "status": "open"
+    },
+    {
+      "id": "NB-live-products-other-sites",
+      "asked": "Same for each other missing connection.",
+      "askedSource": "Plan live-products, task \"Show whether people find it, use it and buy it\", criterion 4",
+      "built": "martianrover's site-analytics job has one prepared step (page, read-only access, Keychain item, 5 minutes, one command); Private Practice Now reads its own weekly report.",
+      "missing": "Number Trek's and MIDI Opener's sites aren't in the site-analytics report, so they say No report is set up, with no prepared step: adding a site needs its Cloudflare site tag and a beacon on the site, more than one step.",
+      "status": "open"
     }
   ],
   "reviewed": [

@@ -68,6 +68,7 @@ import {
   type TaskStatus,
   type PortfolioVelocity,
   type ReleasesView,
+  type ProductUsageView,
   type VelocityView,
   type StepRevisionInput,
   type StepPatch,
@@ -213,6 +214,8 @@ export interface LoopApiLike {
   portfolioVelocity?(): PortfolioVelocity;
   /** Releases that reached customers, by week, and finished work still waiting (src/loop/releases.ts, finishedWaiting.ts). Optional, so an older loop still serves the rest. */
   releaseWeeks?(): ReleasesView;
+  /** Whether people find, use and buy a Project's product (src/loop/productUsage.ts). Optional, so an older loop still serves the rest. */
+  productUsage?(slug: string): ProductUsageView;
   /** Sessions opened directly in coding agents (src/loop/directSessions.ts). Optional, so an older loop still serves the rest. A record only: no verb here starts or changes work. */
   directSessions?: {
     refresh(opts?: { maxAgeMs?: number }): DirectSessionsView;
@@ -1247,6 +1250,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       : {}),
 
     ...(api.releaseWeeks ? { releases: () => Promise.resolve().then(() => guard(() => api.releaseWeeks!())) } : {}),
+    ...(api.productUsage ? { usage: (slug: string) => Promise.resolve().then(() => guard(() => api.productUsage!(slug))) } : {}),
 
     doc: (slug, path) =>
       Promise.resolve().then(() => {

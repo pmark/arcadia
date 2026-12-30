@@ -1023,6 +1023,20 @@ export interface ReleasesView {
 }
 
 /**
+ * Whether people find, use and buy a live product (mirror
+ * src/loop/productUsage.ts). Read from reports the host keeps; unknown is
+ * never zero: a line is measured, not connected or unavailable, in words.
+ */
+export interface UsageSetup { page: string; access: string; keyPlace: string; minutes: number; command?: string }
+export interface UsageWeek { start: string; end: string; value: number | null; count?: number }
+export type UsageMetric =
+  | { state: "measured"; source: string; asOf: string; weeks: UsageWeek[]; stale: string | null; note: string | null }
+  | { state: "not-connected"; why: string; setup?: UsageSetup }
+  | { state: "unavailable"; source: string; asOf: string | null; why: string };
+export type UsageKey = "visitors" | "installs" | "enquiries" | "sales" | "ratings";
+export interface ProductUsageView { slug: string; title: string; live: boolean; lines: { key: UsageKey; label: string; metric: UsageMetric }[] }
+
+/**
  * The New project flow (mirror src/loop/newProject.ts). Folders are browsed
  * only inside the host's projects root (its user's home folder by default).
  */
@@ -1617,6 +1631,8 @@ export interface OperatorSource {
   portfolioVelocity?(): Promise<PortfolioVelocity>;
   /** This week's releases by product, the four weeks before, and finished work still waiting (read-only). Absent on hosts whose loop has none. */
   releases?(): Promise<ReleasesView>;
+  /** Whether people find, use and buy a Project's live product (read-only, files only). Absent on hosts whose loop has none. */
+  usage?(slug: string): Promise<ProductUsageView>;
   doc(slug: string, path: string): Promise<DocBody>;
 
   /** The Focus Board, joined with the live tasks. */

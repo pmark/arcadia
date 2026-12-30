@@ -141,6 +141,8 @@ If a launch is refused, the rocket stays down and the launch report gives the re
 
 In **Releases**, a release shows whether its public pages passed when Arcadia first saw it. Open **Customer pages** for the pages on this host, what each should show, and when Arcadia last read it. A single missed read stays in that detail. A confirmed outage appears as a request. [Configure customer pages](docs/loop.md#releases-that-reached-customers).
 
+A live product's **Velocity** view ends with **Customers**: visitors, enquiries, installs, sales and App Store ratings by week, each with where it came from and when. A number Arcadia doesn't have says **Not connected** or **Unavailable**, never 0. Where a connection is prepared, **Connect it** gives the one step: the page, the read-only access, where the key goes and the command to run. [How the reports are found](docs/loop.md#whether-people-find-use-and-buy-it).
+
 Press **Say anything** to open the message box. Include a project name and your message goes there. If the message could be for several projects, the box keeps your words and shows **Send to** with each project's name. **See old changes** lets you review changes that have sat for a while and put them away.
 
 To open on Zen instead, open **Settings → Home on this device** and choose **Zen**, or open Operator once with `?world=0` at the end of its address, before any `#`. In Zen, **Show me** opens the recommended step or request. **Other choices** opens the ranked alternatives when there are any. **Catch me up** shows the recap and reads it aloud if speech is available. **Start something** writes a request for a plan. The plan still needs its own approval before it starts.
