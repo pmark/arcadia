@@ -223,7 +223,7 @@ function Choices({ plugin, projects, change, canTurnOn, busy, error, press }: Pa
       )}
       {!canTurnOn && plugin.state !== "broken" && (!on || moved) && (
         <p className="t-small">
-          Opened this way, Arcadia can't tell that a press is yours. Open the app at its Tailscale address, or run <code className="plugin-runs">arcadia loop plugin on {plugin.id}</code> in your terminal.
+          Opened this way, Arcadia can't tell that a press is yours. Open the app at its Tailscale address, on a host that knows your Tailscale login (ARCADIA_OPERATOR_LOGIN), or run <code className="plugin-runs">arcadia loop plugin on {plugin.id}</code> in your terminal.
         </p>
       )}
       <div className="row plugin-actions">

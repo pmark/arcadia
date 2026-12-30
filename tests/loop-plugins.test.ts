@@ -337,12 +337,14 @@ describe("the guard's path rules", () => {
 });
 
 describe("when this host's files are in trouble", () => {
-  it("nothing a worker runs adds a plugin or turns one on", () => {
+  it("nothing a worker runs changes plugins", () => {
     const h = host();
     const fingerprint = view(h, addPlugin(h, pluginFolder())).fingerprint;
     const worker = { ...h, env: { ...h.env, [WORKER_RUN_ENV]: "wrk_1" } };
     expect(() => turnOnPlugin(worker, "client-ways", fingerprint, null, new Date())).toThrow(/Only the operator/);
     expect(() => addPlugin(worker, pluginFolder({ name: "other" }))).toThrow(/Only the operator/);
+    expect(() => turnOffPlugin(worker, "client-ways")).toThrow(/Only the operator/);
+    expect(() => removePlugin(worker, "client-ways")).toThrow(/Only the operator/);
     expect(view(h).state).toBe("off");
   });
 

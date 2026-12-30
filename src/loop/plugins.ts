@@ -470,10 +470,10 @@ export function activePlugins(host: PluginHost, project: string): LoadedPlugin[]
 
 // ---------- the operator's changes ----------
 
-/** Set for every worker (workers.ts), so a command it runs, however it is spelled, can't add a plugin or turn one on. */
+/** Set for every worker (workers.ts), so a command it runs, however it is spelled, can't change which plugins are used. */
 export const WORKER_RUN_ENV = "ARCADIA_LOOP_WORKER";
 function operatorOnly(host: PluginHost): void {
-  if (host.env[WORKER_RUN_ENV]) throw new Error("Only the operator adds a plugin or turns one on: on the Plugins page, or in their own terminal. End with a needs-you outcome if you need it.");
+  if (host.env[WORKER_RUN_ENV]) throw new Error("Only the operator changes plugins: on the Plugins page, or in their own terminal. End with a needs-you outcome if you need it.");
 }
 
 /** Copies a folder in, checked, and leaves it off. Adding one again replaces it; the earlier copy is kept under .removed. */
@@ -534,6 +534,7 @@ export function turnOnPlugin(host: PluginHost, id: string, fingerprint: string, 
 }
 
 export function turnOffPlugin(host: PluginHost, id: string): void {
+  operatorOnly(host);
   changeState(host.stateDir, (state) => {
     if (!state.on[id]) throw new Error(`${id} is already off.`);
     delete state.on[id];
@@ -541,6 +542,7 @@ export function turnOffPlugin(host: PluginHost, id: string): void {
 }
 
 export function removePlugin(host: PluginHost, id: string): void {
+  operatorOnly(host);
   if (!PLUGIN_ID.test(id)) throw new Error(`There is no plugin named ${id}.`);
   const builtIn = builtInOf(host);
   if (builtIn && existsSync(path.join(builtIn, id))) throw new Error(`${id} comes with Arcadia, so it can be turned off but not removed.`);
