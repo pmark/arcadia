@@ -21,6 +21,7 @@ import { createServer, type Server } from "node:http";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createPriorityThread } from "./priorityThread.ts";
 import { ConversationStore, createLoopSource, type LoopApiLike } from "./loopSource.ts";
 import { createAskCards, liveAskSettler, livePendingAskReader, type AskCardsOptions } from "./agentAsks.ts";
 import { createVisionSource, recoverOperatorVision } from "./vision.ts";
@@ -309,7 +310,10 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
           logDir: join(opts.stateDir, "web", "dev-services")
         });
   const askCards = opts.agentAsks ? createAskCards(opts.agentAsks === true ? { read: livePendingAskReader, settle: liveAskSettler } : opts.agentAsks) : null;
-  const source = createLoopSource(askCards ? askCards.api(opts.api) : opts.api, { conversationsDir, threadsFile: threadsFile(join(opts.stateDir, "operators")), launch, start, stop, restart, retry, detect, devServices, startPlan, sessions, resume, notes, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes, newProjects: env[NEW_PROJECT_ENV] !== "0", preparedSteps: env[PREPARED_STEPS_ENV] === "1", visitsFile: visitsPath(join(opts.stateDir, "operators")), assetsDir: opts.assetsDir });
+  // The home screen's order takes hundreds of milliseconds of reading on a long-lived loop, and seconds on a busy Mac.
+  // It is worked out on a thread of its own, so nothing else the app serves waits for it.
+  const priority = createPriorityThread({ api: opts.api, launch: !!launch, log });
+  const source = createLoopSource(askCards ? askCards.api(opts.api) : opts.api, { conversationsDir, threadsFile: threadsFile(join(opts.stateDir, "operators")), launch, start, stop, restart, retry, detect, devServices, startPlan, sessions, resume, notes, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes, newProjects: env[NEW_PROJECT_ENV] !== "0", preparedSteps: env[PREPARED_STEPS_ENV] === "1", visitsFile: visitsPath(join(opts.stateDir, "operators")), assetsDir: opts.assetsDir, workPriority: priority?.read });
   askCards?.source(source);
   if (opts.api.visions && opts.api.visionLedger && opts.api.visionTrace && opts.api.recordVision) {
     Object.assign(source, createVisionSource({
@@ -471,6 +475,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     server.listen(opts.port ?? 3031, host, () => resolve());
   });
   server.once("close", () => channelUpdate?.stop());
+  server.once("close", () => priority?.stop());
   closeForRestart = () => {
     server.close();
     // Open event streams keep close() waiting; the supervisor starts the new app either way.
