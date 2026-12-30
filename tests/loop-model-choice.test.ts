@@ -52,6 +52,21 @@ describe("a model choice in words", () => {
     expect(choiceFromWords("think harder about the edge cases")).toEqual({ effort: "high" });
     expect(choiceFromWords("Make the model page load faster")).toBeUndefined();
     expect(choiceFromWords("Add an effort estimate to the card")).toBeUndefined();
+    expect(choiceFromWords("Fix the footer, do this with a smaller model and low effort.")).toEqual({ model: "light", effort: "low" });
+    expect(choiceFromWords("Use gpt-5.4, high effort")).toEqual({ model: "gpt-5.4", effort: "high" });
+  });
+
+  it.each([
+    "Compare a smaller model with the current one",
+    "Show low effort tasks first",
+    "Document how to use opus",
+    "Use Opus for the audio codec",
+    "Don't use opus, keep the default",
+    'Add a button labeled "use opus"',
+    'Translate "Fix this, use opus, high effort" into French',
+    "Explain how to run it on gpt-6-luna with low effort"
+  ])("does not turn task content into a launch choice: %s", (ask) => {
+    expect(choiceFromWords(ask)).toBeUndefined();
   });
 
   it("checks a stored choice's form, never letting a flag or a stray word through", () => {

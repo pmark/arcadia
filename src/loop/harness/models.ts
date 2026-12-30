@@ -126,16 +126,31 @@ export function resolveChoice(agent: { label: string; models?: HarnessModels }, 
  * Deterministic; only plain asks about the model or effort count.
  */
 export function choiceFromWords(text: string): ModelChoice | undefined {
-  const words = text.toLowerCase().replace(/\s+/g, " ");
-  const out: { model?: string; effort?: string } = {};
-  const sized = /\b(smaller|smallest|small|lighter|light|cheaper|cheapest|bigger|biggest|big|larger|largest|stronger|strongest|heavier|heavy|standard|normal|smarter|smartest|best)\s+model\b/.exec(words);
-  if (sized) out.model = sized[1] === "heavier" ? "heavy" : sized[1];
-  const named = /\b(?:with|use|using|on|run it on|via)\s+(?:the\s+)?(haiku|sonnet|opus|fable|claude-[a-z0-9.-]+|gpt-[a-z0-9.-]+)\b/.exec(words);
-  if (!out.model && named) out.model = named[1];
-  const effort = /\b(minimal|low|medium|high|xhigh|max|maximum)\s+(?:reasoning\s+)?effort\b/.exec(words) ?? /\beffort\s+(?:of\s+|at\s+)?(minimal|low|medium|high|xhigh|max)\b/.exec(words);
-  if (effort) out.effort = effort[1] === "maximum" ? "max" : effort[1];
-  else if (/\b(think harder|think hard|more effort)\b/.test(words)) out.effort = "high";
-  else if (/\b(less effort|quick and light|don't overthink)\b/.test(words)) out.effort = "low";
+  // The ask also contains the work itself. Only interpret a complete instruction
+  // clause so a mention in a longer description doesn't change the launch.
+  const out: ModelChoice = {};
+  const unquoted = text.toLowerCase().replace(/"[^"]*"|“[^”]*”|`[^`]*`/g, "…");
+  for (const part of unquoted.split(/[,;!\n]|\.(?=\s|$)/)) {
+    const words = part.trim().replace(/\s+/g, " ").replace(/^(?:but |and )?(?:please )?/, "").replace(/ please$/, "");
+    const directive = words.replace(/^(?:do|run) (?:it|this|this task) /, "");
+    const model = /^(?:with|use|using|on|via) (?:the |a )?([a-z-]+ model|haiku|sonnet|opus|fable|(?:claude|gpt)-[a-z0-9._-]+)(?: (?:and|with|at) (.+))?$/.exec(directive);
+    let name = model?.[1];
+    if (name?.endsWith(" model")) {
+      const size = sizeOf(name.replace(/ model$/, "").replace(/^heavier$/, "heavy"));
+      if (!size) continue;
+      name = size;
+    }
+    const effortWords = model ? model[2] : directive.replace(/^(?:with|use|at) /, "");
+    if (effortWords) {
+      const effort = /^(minimal|low|medium|high|xhigh|max|maximum) (?:reasoning )?effort$/.exec(effortWords) ??
+        /^effort (?:of |at )?(minimal|low|medium|high|xhigh|max)$/.exec(effortWords);
+      if (effort) out.effort = effort[1] === "maximum" ? "max" : effort[1];
+      else if (/^(?:think hard(?:er)?(?: about .+)?|more effort)$/.test(effortWords)) out.effort = "high";
+      else if (/^(?:less effort|quick and light|don't overthink)$/.test(effortWords)) out.effort = "low";
+      else continue;
+    }
+    if (name) out.model = name;
+  }
   return cleanChoice(out);
 }
 
