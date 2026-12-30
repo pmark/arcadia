@@ -17,6 +17,9 @@ import { parse as parseUtterance } from "../voice/grammar.ts";
 import type { OperatorSource } from "../contract/operator.ts";
 import { appCss } from "../../scripts/css-sources.mjs";
 
+// No host in these tests: Arcadia's voice can't be reached, so the device reads the brief (catchUpScope.test.tsx plays the host's).
+vi.mock("../client/catchUp.ts", async (real) => ({ ...(await real<object>()), hostVoice: vi.fn(async () => null), unlockedPlayer: vi.fn(() => null) }));
+
 let root: Root | null = null;
 const spoken: string[] = [];
 function fakeSpeech() {
@@ -216,7 +219,10 @@ describe("the morning brief", () => {
     expect(spoken).toEqual([]);
     const hear = [...document.querySelectorAll(".brief-actions button")].find((b) => b.textContent?.includes("Hear it")) as HTMLButtonElement;
     await act(async () => hear.click());
+    // Arcadia's voice is asked first; with no host here, the screen says so and the device reads it.
+    await tick();
     expect(spoken).toEqual([brief.spoken]);
+    expect(document.querySelector(".brief-voice-note")?.textContent).toMatch(/Arcadia's voice can't be reached/);
   });
 
   it("is read aloud once on opening when voice is on, and again on Hear it", async () => {
@@ -229,6 +235,7 @@ describe("the morning brief", () => {
     expect(spoken).toHaveLength(1);
     const hear = [...document.querySelectorAll(".brief-actions button")].find((b) => b.textContent?.includes("Hear it")) as HTMLButtonElement;
     await act(async () => hear.click());
+    await tick();
     expect(spoken).toEqual([brief.spoken, brief.spoken]);
   });
 

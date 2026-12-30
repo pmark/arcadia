@@ -5,12 +5,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ConversationMessage } from "../src/contract/operator.ts";
 import { readCoordinatorEvents } from "../src/contract/coordinator.ts";
-import { CATCH_UP_WORDS } from "../src/contract/speech.ts";
+import { CATCH_UP_ALL_WORDS, CATCH_UP_WORDS } from "../src/contract/speech.ts";
 import { createFixtureSource } from "../src/fixtures/source.ts";
 import { createCoordinatorChat, type CoordinatorRuntime, type CoordinatorTurnInput } from "./coordinator.ts";
 import { coordinatorBrief } from "./agentSdkRuntime.ts";
 import { operatorAppHandler } from "./host.ts";
-import { RECAP_BRIEF, isRecapAsk, recapSince } from "./tldr.ts";
+import { RECAP_BRIEF, isRecapAsk, portfolioRecapSnapshot, recapScope, recapSince } from "./tldr.ts";
 
 const NOW = new Date("2026-03-06T16:00:00Z");
 const msg = (at: string, text: string, from: ConversationMessage["from"] = { kind: "operator" }): ConversationMessage => ({ id: at, project: "garden", at, from, parts: [{ kind: "text", text }] });
@@ -18,6 +18,25 @@ const msg = (at: string, text: string, from: ConversationMessage["from"] = { kin
 describe("the recap ask", () => {
   it.each([CATCH_UP_WORDS, "catch me up", "Catch me up please.", "Recap", "recap?", "What did I miss?", "What's been happening", "please catch me up"])("%j is a recap", (text) => expect(isRecapAsk(text)).toBe(true));
   it.each(["Catch me up on the pricing thread", "recap the seed order", "TLDR", "", "what did I miss in the build"])("%j is an ordinary turn", (text) => expect(isRecapAsk(text)).toBe(false));
+});
+
+describe("what a recap covers", () => {
+  it.each([CATCH_UP_ALL_WORDS, "catch me up on all projects", "Catch me up on everything.", "recap all my projects", "Please catch me up on every project"])("%j covers every project", (text) => {
+    expect(isRecapAsk(text)).toBe(true);
+    expect(recapScope(text)).toBe("all");
+  });
+  it.each([CATCH_UP_WORDS, "Recap", "What did I miss?"])("%j covers the Project it was asked in", (text) => expect(recapScope(text)).toBe("project"));
+  it("is no recap for an ordinary turn", () => expect(recapScope("Catch me up on the pricing thread")).toBeNull());
+});
+
+describe("the recap's order", () => {
+  it("tells what needs the operator first, then what finished, then what is stuck, and says what it covers", () => {
+    const at = (h: string) => RECAP_BRIEF.indexOf(h);
+    expect(at('"Needs you:"')).toBeGreaterThan(0);
+    expect(at('"Needs you:"')).toBeLessThan(at('"Finished:"'));
+    expect(at('"Finished:"')).toBeLessThan(at('"Stuck:"'));
+    expect(RECAP_BRIEF).toContain("says what the recap covers");
+  });
 });
 
 describe("the skill and the server carry one recap brief", () => {
@@ -116,5 +135,51 @@ describe("a recap turn through the coordinator", () => {
     }
     const off = await recapWith(() => Promise.resolve(null));
     expect(off.snapshot.join("\n")).not.toMatch(/without you/);
+  });
+});
+
+describe("a recap of every project", () => {
+  it("reads every Project into one snapshot, names each item's Project, and says it covers them all", async () => {
+    const seen: CoordinatorTurnInput[] = [];
+    const runtime: CoordinatorRuntime = {
+      async *turn(input) {
+        seen.push(input);
+        yield { kind: "done", text: "Across all your projects, this past week, a lot moved." };
+      }
+    };
+    let append: (m: ConversationMessage) => void = () => {};
+    const source = createFixtureSource({ exposeLog: (fn) => (append = fn) });
+    const coordinator = createCoordinatorChat({ source, log: { append: (m) => append(m) }, runtime, actions: () => [] });
+    const server = createServer(operatorAppHandler({ source, coordinator, distDir: "/nonexistent-dist" }));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const projects = (await source.portfolio()).projects;
+    try {
+      const port = (server.address() as AddressInfo).port;
+      const res = await fetch(`http://127.0.0.1:${port}/api/v1/projects/arcadia/conversation/stream`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: CATCH_UP_ALL_WORDS }) });
+      expect(res.ok).toBe(true);
+      for await (const _ of readCoordinatorEvents(res.body!)) void _;
+    } finally {
+      server.close();
+    }
+    expect(seen[0].skin).toBe("recap");
+    expect(seen[0].actions).toBeUndefined();
+    const snapshot = seen[0].snapshot ?? [];
+    expect(snapshot[0]).toMatch(new RegExp(`^Recap snapshot for all ${projects.length} of the operator's projects`));
+    for (const p of projects) expect(snapshot[0]).toContain(p.title);
+    const needs = snapshot.indexOf("Waiting on the operator:");
+    const done = snapshot.indexOf("Finished in the window:");
+    const stuck = snapshot.indexOf("Failed or stuck:");
+    expect(needs).toBe(1);
+    expect(needs).toBeLessThan(done);
+    expect(done).toBeLessThan(stuck);
+    // Items from more than one Project, each led by its Project's name.
+    const items = snapshot.slice(needs + 1, stuck).filter((line) => line.startsWith("- ") && line !== "- none");
+    const named = new Set(items.map((line) => projects.find((p) => line.startsWith(`- ${p.title}: `))?.slug).filter(Boolean));
+    expect(named.size).toBeGreaterThan(1);
+  });
+
+  it("names a Project it couldn't read rather than dropping it", () => {
+    const lines = portfolioRecapSnapshot({ projects: [], cards: [], board: null, since: NOW, now: NOW, unread: ["Garden Club"] });
+    expect(lines).toContain("- Garden Club: this Project's records couldn't be read, so the recap leaves it out.");
   });
 });

@@ -40,6 +40,69 @@
 .catchup-fab[data-phase="playing"] {
   border: 3px solid var(--color-line-focus);
 }
+/* The main press and, inside a Project, the one that narrows it to that Project, stacked above it so a phone's merge pill beside it never meets it. */
+.catchup-row {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-start;
+  gap: var(--space-gap-related);
+  max-width: 100%;
+}
+.catchup-words {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.15;
+  min-width: 0;
+}
+/* What a press covers ("all projects" or the Project's name), under the button's words. */
+.catchup-covers {
+  font-family: var(--type-body-family);
+  font-weight: normal;
+  font-size: var(--type-small-size);
+  color: var(--color-ink-secondary);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.catchup-narrow {
+  pointer-events: auto;
+  min-height: var(--size-target-min);
+  min-width: var(--size-target-min);
+  padding: 0 var(--space-inset-control);
+  border-radius: var(--radius-round);
+  border: 1px solid var(--color-line-strong);
+  background: var(--color-surface-raised);
+  color: var(--color-ink-primary);
+  font-size: var(--type-small-size);
+  max-width: 50vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: var(--elevation-overlay-shadow);
+}
+/* The recap's words, shown when Arcadia's voice can't be reached: they scroll inside, never off the screen. */
+.catchup-text {
+  pointer-events: auto;
+  max-height: 50vh;
+  overflow-y: auto;
+  padding: var(--space-inset-control);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-raised);
+  color: var(--color-ink-primary);
+  box-shadow: var(--elevation-overlay-shadow);
+  white-space: normal;
+}
+.catchup-text p {
+  margin: var(--space-gap-related) 0 0;
+}
+.catchup-text-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-gap-related);
+}
 .catchup-mark {
   display: inline-grid;
   place-items: center;
