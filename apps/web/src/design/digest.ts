@@ -138,10 +138,14 @@ export function sinceClock(iso: string, now: Date, timeZone?: string): string {
   return at.toLocaleDateString("en-US", { timeZone, month: "short", day: "numeric" });
 }
 
-/** The folded line as one sentence: "Since 7:02 AM: 4 merged, 1 stuck, 0 need you." Shown, announced and spoken alike. */
-export function digestSentence(d: Digest, now: Date, timeZone?: string): string | null {
+/**
+ * The folded line as one sentence: "Since 7:02 AM: 4 merged, 1 stuck, 0 need you." Shown, announced and spoken alike.
+ * `needsYou`: the one number (design/attention.ts), the Focus badge's, which also counts plans stopped at the
+ * operator; the digest's own rows are only the requests. Focus passes it, so "need you" is one number there (issue 3990).
+ */
+export function digestSentence(d: Digest, now: Date, timeZone?: string, needsYou: number = d.needYou.length): string | null {
   if (!d.since) return null;
   const when = `Since ${sinceClock(d.since, now, timeZone)}`;
   if (digestRows(d).length === 0) return `${when}: no changes.`;
-  return `${when}: ${d.merged.length} merged, ${d.stuck.length} stuck, ${d.needYou.length} need you.`;
+  return `${when}: ${d.merged.length} merged, ${d.stuck.length} stuck, ${needsYou} need you.`;
 }

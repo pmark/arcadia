@@ -82,7 +82,7 @@ the foundations (010–100).
 | `480-shared-draft` | 5816–5885 | Shared draft | `DraftPanel.tsx` | |
 | `490-back-burner` | 5886–6112 | Back burner | `BackBurner.tsx` | |
 | `520-activity` | 6324–6672 | Activity, idea board, Zen composer | `views/Activity.tsx`, `views/IdeaBoard.tsx`, `ZenComposer.tsx` | |
-| `530-catch-me-up` | 6673–6766 | Catch me up | `CatchUpFab.tsx` | 230, vision.css |
+| `530-catch-me-up` | 6673–6766 | Catch me up; with its "Just <project>" button out, a taller `--corner-row` and `.main` bottom padding | `CatchUpFab.tsx` | 230, 250, 500, vision.css |
 | `540-voice-menu` | 6767–6849 | Voice menu | `views/VoiceMenu.tsx` | |
 | `560-compass` | 7040–7101 | Compass | `components/Compass.tsx` | 120 |
 | `570-shared-next` | — (added after the split, from main) | The shared next step on Project and Focus | `components/SharedNext.tsx` | |

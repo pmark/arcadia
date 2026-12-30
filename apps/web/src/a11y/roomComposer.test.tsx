@@ -110,7 +110,7 @@ describe("1. Active work folds while a request waits; Pause and Views say what t
     await draw(1);
     expect(details().open, "a waiting request folds it").toBe(false);
     const summary = details().querySelector("summary")!;
-    expect(summary.textContent).toContain("1 running");
+    expect(summary.textContent).toContain("1 working");
     expect(summary.textContent).toContain("Folded: 1 request waits for you below");
     // Its summary is the browser's own disclosure: reachable and named by its words.
     expect(summary.parentElement).toBe(details());

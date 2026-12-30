@@ -22,7 +22,7 @@ it("lists work across projects even when the board has no corresponding steps", 
   expect(hasFocusWork({ ...board, steps: [] }, { ...portfolio, projects })).toBe(true);
   expect(calmWords({ ...board, steps: [] }, null, { ...portfolio, projects }).line).toContain("2 working on 2 projects");
   const html = renderToStaticMarkup(createElement(ActiveWork, { projects, people: [] }));
-  expect(html).toContain("2 running");
+  expect(html).toContain("2 working");
   for (const p of projects) {
     expect(html).toContain(p.title);
     expect(html).toContain(`#/p/${p.slug}/task/shared`);

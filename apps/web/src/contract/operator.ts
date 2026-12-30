@@ -1855,6 +1855,12 @@ export function isOpenCard(card: Pick<DecisionCard, "answer" | "options"> & { ki
   return card.answer === null && (card.options.length > 0 || card.kind === "fix-it" || card.kind === "product-outage");
 }
 
+/** Card ids for pending Agent Asks start with this (apps/web/server/agentAsks.ts), so they never collide with a loop card. */
+export const ASK_CARD_PREFIX = "agentask:";
+
+/** A pending Agent Ask shown as a card: the operator's Accept or Reject, never a loop record the shared work order ranks. */
+export const isAskCard = (card: Pick<DecisionCard, "id">): boolean => card.id.startsWith(ASK_CARD_PREFIX);
+
 /** HTTP routes the host serves for an OperatorSource. One table, used by both sides. */
 export const OPERATOR_API_PREFIX = "/api/v1" as const;
 

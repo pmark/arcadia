@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { createFixtureSource } from "../fixtures/source.ts";
-import { attentionWords, boardPick, calmWords, focusOrder, shownCode, stageFor } from "./Focus.tsx";
+import { attentionWords, boardPick, calmWords, focusCounts, focusOrder, shownCode, stageFor } from "./Focus.tsx";
+import { workingNow } from "../design/activeTasks.ts";
+import { priorityRequests } from "../components/WorkPriority.tsx";
+import { ASK_CARD_PREFIX, type DecisionCard, type RankedWork } from "../contract/operator.ts";
 import { isStepDone } from "../design/status.ts";
 
 const load = async () => {
@@ -15,6 +18,14 @@ describe("Focus Board, one focus", () => {
     const pick = boardPick(board);
     const stage = stageFor(null, board, cards, pick);
     expect(stage).toEqual({ kind: "card", card: cards[0] });
+  });
+
+  it("never calls the stage calm while a plan is stopped at the operator: its step leads (issue 3990)", async () => {
+    const { board } = await load();
+    const step = board.steps.find((s) => !isStepDone(s))!;
+    expect(stageFor(null, board, [], null, true)).toEqual({ kind: "calm" });
+    const stage = stageFor(null, board, [], null, true, [{ code: step.code }]);
+    expect(stage.kind === "step" && stage.step.code).toBe(step.code);
   });
 
   it("keeps a chosen step on the stage, even once it's done, and says so when it's gone", async () => {
@@ -79,5 +90,34 @@ describe("step codes on screen", () => {
     expect(shownCode("AR-12")).toBe(true);
     expect(shownCode("MOMENTUM-1")).toBe(true);
     expect(shownCode("DEPLOY-9CD0DA9035")).toBe(false);
+  });
+});
+
+describe("Focus's numbers say what they count (issue 3990)", () => {
+  it("says the one number and what is working, never board-step counts", () => {
+    expect(focusCounts(68, 1)).toBe("68 things need you. 1 working.");
+    expect(focusCounts(1, 0)).toBe("1 thing needs you. Nothing is working.");
+    expect(focusCounts(0, 2)).toBe("Nothing needs you. 2 working.");
+    // Before the cards are read, no count is claimed.
+    expect(focusCounts(null, 0)).toBe("Nothing is working.");
+  });
+
+  it("counts working as running workers, by Active work's rule", () => {
+    const projects = [
+      { activeTasks: [{ state: "working" as const }, { state: "stuck" as const }, { state: "review" as const }], counts: { running: 2 } },
+      { counts: { running: 1 } },
+      { activeTasks: [], counts: { running: 0 } }
+    ];
+    expect(workingNow(projects)).toEqual({ working: 2, projects: 2 });
+    // A project's folded words say its running workers, which a board-step count missed.
+    expect(attentionWords([], 1)).toEqual(["1 working"]);
+  });
+
+  it("files an Agent Ask as needing the operator, never as held by the shared order", () => {
+    const card = (id: string) => ({ id, project: "arcadia", taskId: null, kind: "needs-you", questionKey: id, title: id, body: "", links: [], options: [{ id: "a", label: "A", consequence: "" }], recommended: null, createdAt: "2026-12-30T00:00:00.000Z", batchId: null, answer: null }) as DecisionCard;
+    const ranked = { id: "card:c1", project: "arcadia", title: "c1", target: { kind: "card", id: "c1" } } as RankedWork;
+    const { eligible, held } = priorityRequests([card("c2"), card(`${ASK_CARD_PREFIX}p1`), card("c1")], { revision: "r", rotationAvailable: true, ranked: [ranked] });
+    expect(eligible.map((c) => c.id)).toEqual(["c1", `${ASK_CARD_PREFIX}p1`]);
+    expect(held.map((c) => c.id)).toEqual(["c2"]);
   });
 });

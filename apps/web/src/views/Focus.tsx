@@ -1,8 +1,8 @@
-import { withoutCode } from "../design/titles.ts";
+import { generatedCode, withoutCode } from "../design/titles.ts";
 import { ActiveWork } from "../components/ActiveWork.tsx";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { SettingsFix } from "../components/SettingsFix.tsx";
-import { OperatorError, type Board, type BoardProject, type BoardStep, type Brand, type DecisionCard, type Digest, type DigestRow, type FocusView, type OperatorSource, type Persona, type Portfolio as PortfolioT, type RankedWork } from "../contract/operator.ts";
+import { OperatorError, type Board, type BoardProject, type BoardStep, type Brand, type DecisionCard, type Digest, type DigestRow, type FocusView, type OperatorSource, type Persona, type Portfolio as PortfolioT, type RankedWork, type YourStep } from "../contract/operator.ts";
 import { AsideNotices } from "../components/SetAside.tsx";
 import { notifyWrote, useOverHttp, useRead, useRefreshEvery, useSourceWithRefresh, useWrite } from "../client/data.tsx";
 import { hostRefused, launchBaseline, launchProgress, mayAskAgain, mayRequestLaunch, newRequestKey, pendingLaunch, sameStep, setLaunchRefusal, settlePendingLaunch, setPendingLaunch, useLaunchRefusal, usePendingLaunch, type LaunchProgress, type PendingLaunch } from "../client/launchProgress.ts";
@@ -13,7 +13,8 @@ import { boardStepStatus, failedForYou, isStepDone } from "../design/status.ts";
 import { notYoursLine } from "../../../../src/loop/notYours.ts";
 import { stepPrSentence } from "../design/prs.ts";
 import { queueLine } from "../design/plans.ts";
-import { needsYouNow } from "../design/attention.ts";
+import { inWorkOrder, needsYouCount, needsYouNow, portfolioSteps, stepsNeedingYou } from "../design/attention.ts";
+import { workingNow } from "../design/activeTasks.ts";
 import { focusOrder as advisedOrder } from "../design/focusAdvice.ts";
 import { Mark } from "../components/Mark.tsx";
 import { Scope } from "../components/Scope.tsx";
@@ -124,18 +125,22 @@ export function Focus({ step, focus = null, goal = null, reservation }: { step: 
   const full = board.data;
   const b = withoutParked(full);
   const brandOf = (slug: string): Brand | null => portfolio.data?.projects.find((p) => p.slug === slug)?.brand ?? null;
-  const live = b.steps.filter((s) => !isStepDone(s));
   const ranked = currentPriority?.ranked;
   const focusRanked = currentPriority && shared ? advisedOrder(currentPriority, available, energy)?.ranked ?? ranked : ranked;
   const recommended = focusRanked?.[0];
   const pick = priority.state !== "reading" && !currentPriority ? boardPick(b) : null;
-  const yours = live.filter((s) => s.kind === "you").length;
-  const working = live.filter((s) => s.task?.status === "running").length;
+  // The one number (design/attention.ts), as the Focus badge counts it: every open card and every plan stopped at the operator.
+  const allCards = cards.data ?? [];
+  const yourSteps = portfolioSteps(portfolio.data);
+  const needsYou = needsYouCount(allCards, yourSteps);
+  const stopped = inWorkOrder(stepsNeedingYou(allCards, yourSteps), ranked);
+  // "Working" is what runs, by Active work's rule, never a count of board steps.
+  const { working } = workingNow(portfolio.data?.projects ?? []);
   // Calm is a fact only once the cards have been read: "can't tell" is never drawn as calm (docs/design/calm/README.md §4.2).
   const cardsKnown = cards.state === "ready" && portfolio.state === "ready" && board.state === "ready" && !currentPriority?.unread;
   const chosenHeld = chosen?.kind === "card" && held.some(({ id }) => id === chosen.id);
   const stage = chosenHeld ? { kind: "gone" as const, what: "This request is waiting." } :
-    stageFor(chosen, b, currentPriority && !chosen ? [] : allOpen, pick, cardsKnown && !heldLine && priority.state !== "reading");
+    stageFor(chosen, b, currentPriority && !chosen ? [] : allOpen, pick, cardsKnown && !heldLine && priority.state !== "reading", stopped);
   const ideaProject = full.projects.find(({ slug }) => slug === catchUpProject(
     stage.kind === "step" ? stage.step.project : stage.kind === "card" ? stage.card.project : null,
     full.projects,
@@ -153,7 +158,8 @@ export function Focus({ step, focus = null, goal = null, reservation }: { step: 
 
   // Arrival: the digest line once per return, the calm sentence once per visit (<Arrival>).
   const empty = stage.kind === "calm" && !hasFocusWork(b, portfolio.data);
-  const calm = stage.kind === "calm" && !empty && !cardsUnknown ? calmWords(b, pick, portfolio.data) : null;
+  // "Nothing needs you" only when the one number agrees (issue 3990): the shared order leads the stage without the cards.
+  const calm = stage.kind === "calm" && !empty && !cardsUnknown && needsYou === 0 ? calmWords(b, pick, portfolio.data) : null;
 
   return (
     <div className="stack-group focus">
@@ -169,7 +175,7 @@ export function Focus({ step, focus = null, goal = null, reservation }: { step: 
       {/* One quiet line, not a big panel (text never sits on the bare sky): the loop switch and when the board was read. The counts are for listeners; the eye has the header's badge. */}
       <header className="panel row focus-header">
         <h1 className="sr-only">Focus</h1>
-        <p className="sr-only">{b.steps.length === 0 ? "No board steps yet." : `${live.length} open: ${yours} yours, ${working} working.`}</p>
+        <p className="sr-only">{focusCounts(cards.data && portfolio.data ? needsYou : null, working)}</p>
         <LoopSwitch />
         <AsOf board={b} />
         <span className="grow" />
@@ -185,7 +191,7 @@ export function Focus({ step, focus = null, goal = null, reservation }: { step: 
       {!samples && (reservation || portfolio.data) && <CreativeBlock projects={portfolio.data?.projects ?? []} reservation={reservation} />}
       {!samples && <BackAsYouAsked />}
       {portfolio.data && <ActiveWork projects={portfolio.data.projects} people={people.data ?? []} />}
-      {!periodStep && !walkStep && <Arrival digest={digest.data ?? null} settled={digest.state !== "reading" && cards.state !== "reading"} calm={calm ? `${calm.sentence} ${calm.line}` : null} calmSaid={calmSaid} />}
+      {!periodStep && !walkStep && <Arrival digest={digest.data ?? null} needsYou={needsYou} settled={digest.state !== "reading" && cards.state !== "reading" && portfolio.state !== "reading"} calm={calm ? `${calm.sentence} ${calm.line}` : null} calmSaid={calmSaid} />}
       {heldLine && <p className="panel t-small">{heldLine}</p>}
       {priorityNotice && <p className="panel t-small">{priorityNotice}</p>}
 
@@ -224,15 +230,18 @@ export function Focus({ step, focus = null, goal = null, reservation }: { step: 
       )}
       {walkStep && <WalkAway step={walkStep} board={full} onClose={() => setWalkStep(null)} />}
 
-      {digest.data?.since && <DigestLine digest={digest.data} board={b} brandOf={brandOf} />}
-      {open.length > 0 && <WaitingCards cards={open} portfolio={portfolio.data ?? null} unverified={sharedStale} />}
+      {digest.data?.since && <DigestLine digest={digest.data} needsYou={needsYou} board={b} brandOf={brandOf} />}
+      {open.length + stopped.length > 0 && <WaitingCards cards={open} steps={stopped} total={needsYou} portfolio={portfolio.data ?? null} unverified={sharedStale} />}
       <Notices board={b} />
       <AsideNotices board={full} />
 
       {portfolio.data && <PlansWaiting portfolio={portfolio.data} />}
 
       {b.projects.map((project) => (
-        <ProjectSection key={project.slug} project={project} board={b} brand={brandOf(project.slug)} people={people.data ?? []} focused={focusedStep} cards={open.filter((c) => c.project === project.slug).length} />
+        <ProjectSection key={project.slug} project={project} board={b} brand={brandOf(project.slug)} people={people.data ?? []} focused={focusedStep}
+          cards={open.filter((c) => c.project === project.slug).length}
+          needsYou={needsYouCount(allCards.filter((c) => c.project === project.slug), yourSteps.filter((st) => st.project === project.slug))}
+          working={workingNow((portfolio.data?.projects ?? []).filter((p) => p.slug === project.slug)).working} />
       ))}
 
       <Shelf board={full} brandOf={brandOf} ideas={overHttp && ideaProject && <PassingIdeasOnShelf key={ideaProject.slug} project={ideaProject} />} />
@@ -271,7 +280,7 @@ type StageState =
  * What the stage holds. An explicit choice stays put through refreshes; one that's gone says so instead of jumping.
  * With no choice, nothing needing the operator and the cards read (`cardsKnown`), the stage is calm.
  */
-export function stageFor(focus: BoardFocus | null, board: Board, cards: DecisionCard[], pick: BoardStep | null, cardsKnown = true): StageState {
+export function stageFor(focus: BoardFocus | null, board: Board, cards: DecisionCard[], pick: BoardStep | null, cardsKnown = true, stopped: readonly Pick<YourStep, "code">[] = []): StageState {
   const withCard = (step: BoardStep): StageState => {
     const card = step.task?.openCardId ? cards.find((c) => c.id === step.task?.openCardId) : undefined;
     return card ? { kind: "step", step, card } : { kind: "step", step };
@@ -286,6 +295,9 @@ export function stageFor(focus: BoardFocus | null, board: Board, cards: Decision
   }
   const first = cards.find(needsYouNow);
   if (first) return { kind: "card", card: first };
+  // A plan stopped at the operator needs them too (design/attention.ts): its step leads, so the stage never says calm beside a badge.
+  const mine = stopped.map(({ code }) => board.steps.find((s) => s.code === code && !isStepDone(s))).find(Boolean);
+  if (mine) return withCard(mine);
   if (cardsKnown) return { kind: "calm" };
   return pick ? withCard(pick) : { kind: "empty" };
 }
@@ -306,13 +318,11 @@ export function calmWords(board: Board, pick: BoardStep | null, portfolio?: Port
   const running = live.filter((s) => s.task?.status === "running");
   const stuck = live.filter(failedForYou);
   const parts: string[] = [];
-  const counts = portfolio?.projects.map((p) => p.activeTasks?.filter((t) => t.state === "working").length ?? p.counts.running);
-  const count = counts?.reduce((sum, n) => sum + n, 0) ?? running.length;
+  const now = portfolio ? workingNow(portfolio.projects) : { working: running.length, projects: new Set(running.map((s) => s.project)).size };
   const active = portfolio?.projects.flatMap((p) => p.activeTasks ?? []) ?? [];
   const stalled = active.filter((t) => t.state === "stuck").length;
-  if (count > 0) {
-    const projects = counts?.filter(Boolean).length ?? new Set(running.map((s) => s.project)).size;
-    parts.push(`${count} working on ${projects} ${projects === 1 ? "project" : "projects"}.`);
+  if (now.working > 0) {
+    parts.push(`${now.working} working on ${now.projects} ${now.projects === 1 ? "project" : "projects"}.`);
   } else if (!stalled) {
     parts.push(board.killed ? "Nothing is running. The loop is off." : "Nothing is running.");
   }
@@ -322,6 +332,17 @@ export function calmWords(board: Board, pick: BoardStep | null, portfolio?: Port
   if (stuck.length > 0) parts.push(`${stuck.length} stuck: ${title(stuck[0].project)}'s ${withoutCode(stuck[0].title).replace(/[.!?]+$/, "")}.`);
   if (pick && !failedForYou(pick)) parts.push(`Next up: ${title(pick.project)}'s ${withoutCode(pick.title).replace(/[.!?]+$/, "")}.`);
   return { sentence: "Nothing needs you.", line: parts.join(" ") };
+}
+
+/**
+ * Focus's two numbers, said in one line for listeners (the eye has the badge
+ * and Active work): what needs the operator, by the one rule, and what is
+ * working. `needsYou` null: the cards or projects aren't read yet, so no count
+ * is claimed. Pure, so the same words are tested and shown.
+ */
+export function focusCounts(needsYou: number | null, working: number): string {
+  const need = needsYou === null ? "" : needsYou === 0 ? "Nothing needs you." : `${needsYou} ${needsYou === 1 ? "thing needs" : "things need"} you.`;
+  return [need, working > 0 ? `${working} working.` : "Nothing is working."].filter(Boolean).join(" ");
 }
 
 /** The order "n" walks: cards waiting, then each open step the operator can act on, board order. */
@@ -421,11 +442,11 @@ function CalmStage({
  * announced, per read-back); with voice off the live region announces the
  * digest line once. Draws nothing.
  */
-function Arrival({ digest, settled, calm, calmSaid }: { digest: Digest | null; settled: boolean; calm: string | null; calmSaid: RefObject<boolean> }) {
+function Arrival({ digest, needsYou, settled, calm, calmSaid }: { digest: Digest | null; /** The one number, said as "need you" (digestSentence). */ needsYou?: number; settled: boolean; calm: string | null; calmSaid: RefObject<boolean> }) {
   const voice = useVoice();
   const announcer = useAnnouncer();
   const since = digest?.since ?? null;
-  const line = digest ? digestSentence(digest, new Date()) : null;
+  const line = digest ? digestSentence(digest, new Date(), undefined, needsYou) : null;
   useEffect(() => {
     if (!settled) return;
     const fresh = line && since && since !== remembered.spokenSince ? line : null;
@@ -468,12 +489,12 @@ const DIGEST_WORD: Record<"needYou" | "stuck" | "merged", string> = { needYou: "
  * you, then stuck, then merged, newest first), each opening its object.
  * "Got it" folds it away until the next return.
  */
-function DigestLine({ digest, board, brandOf }: { digest: Digest; board: Board; brandOf: (slug: string) => Brand | null }) {
+function DigestLine({ digest, needsYou = digest.needYou.length, board, brandOf }: { digest: Digest; needsYou?: number; board: Board; brandOf: (slug: string) => Brand | null }) {
   const [open, setOpen] = useState(false);
   const [all, setAll] = useState(false);
   const { run, busy } = useWrite();
   const now = new Date();
-  const sentence = digestSentence(digest, now) ?? "";
+  const sentence = digestSentence(digest, now, undefined, needsYou) ?? "";
   const rows = digestRows(digest);
   const shown = all ? rows : rows.slice(0, DIGEST_ROWS);
   const group = (r: DigestRow) => (digest.needYou.includes(r) ? "needYou" : digest.stuck.includes(r) ? "stuck" : "merged");
@@ -486,7 +507,7 @@ function DigestLine({ digest, board, brandOf }: { digest: Digest; board: Board; 
   const counts = [
     { key: "merged", n: digest.merged.length, word: "merged", status: "done" as const },
     { key: "stuck", n: digest.stuck.length, word: "stuck", status: "failed" as const },
-    { key: "needYou", n: digest.needYou.length, word: "need you", status: digest.needYou[0]?.status ?? ("idle" as const) }
+    { key: "needYou", n: needsYou, word: "need you", status: needsYou > 0 ? ("attention" as const) : ("idle" as const) }
   ];
   if (rows.length === 0) {
     return (
@@ -702,7 +723,7 @@ function Stage({
           <StepGlyph step={step} size="xl" />
           <div className="grow stack" style={{ gap: "var(--space-gap-tight)" }}>
             <h2 id="stage-title" ref={heading} tabIndex={-1} className="t-title">
-              {step.title}
+              {withoutCode(step.title)}
             </h2>
             {/* With a card open, the card is the whole story: the step's own words and the worker's summary would only repeat it. */}
             {part ? (
@@ -766,7 +787,7 @@ function PlansWaiting({ portfolio }: { portfolio: PortfolioT }) {
           Plans
         </h2>
         <span className="t-small muted">
-          {[drafts.length > 0 ? `${drafts.length} to start` : null, running > 0 ? `${running} running` : null].filter(Boolean).join(" · ")}
+          {[drafts.length > 0 ? `${drafts.length} ${drafts.length === 1 ? "plan" : "plans"} to start` : null, running > 0 ? `${running} ${running === 1 ? "plan" : "plans"} started` : null].filter(Boolean).join(" · ")}
         </span>
       </div>
       {drafts.length > 0 && (
@@ -818,10 +839,18 @@ function PlansWaiting({ portfolio }: { portfolio: PortfolioT }) {
   );
 }
 
-/** Cards waiting for the operator, one line each; Answer puts the card on the stage. */
-/** `unverified`: the shared order couldn't refresh, so the rows only browse open requests and claim none needs the operator now. */
-function WaitingCards({ cards, portfolio, unverified = false }: { cards: DecisionCard[]; portfolio: PortfolioT | null; unverified?: boolean }) {
+/**
+ * What needs the operator, one line each: the cards (Answer puts one on the
+ * stage), then the plans stopped at their own step (opening the step). The
+ * count beside the heading is the one number (`total`, design/attention.ts),
+ * the Focus badge's, so it counts a card already on the stage and any held
+ * back by the shared order too (issue 3990).
+ * `unverified`: the shared order couldn't refresh, so the rows only browse open requests and claim none needs the operator now.
+ */
+function WaitingCards({ cards, steps = [], total, portfolio, unverified = false }: { cards: DecisionCard[]; steps?: YourStep[]; total?: number; portfolio: PortfolioT | null; unverified?: boolean }) {
   const projectOf = (slug: string) => portfolio?.projects.find((x) => x.slug === slug) ?? null;
+  const n = unverified || total === undefined ? cards.length + steps.length : total;
+  const word = unverified ? (n === 1 ? "open request" : "open requests") : n === 1 ? "thing needs you" : "things need you";
   return (
     <section className="panel stack index-section" aria-labelledby="waiting-title">
       <div className="row">
@@ -829,11 +858,11 @@ function WaitingCards({ cards, portfolio, unverified = false }: { cards: Decisio
         <h2 id="waiting-title" className="t-heading grow">
           {unverified ? "Open requests, not rechecked" : <>Needs <span className="t-accent">you</span></>}
         </h2>
-        <span className="count" aria-hidden="true">
-          {cards.length}
+        <span className="count" aria-hidden="true" title={`${n} ${word}`}>
+          {n}
         </span>
         <span className="sr-only">
-          {cards.length} {cards.length === 1 ? "card" : "cards"}
+          {n} {word}
         </span>
       </div>
       <ul className="steps">
@@ -852,6 +881,27 @@ function WaitingCards({ cards, portfolio, unverified = false }: { cards: Decisio
                   )}
                   <span className="step-title">{withNames(plainTitle(c.title))}</span>{" "}
                   {proj && <span className="t-small step-latest">{proj.title}</span>}
+                </span>
+              </a>
+              <span className="chevron" aria-hidden="true" />
+            </li>
+          );
+        })}
+        {steps.map((st) => {
+          const proj = projectOf(st.project);
+          const title = withoutCode(st.title);
+          return (
+            <li key={`${st.project}:${st.taskId}`} className="step-row compact">
+              <StatusGlyph status="attention" size="md" />
+              <a className="step-main" href={href({ name: "board", step: null, focus: { kind: "step", id: st.code } })} aria-label={`Your step: ${title}, in the plan “${st.plan.title}”${proj ? `, ${proj.title}` : ""}`}>
+                <span className="step-line">
+                  {proj && (
+                    <Scope kind="project" brand={proj.brand}>
+                      <Mark brand={proj.brand} size="md" fallback={proj.title} project={proj.slug} decorative />
+                    </Scope>
+                  )}
+                  <span className="step-title">{title}</span>{" "}
+                  <span className="t-small step-latest">Your step in “{st.plan.title}”</span>
                 </span>
               </a>
               <span className="chevron" aria-hidden="true" />
@@ -963,29 +1013,27 @@ function EmptyBoard({ projects }: { projects: number }) {
 }
 
 /** Words for the steps a folded project must not hide: anything waiting on the operator or failed. */
-export function attentionWords(steps: BoardStep[]): string[] {
+/** `working`: the project's workers running now (workingNow), which a board-step count would miss; absent, its running steps. */
+export function attentionWords(steps: BoardStep[], working?: number): string[] {
   const live = steps.filter((s) => !isStepDone(s));
   const needs = live.filter((s) => s.task?.status === "needs-you").length;
   const failed = live.filter(failedForYou).length;
-  const running = live.filter((s) => s.task?.status === "running").length;
+  const running = working ?? live.filter((s) => s.task?.status === "running").length;
   return [needs ? `${needs} needs you` : "", failed ? `${failed} failed` : "", running ? `${running} working` : ""].filter(Boolean);
 }
 
 /** One project, folded to a single line until opened. Opening one never closes another; nothing is remembered across reloads. */
-function ProjectSection({ project, board, brand, people, focused, cards }: { project: BoardProject; board: Board; brand: Brand | null; people: Persona[]; focused: string | null; cards: number }) {
+function ProjectSection({ project, board, brand, people, focused, cards, needsYou = 0, working }: { project: BoardProject; board: Board; brand: Brand | null; people: Persona[]; focused: string | null; cards: number; /** This project's share of the one number (design/attention.ts). */ needsYou?: number; /** Its workers running now (workingNow). */ working?: number }) {
   const [expanded, setExpanded] = useState(false);
   const steps = board.steps.filter((s) => s.project === project.slug);
   const live = steps.filter((s) => !isStepDone(s));
   const done = steps.filter((s) => isStepDone(s));
   const groups = [...new Set(live.map((s) => s.group))];
   const id = `board-${project.slug}`;
-  const attention = [...attentionWords(steps), ...(cards > 0 ? [`${cards} ${cards === 1 ? "card" : "cards"} waiting`] : [])];
+  const attention = [...attentionWords(steps, working), ...(cards > 0 ? [`${cards} ${cards === 1 ? "card" : "cards"} waiting`] : [])];
   const hasFocus = focused !== null && steps.some((s) => s.code === focused);
-  // The one number a folded project shows: what waits on the operator (needs-you or failed steps, and cards), else what runs.
-  // Amber only when a card needs him now (a needs-you step always holds one); failed steps alone stay quiet.
-  const needsYou = live.some((s) => s.task?.status === "needs-you") || cards > 0;
-  const asking = live.filter((s) => s.task?.status === "needs-you" || failedForYou(s)).length + cards;
-  const needsCount = asking || live.filter((s) => s.task?.status === "running").length;
+  // The one number a folded project shows is its share of what needs the operator, by the one rule (design/attention.ts),
+  // in amber; nothing else is drawn as a bare number (issue 3990). Failed and working steps are said in words.
   return (
     <Scope kind="project" brand={brand}>
       <section className="panel stack board-project" aria-labelledby={id} data-open={expanded ? "" : undefined}>
@@ -1001,13 +1049,14 @@ function ProjectSection({ project, board, brand, people, focused, cards }: { pro
             <span className="t-small project-sum" aria-hidden="true">
               {steps.length === 0 ? "–" : `${done.length}/${steps.length}`}
             </span>
-            {attention.length > 0 && (
-              <span className="count" data-tone={needsYou ? undefined : "quiet"} aria-hidden="true">
-                {needsCount}
+            {needsYou > 0 && (
+              <span className="count" aria-hidden="true" title={`${needsYou} ${needsYou === 1 ? "needs" : "need"} you`}>
+                {needsYou}
               </span>
             )}
             <span className="sr-only">
               {steps.length === 0 ? "No steps yet" : `${done.length} of ${steps.length} done`}
+              {needsYou > 0 ? `, ${needsYou} ${needsYou === 1 ? "needs" : "need"} you` : ""}
               {attention.length > 0 ? `, ${attention.join(", ")}` : ""}
               {hasFocus && !expanded ? ", in focus" : ""}
             </span>
@@ -1050,8 +1099,8 @@ function ProjectSection({ project, board, brand, people, focused, cards }: { pro
                 {done.map((s) => (
                   <li key={s.code} className="done-line">
                     <StepGlyph step={s} size="sm" />
-                    <a href={href({ name: "board", step: null, focus: { kind: "step", id: s.code } })} aria-label={`Focus ${s.code}, ${s.title}, done`}>
-                      {shownCode(s.code) && <span className="t-label step-code">{s.code}</span>} {s.title}
+                    <a href={href({ name: "board", step: null, focus: { kind: "step", id: s.code } })} aria-label={`Focus ${codeWord(s.code)}${withoutCode(s.title)}, done`}>
+                      {shownCode(s.code) && <span className="t-label step-code">{s.code}</span>} {withoutCode(s.title)}
                     </a>
                     <span className="t-small step-latest">{latestLine(s, board, people)}</span>
                   </li>
@@ -1070,7 +1119,7 @@ function ProjectSection({ project, board, brand, people, focused, cards }: { pro
  * (DEPLOY-9CD0DA9035), which stay in the accessible name and the address.
  */
 export function shownCode(code: string): boolean {
-  return !/^DEPLOY-/i.test(code);
+  return !generatedCode(code);
 }
 
 export function codeWord(code: string): string {
@@ -1121,11 +1170,11 @@ function StepRow({ step, board, people, focused }: { step: BoardStep; board: Boa
   return (
     <li className="step-row compact" aria-current={focused ? "true" : undefined}>
       <StepGlyph step={step} size="md" />
-      <a className="step-main" href={href({ name: "board", step: null, focus: { kind: "step", id: step.code } })} aria-label={`Focus ${step.code}, ${step.title}, ${word}`}>
+      <a className="step-main" href={href({ name: "board", step: null, focus: { kind: "step", id: step.code } })} aria-label={`Focus ${codeWord(step.code)}${withoutCode(step.title)}, ${word}`}>
         <span className="step-line">
           {shownCode(step.code) && <span className="t-label step-code">{step.code}</span>}
           <KindTag step={step} />
-          <span className="step-title">{step.title}</span>
+          <span className="step-title">{withoutCode(step.title)}</span>
           <BackMark step={step} />
           {loud && <span className="t-small step-word" data-status={status}>{word}</span>}
           {focused && <span className="t-small step-word">In focus</span>}

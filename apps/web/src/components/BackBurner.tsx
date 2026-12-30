@@ -3,6 +3,7 @@ import type { Board, BoardStep, Brand, ParkWake } from "../contract/operator.ts"
 import { useWrite } from "../client/data.tsx";
 import { go, href } from "../client/router.ts";
 import { isStepDone } from "../design/status.ts";
+import { generatedCode, withoutCode } from "../design/titles.ts";
 import { Mark } from "./Mark.tsx";
 import { StatusGlyph } from "./StatusGlyph.tsx";
 import { ageDays, cameBackRecently, groupMatesOf, PARK_WAKE_KINDS, projectQuiet, shelfOrder, STIR_DAYS, wakeWords, type ParkFacts } from "../../../../src/loop/backBurner.ts";
@@ -192,14 +193,14 @@ function ShelfRow({ entry, brand, projectTitle, now }: { entry: ShelfEntry; bran
   const parked = first.parked!;
   const group = entry.steps.length > 1;
   const aged = parked.wake.kind === "someday" && ageDays(parked, now) >= STIR_DAYS;
-  const name = group ? `${first.group}, ${entry.steps.length} steps` : `${first.code}, ${first.title}`;
+  const name = group ? `${first.group}, ${entry.steps.length} steps` : (generatedCode(first.code) ? withoutCode(first.title) : `${first.code}, ${first.title}`);
   return (
     <li data-aged={aged ? "" : undefined}>
       <a className="shelf-row" href={href({ name: "board", step: first.code })} aria-label={`${name}, ${projectTitle}, ${wakeWords(parked, now)}${aged ? ", stir" : ""}: ${wakeSentence(first, now)}${parked.why ? `. ${parked.why}` : ""}`}>
         <Mark brand={brand} size="sm" fallback={projectTitle} project={first.project} decorative />
-        {!group && <span className="t-label step-code">{first.code}</span>}
+        {!group && !generatedCode(first.code) && <span className="t-label step-code">{first.code}</span>}
         <span className="grow shelf-row-title">
-          {group ? first.group : first.title}
+          {group ? first.group : withoutCode(first.title)}
           {group && <span className="shelf-row-more"> · {entry.steps.length} steps</span>}
         </span>
         {aged && (
@@ -429,7 +430,7 @@ export function ParkQuestion({ step, board, now, onDone }: { step: BoardStep; bo
               After another step is done
             </span>
             <span className="park-chips">
-              {afters.slice(0, 3).map((s) => choice(`${s.code}`, { kind: "after", step: s.code }, shown?.kind === "after" && shown.step === s.code, s.code))}
+              {afters.slice(0, 3).map((s) => choice(generatedCode(s.code) ? withoutCode(s.title) : s.code, { kind: "after", step: s.code }, shown?.kind === "after" && shown.step === s.code, s.code))}
               {afters.length > 3 && (
                 <label className="park-chip park-pick">
                   <span className="sr-only">Pick a step</span>
@@ -437,7 +438,7 @@ export function ParkQuestion({ step, board, now, onDone }: { step: BoardStep; bo
                     <option value="">More…</option>
                     {afters.slice(3).map((s) => (
                       <option key={s.code} value={s.code}>
-                        {s.code} {s.title}
+                        {generatedCode(s.code) ? withoutCode(s.title) : `${s.code} ${s.title}`}
                       </option>
                     ))}
                   </select>

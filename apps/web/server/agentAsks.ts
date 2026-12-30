@@ -22,11 +22,11 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runAgentAskPendingCommand, type AgentAskPendingItem } from "../../../src/commands/agentAsk.ts";
 import { resolveReadyWorkspace } from "../../../src/cli/workspace.ts";
-import { OperatorError, type CardAnswerInput, type DecisionCard, type OperatorSource } from "../src/contract/operator.ts";
+import { ASK_CARD_PREFIX, OperatorError, type CardAnswerInput, type DecisionCard, type OperatorSource } from "../src/contract/operator.ts";
 import type { LoopApiLike } from "./loopSource.ts";
 
-/** Card ids for Asks start with this, so they can never collide with a loop card. */
-export const ASK_CARD_PREFIX = "agentask:";
+/** Card ids for Asks start with this, so they can never collide with a loop card (one constant, shared with the app). */
+export { ASK_CARD_PREFIX };
 export const ASK_WINDOW_DAYS_ENV = "ARCADIA_OPERATOR_ASK_DAYS";
 export const ASK_CARDS_OFF_ENV = "ARCADIA_OPERATOR_ASKS";
 const DEFAULT_WINDOW_DAYS = 30;
