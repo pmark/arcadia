@@ -32,6 +32,7 @@ export interface HarnessLaunchContext {
   allowTools: string[];
   /** Services and programs the project's plugins connect its workers to (plugins.ts). Only the tools they name skip asking. */
   connections?: readonly PluginConnection[];
+  scheduled?: boolean;
   /** The session to start (a fresh id the launcher picked) or resume; null when the harness names its own. */
   session: { id: string; resume: boolean } | null;
   /** The project wants auto mode: routine steps approved without a card (permit.ts workerAutoMode). */

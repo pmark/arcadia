@@ -559,6 +559,20 @@ export const ROUTES = {
       return s.velocity(p(pr, "slug"));
     }
   },
+  scheduledWork: {
+    method: "GET", path: "/scheduled",
+    call: (s) => {
+      if (!s.scheduledWork) throw new OperatorError("unavailable", "Scheduled work needs a connected host.");
+      return s.scheduledWork();
+    }
+  },
+  stopSchedule: {
+    method: "POST", path: "/projects/:slug/scheduled/:id/stop",
+    call: (s, pr) => {
+      if (!s.stopSchedule) throw new OperatorError("unavailable", "Scheduled work needs a connected host.");
+      return s.stopSchedule(p(pr, "slug"), p(pr, "id")).then(() => ({ stopped: true }));
+    }
+  },
   releases: {
     method: "GET",
     path: "/releases",

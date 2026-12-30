@@ -12,7 +12,7 @@ import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { claudeHarness, codexHarness, HARNESSES, harnessById, resolveHarness, type HarnessAdapter } from "../src/loop/harness/index.js";
 import { BROWSER_FILE, CODEX_MIN_VERSION, codexVersionAtLeast, guardHookPath, inlineToml, isolatedBrowserOverrides, managedHooksOnly } from "../src/loop/harness/codex.js";
-import { DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY } from "../src/loop/harness/policy.js";
+import { DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY, SCHEDULED_WORKER_READS } from "../src/loop/harness/policy.js";
 import { notesDirOf } from "../src/loop/notes.js";
 import { asksDirOf, PERMIT_TOOL } from "../src/loop/permit.js";
 import { LoopApi } from "../src/loop/api.js";
@@ -140,6 +140,18 @@ describe.each(HARNESSES.map((harness) => [harness.id, harness] as const))("harne
     expect(effective(off.argv, quiet).asksDir).toBeNull();
     // The deploy guard holds with nobody to ask.
     for (const rule of DEFAULT_WORKER_ASK) expect([...effective(off.argv, quiet).ask, ...effective(off.argv, quiet).deny]).toContain(rule);
+  });
+
+  it("gives scheduled runs only the read allow list, even with task extras and auto mode", () => {
+    const runDir = tempDir();
+    const launch = harness.launch({ ...context(runDir, gitRepo()), scheduled: true, autoMode: true });
+    expect(launch.guard).toBe(true);
+    expect(launch.asks).toBe(true);
+    const seen = effective(launch.argv, runDir);
+    expect(seen.allow).toEqual(SCHEDULED_WORKER_READS);
+    expect(seen.allow).not.toContain("WebFetch");
+    for (const rule of DEFAULT_WORKER_ASK) expect([...seen.ask, ...seen.deny]).toContain(rule);
+    expect(launch.argv).not.toContain("auto");
   });
 
   it("wires the operator's notes, and drops them when notes are off", () => {
@@ -385,6 +397,15 @@ describe("Claude Code adapter", () => {
     expect(launch.argv.slice(-2)).toEqual(["--session-id", SESSION]);
     expect(launch.argv).toContain("--permission-prompt-tool");
     expect(launch.argv).toContain("--settings");
+  });
+
+  it("keeps scheduled Claude runs out of acceptEdits and isolates ambient settings and MCP servers", () => {
+    const { argv } = claudeHarness.launch({ ...context(tempDir(), gitRepo()), scheduled: true });
+    expect(argv[argv.indexOf("--permission-mode") + 1]).toBe("default");
+    const sources = argv.indexOf("--setting-sources");
+    expect(sources).toBeGreaterThan(0);
+    expect(argv[sources + 1]).toBe("");
+    expect(argv).toContain("--strict-mcp-config");
   });
 });
 

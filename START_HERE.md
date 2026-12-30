@@ -96,6 +96,16 @@ up when you need it.
   are stuck, the tile, `arcadia loop status` and the tick log list what holds
   them up, starting with the blocker that holds the most tasks. A task waiting
   for two things counts once toward each.
+- **Scheduling work.** In any Project's conversation, say “Every Monday,
+  check the App Store listing” or “Remind me Friday.” Rowan reads back the
+  first time in the Project's time zone. Add “at 4 PM” for a different time
+  from the 9 AM default. Without a time, put a comma after the schedule,
+  as in “Daily, check the builds.” Messages like “Every Monday we meet”
+  and “Remind me what we decided” go to Rowan as regular conversation.
+  Projects › Scheduled work lists the next time and
+  last result for every Project. Stop cancels future runs. A scheduled job
+  can search the web by itself, and asks before it opens a page. The loop must be
+  enabled for a due job to run.
 - **Changing triage.** In the Operator app, open Projects › Settings ›
   Triage. It is on by default and sorts open work by importance first. Save it
   off to sort by how many steps each item unblocks first. The next read uses
