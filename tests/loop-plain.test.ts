@@ -403,7 +403,7 @@ describe("plain-language asks", () => {
         "rg --pre=/tmp/evil x", "rg --pre /tmp/evil x", "rg --pre-glob '*' x", "rg -z x", "git grep -O/tmp/evil x", "git grep --open-files-in-pager=vim x",
         "git diff --output=/tmp/x", "git log --output=out.txt", "git diff --ext-diff", "git show --textconv HEAD", "sort -o /etc/hosts x", "sort -o out.txt x",
         "sort --compress-program=evil x", "uniq a b", "tree -o out.txt", "find . -exec rm {} ;", "find . -delete", "find . -fprint /tmp/x", "find . -execdir sh ;",
-        "sed -i s/a/b/ f", "sed s/a/b/ f", "sed -n 'w /tmp/x' f", "sed -n '1e id' f", "awk '{print}' x", "less x", "git rebase --exec=evil origin/main", "git fetch --upload-pack=evil"
+        "sed -i s/a/b/ f", "sed s/a/b/ f", "sed -n 'w /tmp/x' f", "sed -n '1e id' f", "awk '{print > \"y\"}' x", "less x", "git rebase --exec=evil origin/main", "git fetch --upload-pack=evil"
       ]) unknown(command);
       for (const command of ["rg -n -t ts foo src", "rg -n '/api/' src", "head -n 5 x", "git log --oneline -5", "git diff --stat origin/main"]) {
         expect(bash(command, wt).tier, command).toBe("routine");
@@ -1117,6 +1117,7 @@ describe("plain-language asks", () => {
         "env npm_config_cache=/tmp/npm-cache npm pack --dry-run --json --ignore-scripts", "uname -s", "arch", "gh api /repos/pmark/arcadia/actions/jobs/161409262283/logs",
         // Look-ups and notes that raised cards or were turned down on December 28.
         "git log --full-history -m --oneline HEAD..origin/main -- src", "rg -n x src -g '*.ts*' | cut -c1-210", "jq -r '.scripts' package.json", "arcadia workspace resolve",
+        "awk 'NR > 1 && /^---$/ {print; exit} {print}' src/main.ts", "awk 'NR==1 {print;next} /^---$/ {print;exit} {print}' src/main.ts", "awk 'NR==1 || f {print} /^---$/{if(f)exit;f=1}' src/main.ts",
         "rg -n 'a|b' src/ma* | tail -65", "rg -l x src/*.ts notes.t*", "ls src/m*", "wc -l src/*.ts", "git ls-remote --heads origin main", "test -x src/main.ts", "mise which node; mise which pnpm", "ls src | cut -c 1,5-9",
         "git remote get-url origin", "rg -n x src --glob '*.{ts,tsx}'", "rg -n x src/main.ts | cut -c 1-190 | head -24", "gh issue list --repo pmark/arcadia --state all --search 'Chromium system dependencies' --limit 10",
         "test -d src && test -s src/main.ts", "test -s /tmp/pr-body.md", "ps -axo pid,ppid,state,etime,%cpu,comm | rg 'node|pnpm' | tail -9", "git diff --name-only --diff-filter=U", "git log --oneline --all --grep='#3882' -4",
@@ -1152,6 +1153,7 @@ describe("plain-language asks", () => {
         "arcadia loop releases check", "arcadia loop releases watch arcadia --clear", "arcadia loop releases import arcadia", "arcadia loop releases --state-dir /x",
         "env npm_config_cache=/Users/op/x npm test", "npm_config_cache=/tmp/../etc npm test", "npm_config_registry=http://x npm test", "env npm test", "date -Iseconds 01010101",
         // A pattern the shell fills in: with a key, a link out, a hidden file or an option among its names, or from a folder that isn't known.
+        "awk '{print}' star/credentials.json", "awk '{print}' /etc/hosts", "awk '{print}'", "awk -f src/main.ts src/main.ts", "awk '{print > f}' src/main.ts", "awk '{f=1; print > f}' src/main.ts", "awk '{print | f}' src/main.ts", `awk '{system("id")}' src/main.ts`, `awk '{print > "x"}' src/main.ts`, "awk '{getline}' src/main.ts", "awk '{getline f}' src/main.ts", "awk '{print ENVIRON[1]}' src/main.ts", "awk 'getline {print}' src/main.ts", "awk '{print}' f=1 src/main.ts", "awk '{print}' src/main.ts -v", "awk '{print}' ~/x",
         "jq . star/credentials.json", "jq . /etc/hosts", "jq env package.json", "jq -f src/main.ts package.json", "rg x star -g '*.ts*'", "rg x star -g '*.p*'", "arcadia workspace resolve /x", "arcadia workspace use x",
         "rg x star/*", "cat star/c*", "cat star/l*", "cat dots/*", "cat dash/*", "ls *", "cd src && rg x ma*", "cat src/../ma*", "cat /etc/ho*", "cat ~/x*", "cat src/nothing*", "cat 'src/'ma*", "cat */main.ts", "cp src/ma* src/copied", "node src/ma*", "rm src/ma*",
         "git ls-remote https://github.com/x/y", "git ls-remote", "git ls-remote --upload-pack=x origin", "mise install node", "ps -axo pid,", "test -x /usr/bin/x",
