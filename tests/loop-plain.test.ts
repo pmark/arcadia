@@ -1245,6 +1245,12 @@ describe("plain-language asks", () => {
       expect(tool("list_pull_request_review_threads", { repo_full_name: "someone/else", pr_number: 3967 })).not.toBe("routine");
       expect(splitCommand("echo 'it'\\''s'")).toEqual([["echo", "it's"]]);
       expect(splitCommand("echo it\\'s")).toBeNull();
+      // A quote mark in a comment opens nothing for the shell, so the line after it runs.
+      for (const hidden of ["cat src/main.ts #'\nrm -rf src #'", "awk 'NR==1' src/main.ts #'\nprintf x > src/main.ts #'", "git status;#\"\nrm -rf src #\"", "#'\nrm -rf src #'"]) {
+        expect(splitCommand(hidden), hidden).toBeNull();
+        expect(bash(hidden, wt).tier, hidden).not.toBe("routine");
+      }
+      expect(splitCommand("echo a#b '#c'")).toEqual([["echo", "a#b", "#c"]]);
       expect(tool("fetch_file", { repository_full_name: "pmark/arcadia", path: "README.md" })).toBe("routine");
       expect(tool("fetch_file", { repository_full_name: "pmark/arcadia", path: "docs/loop.md", ref: "main" })).toBe("routine");
       expect(tool("fetch_file", { repository_full_name: "pmark/other", path: "README.md" })).not.toBe("routine");

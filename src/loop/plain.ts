@@ -1370,6 +1370,8 @@ export function splitCommand(command: string, joins?: string[], root: string | n
       else word += char;
       continue;
     }
+    // A "#" that starts a word begins a comment, where a quote mark is only text: reading it as a quote would hide the lines after it.
+    if (char === "#" && word === "" && !quoted) return null;
     if (char === "'" || char === '"') {
       quote = char;
       quoted = true;
