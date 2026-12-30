@@ -10,6 +10,7 @@
 import { activeTasks, recentTasks, triesOf } from "../src/design/activeTasks.ts";
 import { cardSelectionRevision } from "../../../src/loop/cards.ts";
 import { troublesOf } from "../../../src/loop/trouble.ts";
+import type { ScheduledWork } from "../../../src/loop/recurring.ts";
 import { calculatePriority } from "./priority.ts";
 import type { HostWorkPriority } from "../../../src/loop/workStatus.ts";
 import { activityHistory } from "../src/design/activityHistory.ts";
@@ -188,6 +189,9 @@ export interface LoopApiLike {
   removeStandingAllow?(id: string): boolean;
   /** The settings every project shares (src/loop/api.ts). Optional, so an older loop still serves the rest. */
   portfolioSettings?(): PortfolioSettings & { autopilot?: unknown };
+  scheduledWork?(): ScheduledWork[];
+  stopSchedule?(slug: string, id: string): void;
+  captureSchedule?(slug: string, requestId: string, words: string, clarification?: string): string | null;
   updatePortfolioSettings?(patch: PortfolioSettingsPatch): PortfolioSettings & { autopilot?: unknown };
   /** The Arcadia Way report `arcadia way` prints (src/loop/way.ts). Optional, so an older loop still serves the rest. */
   wayStatus?(): WayStatus;
@@ -712,6 +716,9 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         Promise.resolve().then(() => guard(() => api.changeFocusInterruption!(change))),
     } : {}),
     workPriority,
+    ...(api.scheduledWork ? { scheduledWork: async () => guard(() => api.scheduledWork!()) } : {}),
+    ...(api.stopSchedule ? { stopSchedule: async (slug: string, id: string) => guard(() => api.stopSchedule!(slug, id)) } : {}),
+    ...(api.captureSchedule ? { captureSchedule: (slug: string, id: string, words: string, clarification?: string) => api.captureSchedule!(slug, id, words, clarification) } : {}),
     ...(api.focusChoice && api.setFocusChoice ? {
       setFocusChoice: (id: string | null) => Promise.resolve().then(async () => {
         if (id === null) return guard(() => api.setFocusChoice!(null));

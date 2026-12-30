@@ -68,7 +68,7 @@ export interface PrFlowApiLike {
   /** Whether the worker that opened a draft is still on it; absent: unknown. */
   prDraftAuthor?(slug: string, pr: { headRef: string }): DraftAuthor;
   /** Why it waits for the operator because of what it leaves out (src/loop/notBuilt.ts). */
-  prGapHolds?(slug: string, pr: { url: string; headRef: string }): string[];
+  prGapHolds?(slug: string, pr: { url: string; headRef: string }, listed?: readonly string[]): string[];
   launchPrFix(slug: string, pr: FlowPr, deps: never, by?: "loop" | "operator"): Promise<{ taskId: string; persona: string }>;
 }
 
@@ -386,9 +386,9 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       );
     }
 
-    const holdsOf = (slug: string | null | undefined, pr: FlowPr) => [
+    const holdsOf = (slug: string | null | undefined, pr: FlowPr, files: PrFile[] | null | undefined) => [
       ...(fromFork(pr) ? [FORK_HOLD] : []),
-      ...((slug && opts.api.prGapHolds?.(slug, pr)) || []),
+      ...((slug && opts.api.prGapHolds?.(slug, pr, files?.flatMap((file) => file.addsOpenGaps ?? []))) || []),
       ...(ledger.leftDrafts?.includes(prKey(pr)) ? [LEFT_DRAFT_HOLD] : []),
       ...(pr.partial ?? []).map((line) => `it may leave out part of what you asked for: “${line}”`)
     ];
@@ -408,7 +408,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
         if (files) filesAhead.set(head, files);
       }
       // Files that couldn't be read say nothing yet, unlike at the merge.
-      if (operatorMergeReason(filesAhead.get(head) ?? [], pr.labels, pr.headRef, holdsOf(slug, pr))) pr.forOperator = true;
+      if (operatorMergeReason(filesAhead.get(head) ?? [], pr.labels, pr.headRef, holdsOf(slug, pr, filesAhead.get(head)))) pr.forOperator = true;
     }
     const heads = new Set(prs.map((pr) => `${prKey(pr)}@${pr.headSha}`));
     for (const head of filesAhead.keys()) if (!heads.has(head)) filesAhead.delete(head);
@@ -440,7 +440,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
           }
         }
         const owned = slugOf.get(prKey(pr));
-        const holds = holdsOf(owned, pr);
+        const holds = holdsOf(owned, pr, files);
         const reason = operatorMergeReason(files, pr.labels, pr.headRef, holds);
         const failed = autoMergeFailures.get(once) ?? 0;
         // Arcadia merges only where it knows the Project; anything else stays the operator's.

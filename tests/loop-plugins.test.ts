@@ -287,6 +287,19 @@ describe("connections reach workers through each harness, and ask", () => {
     expect(argv.filter((arg) => arg === "--mcp-config")).toHaveLength(1);
   });
 
+  it.each([claudeHarness, codexHarness])("a scheduled $id run gets no connections", (harness) => {
+    const h = host(SET);
+    const context = launchContext(h);
+    const given = (scheduled: boolean) => {
+      const runDir = tempDir();
+      const { argv } = harness.launch({ ...context, runDir, scheduled });
+      const files = readdirSync(runDir, { withFileTypes: true }).filter((item) => item.isFile()).map((item) => readFileSync(path.join(runDir, item.name), "utf8"));
+      return [...argv, ...files].join("\n").includes("client_ways");
+    };
+    expect(given(false)).toBe(true);
+    expect(given(true)).toBe(false);
+  });
+
   it("Claude Code still gets them with asking turned off, where unlisted tools are refused", () => {
     const context = launchContext(host(SET));
     const { argv } = claudeHarness.launch({ ...context, env: { ...context.env, ARCADIA_WORKER_ASKS: "0" } });
@@ -432,6 +445,22 @@ describe("when this host's files are in trouble", () => {
     turnOffPlugin(h, "client-ways");
     await start();
     expect(given).toEqual([["WebSearch"], []]);
+  });
+
+  it("a scheduled run's brief keeps the plugin's rules and names no connection", async () => {
+    let now = new Date("2026-12-28T16:00:00Z");
+    const dir = tempDir();
+    const api = new LoopApi(dir, { ARCADIA_LOOP: "1", ...SET }, () => now);
+    api.setEnabled(true);
+    api.registerProject({ slug: "shop", title: "Shop", repoPath: dir });
+    turnedOn({ stateDir: api.store.stateDir, env: SET, builtIn: null }, connected());
+    api.captureSchedule("shop", "1", "Every Monday, check the App Store listing");
+    now = new Date("2026-12-28T18:00:00Z");
+    const launcher = new FakeLauncher();
+    await api.tick({ launcher, provider: "claude", spendCheck: () => ({ ok: true as const }), quietNow: () => false });
+    expect(launcher.started).toHaveLength(1);
+    expect(launcher.started[0].brief).toContain("Write dates as day, month, year.");
+    expect(launcher.started[0].brief).not.toContain("connects you to");
   });
 
   it("emoji and other scripts are ordinary text", () => {

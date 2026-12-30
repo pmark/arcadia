@@ -214,6 +214,7 @@ describe("links to Settings from other screens", () => {
   it("Projects links to the shared settings", async () => {
     await draw(createFixtureSource(), "#/projects");
     expect(document.querySelector<HTMLAnchorElement>("a.settings-home")?.getAttribute("href")).toBe("#/settings");
+    expect(document.querySelector<HTMLAnchorElement>('a[href="#/scheduled"]')?.textContent?.trim()).toBe("Scheduled work");
   });
 
   it("a project's Settings links up to the shared settings, and its push row to the channels", async () => {

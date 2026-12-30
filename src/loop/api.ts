@@ -11,6 +11,7 @@ import { changeDailyGoal, dailyGoal, type DailyGoal, type DailyGoalChange } from
 import { fitDay, fitStepOf, movedWhy, tomorrowStart, type DayFitChange, type DayFitRecord, type DayFitView, type FitAsk } from "./dayFit.js";
 import { digestBackends } from "./notify.js";
 import { changeOffDuty, offDutyCoverage, offDutyView, type OffDutyChange, type OffDutyCoverage, type OffDutyView } from "./offDuty.js";
+import { saveSchedule, scheduledWork, stopSchedule, type ScheduledWork } from "./recurring.js";
 import { addEntry, checkRecord, checkReturn, checkTarget, parkWhy, removeEntries, sideWorkView, type SideEntry, type SideWork, type SideWorkChange, type SideWorkView } from "./sideWork.js";
 import { randomUUID } from "node:crypto";
 import type { FocusInterruptionChange, FocusRecap, FocusRequest, FocusSubject } from "./focusFirewall.js";
@@ -1989,7 +1990,25 @@ export class LoopApi {
     return runTick(this.workerDeps(deps));
   }
 
-  /** Polls running workers and settles merges; starts nothing, so it runs whatever the switches say. Null while a tick holds the lock. */
+  captureSchedule(slug: string, requestId: string, words: string, clarification?: string): string | null {
+    return saveSchedule(this.store, slug, requestId, words, this.clock(), clarification);
+  }
+
+  scheduledWork(): ScheduledWork[] {
+    return this.store.listProjectSlugs().flatMap((slug) => {
+      try {
+        return scheduledWork(this.store.requireProject(slug));
+      } catch {
+        return []; // One unreadable Project doesn't hide the others' schedules.
+      }
+    });
+  }
+
+  stopSchedule(slug: string, id: string): void {
+    stopSchedule(this.store, slug, id, this.clock());
+  }
+
+  /** Polls running workers and settles merges with either switch state; admits due schedules only with the loop on. */
   pollWorkers(deps: Omit<TickDeps, "store" | "env" | "now">): Promise<ProjectTickReport[] | null> {
     return pollWorkers(this.workerDeps(deps));
   }
@@ -2684,8 +2703,8 @@ export class LoopApi {
   }
 
   /** Why this pull request waits for the operator's merge because of what it leaves out. */
-  prGapHolds(slug: string, pr: { url: string; headRef: string }): string[] {
-    return prGapHolds(this.store.readProject(slug), pr);
+  prGapHolds(slug: string, pr: { url: string; headRef: string }, listed?: readonly string[]): string[] {
+    return prGapHolds(this.store.readProject(slug), pr, listed);
   }
 
   /** Whether the worker that opened a draft is still on it. */

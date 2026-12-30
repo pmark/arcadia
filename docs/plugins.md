@@ -101,6 +101,8 @@ bakery-client/
 - While a connection is on for a Project, Claude Code workers there run without
   Claude Code's own auto approval, because it would approve the connection's
   tools unasked. Arcadia's auto mode still answers routine requests.
+- Scheduled work follows a plugin's rules and skills but gets none of its
+  connections: it only reads, and nobody is watching it.
 
 Hidden characters in its rules, skills and settings are refused, so what you read
 is all there is. Its other files are listed by name and not checked. A folder may

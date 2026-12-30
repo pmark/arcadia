@@ -190,6 +190,7 @@ export class CliWorkerLauncher implements WorkerLauncher {
 
   async start(request: WorkerStartRequest): Promise<WorkerHandle> {
     const resume = request.resume;
+    if (request.task.scheduleId && this.options.command) throw new Error("Scheduled work needs a worker harness with Arcadia's approval guard.");
     if (resume && this.options.command) throw new Error("This host runs a custom worker command, which can't resume a session.");
     const base = this.options.env ?? process.env;
     // A resumed session stays on the harness that ran it; a fresh worker runs on the one asked for.
@@ -257,6 +258,7 @@ export class CliWorkerLauncher implements WorkerLauncher {
         cwd,
         allowTools: cleanAllowTools(from && !plugins.some((plugin) => plugin.id === from) ? [] : request.task.allowTools),
         connections: pluginHost ? connectionsFor(pluginHost, plugins) : [],
+        scheduled: !!request.task.scheduleId,
         session: sessionId ? { id: sessionId, resume: !!resume } : null,
         autoMode: workerAutoMode(request.project.settings, base),
         deadline,

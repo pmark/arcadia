@@ -127,7 +127,7 @@ type Attempt = LoopTask["attempts"][number];
 export function endedAttempts(project: Pick<LoopProject, "plans" | "tasks">): { task: LoopTask; attempt: Attempt }[] {
   const plans = new Set(project.plans.filter((p) => p.source?.kind === "conversation" || p.source?.kind === "board").map((p) => p.id));
   return project.tasks
-    .filter((t) => plans.has(t.planId))
+    .filter((t) => plans.has(t.planId) && !t.scheduleId)
     .flatMap((task) => task.attempts.filter((a) => a.endedAt !== null).map((attempt) => ({ task, attempt })))
     .sort((a, b) => (a.attempt.endedAt ?? "").localeCompare(b.attempt.endedAt ?? ""));
 }

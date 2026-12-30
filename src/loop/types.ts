@@ -296,6 +296,7 @@ export interface StepMessage {
 
 export interface LoopTask {
   id: string;
+  scheduleId?: string;
   planId: string;
   title: string;
   /** Observable acceptance criteria. A task with none is never started. */
@@ -641,6 +642,7 @@ export interface LoopProject {
   proposals: LoopProposal[];
   plans: LoopPlan[];
   tasks: LoopTask[];
+  schedules?: import("./recurring.js").Schedule[];
   /** ISO dates (YYYY-MM-DD) → worker and investigation starts that day. */
   startsByDay: Record<string, number>;
   /** Completed read-only investigations, keyed by outage, saved with the daily start count. */
