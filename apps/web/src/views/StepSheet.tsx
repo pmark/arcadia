@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { HelpOverTime } from "../components/HelpOverTime.tsx";
-import { StepAdvice } from "../components/StepAdvice.tsx";
+import { actionText, StepAdvice, StepDestination } from "../components/StepAdvice.tsx";
+import { instructionMinutes } from "../../../../src/loop/instructions.ts";
 import type { Board, BoardInstruction, BoardStep, Brand, DecisionCard, OperatorSource, Persona, Portfolio, StepPatch } from "../contract/operator.ts";
 import { useOverHttp, useWrite } from "../client/data.tsx";
 import { backTarget, useTrail } from "../client/back.ts";
@@ -303,7 +304,7 @@ function Ended({ step, mark, onClose, disabled }: { step: BoardStep; mark: MarkS
           <summary>What it asked</summary>
           <ol>
             {step.instructions.map((line, i) => (
-              <li key={i}>{line.text}</li>
+              <li key={i}>{actionText(line)} <StepDestination line={line} /></li>
             ))}
           </ol>
         </details>
@@ -339,6 +340,7 @@ function Instructions({ step, board, ask, canAsk, mark, inline, disabled }: { st
   const { run, busy: saving, error } = useWrite();
   const busy = saving || !!disabled;
   const lines = step.instructions ?? [];
+  const subtotal = !step.minutes && step.planTask ? instructionMinutes(lines) : undefined;
   // Ticks follow the board until this sheet saves; then its own saved answer stays in charge (see ticks.ts).
   const serverTicks = JSON.stringify([step.checked ?? [], step.checkedAt ?? null]);
   const [ticks, setTicks] = useState<Ticks>(() => ticksFromBoard(null, step.checked ?? [], step.checkedAt));
@@ -393,6 +395,7 @@ function Instructions({ step, board, ask, canAsk, mark, inline, disabled }: { st
         <p className="t-small" style={{ margin: 0 }}>
           {`Owner: you${step.planTask ? ", in its plan" : ""} · `}
           {step.minutes && (lines.length > 1 || !lines[0]?.minutes || allDone) ? `About ${step.minutes} min · ` : ""}
+          {subtotal ? `${subtotal} min for timed parts · ` : ""}
           {allDone ? `All ${lines.length} done.` : `Part ${current + 1} of ${lines.length}`}
           <span className="sr-only">. Your ticks are saved, so you can stop and come back.</span>
         </p>
@@ -544,16 +547,21 @@ function Instruction({
   onToggle: () => void;
 }) {
   // One step at a time: the current one is featured with its own "Done" button; later ones wait, attenuated;
-  // finished ones fold to a ticked line (their copy and link stay one tap away on the tick).
+  // Finished parts keep their destination without offering the action again.
   const state = checked ? "done" : current ? "current" : "later";
-  // Later parts show only their number: one instruction at a time, the rest wait their turn.
+  // Keep later instructions folded. Their destinations are available on request.
   if (state === "later")
     return (
       <li className="instruction" data-state="later">
         <button type="button" className="tick" role="checkbox" aria-checked={false} disabled={busy} onClick={onToggle} aria-label={`Part ${index + 1}: not done`}>
           <span aria-hidden="true">{index + 1}</span>
         </button>
-        <p className="instruction-text t-small muted">Part {index + 1}, later</p>
+        {line.link ? (
+          <details className="record">
+            <summary>Part {index + 1}, later</summary>
+            <StepDestination line={line} />
+          </details>
+        ) : <p className="instruction-text t-small muted">Part {index + 1}, later</p>}
       </li>
     );
   return (
@@ -569,10 +577,10 @@ function Instruction({
       </button>
       <div className="instruction-body stack" style={{ gap: "var(--space-gap-tight)" }}>
         <p className="instruction-text">
-          {line.text}
+          {actionText(line)}
           {line.minutes ? <span className="t-small"> (about {line.minutes} min)</span> : null}
         </p>
-        {current && <StepAdvice line={line} />}
+        {current ? <StepAdvice line={line} /> : <StepDestination line={line} />}
         {!checked && line.materials?.length ? <p className="t-small instruction-materials">You'll need: {line.materials.join(", ")}</p> : null}
         {!checked && line.command && <CopyBlock text={line.command} label={`part ${index + 1} command`} />}
         {!checked && line.check && <p className="t-small">It worked if: {line.check}</p>}

@@ -50,7 +50,7 @@ import { briefSince, composeBrief } from "../design/brief.ts";
 import { projectHealth } from "../design/status.ts";
 import { needsYouNow } from "../design/attention.ts";
 import { bringBack, followWait, letGo, park, planPark, planWaiting, wakeParked, type ParkFacts } from "../../../../src/loop/backBurner.ts";
-import { keepMessages, missingDetails, nextCheckedAt, prepareInstruction, ticksAfterRewrite } from "../../../../src/loop/instructions.ts";
+import { keepMessages, missingAction, missingDetails, nextCheckedAt, prepareInstruction, ticksAfterRewrite } from "../../../../src/loop/instructions.ts";
 import { withCards } from "../contract/conversation.ts";
 import { checkThreadKey, foldMarks, threadVerbs, withThreads, type ThreadEvent } from "../contract/threads.ts";
 import {
@@ -406,7 +406,10 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       const taskId = `${plan.id}-t${i + 1}`;
       const operator = step.owner === "operator" ? {
         owner: "operator" as const,
-        instructions: (step.instructions?.length ? step.instructions : [step.title]).map((line) => prepareInstruction(typeof line === "string" ? { text: line } : line))
+        instructions: (step.instructions?.length ? step.instructions : [step.title]).map((line, index) => {
+          const part = typeof line === "string" ? { text: line } : line;
+          return prepareInstruction(index === 0 && missingAction(part) ? { ...part, text: step.title } : part);
+        })
       } : {};
       p.tasks.push({ id: taskId, planId: plan.id, title: step.title, acceptance: step.acceptance, persona: step.persona ?? "ellis" /* the loop infers one; the fixture keeps it simple */, status: "ready", dependsOn: draft.inOrder === false || !previous ? [] : [previous], order: i + 1, attempts: [], openCardId: null, ...operator });
       previous = taskId;
@@ -667,7 +670,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         `Agents' steps (${steps.filter((t) => t.owner !== "operator").length}), your steps (${steps.filter((t) => t.owner === "operator").length}).`,
         ...steps.flatMap((task, i) => {
           if (task.owner !== "operator") return [];
-          const missing = missingDetails(task.instructions ?? [], i + 1 < steps.length, !!save.plan.steps[i].instructions?.length);
+          const missing = missingDetails(task.instructions ?? [], i + 1 < steps.length, !missingAction(save.plan.steps[i].instructions?.[0]));
           return missing.length ? [`  “${task.title}” is missing ${missing.join(", ")}.`] : [];
         }),
         `Saved at ${new Date(now()).toLocaleString("en-US", { timeZone: "America/Los_Angeles", timeZoneName: "short" })}.`,

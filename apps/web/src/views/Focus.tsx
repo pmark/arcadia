@@ -23,7 +23,8 @@ import { Route } from "../components/Route.tsx";
 import { CopyBlock } from "../components/CopyBlock.tsx";
 import { DecisionCardView } from "../components/DecisionCardView.tsx";
 import { StepSheet } from "./StepSheet.tsx";
-import { StepAdvice } from "../components/StepAdvice.tsx";
+import { actionText, StepAdvice } from "../components/StepAdvice.tsx";
+import { instructionMinutes } from "../../../../src/loop/instructions.ts";
 import { OpenStepRecord } from "./WorkingRecord.tsx";
 import { LoopSwitch } from "../components/LoopSwitch.tsx";
 import { Markdown } from "../components/Markdown.tsx";
@@ -704,8 +705,7 @@ function Stage({
             {/* With a card open, the card is the whole story: the step's own words and the worker's summary would only repeat it. */}
             {part ? (
               <>
-                {part.text !== step.title && <span>{part.text}</span>}
-                {part.minutes && !step.minutes && <span className="t-small">About {part.minutes} min for this part</span>}
+                {part.text !== step.title && <span>{actionText(part)}</span>}
                 <StepAdvice line={part} />
                 {step.frees && <span className="t-small">Frees up <strong>{step.frees}</strong></span>}
               </>
@@ -1330,7 +1330,8 @@ export function latestLine(step: BoardStep, board: Board, people: Persona[]): st
     const total = step.instructions?.length ?? 0;
     const ticked = step.checked?.length ?? 0;
     if (step.doneAt) return `Done ${ago(step.doneAt)}.`;
-    const time = step.minutes ? `About ${step.minutes} min. ` : "";
+    const subtotal = step.planTask && !step.minutes ? instructionMinutes(step.instructions ?? []) : undefined;
+    const time = step.minutes ? `About ${step.minutes} min. ` : subtotal ? `${subtotal} min for timed parts. ` : "";
     return ticked > 0 ? `${time}${ticked} of ${total} done.` : `${time}${total} ${total === 1 ? "step" : "steps"}.`;
   }
   if (step.doneAt) {

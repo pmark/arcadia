@@ -19,7 +19,7 @@
 import { bringBackPlan, parkPlan, readPlanWake } from "./planBurner.js";
 import { draftPlan, movePlan, resolveModule, setPlanStatus, type PlanDraftInput } from "./model.js";
 import { planGapLines } from "./notBuilt.js";
-import { missingDetails } from "./instructions.js";
+import { missingAction, missingDetails } from "./instructions.js";
 import type { LoopPlan, LoopProject, LoopTask } from "./types.js";
 
 /** The operator's zone: replies give every time in Pacific. */
@@ -132,13 +132,6 @@ function clearSameTitle(project: LoopProject, title: string): LoopPlan | null {
   if (ran) throw new Error(`The draft "${open.title}" has a step that already ran or was marked done ("${ran.title}"); change it in Operator, or give this plan a new title.`);
   project.tasks = project.tasks.filter((task) => task.planId !== open.id);
   return open;
-}
-
-/** A blank opening can still carry a real destination or estimate. Keep it.
- * Non-text values and malformed lists still go through normal validation. */
-function missingAction(line: unknown): boolean {
-  const action = typeof line === "object" && line !== null ? (line as { text?: unknown }).text : line;
-  return action == null || (typeof action === "string" && !action.trim());
 }
 
 /** Prepare before any step becomes due, inside the same save. Missing details

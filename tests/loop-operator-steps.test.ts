@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
-import { readBoard, writeBoard } from "../src/loop/board.js";
+import { boardFile, readBoard, writeBoard } from "../src/loop/board.js";
 import { nextReadyTask, operatorStepsDue } from "../src/loop/model.js";
 import { operatorStepCode } from "../src/loop/operatorSteps.js";
 import { summarizeTick } from "../src/loop/timer.js";
@@ -77,6 +77,17 @@ function mixedPlan(api: LoopApi) {
 }
 
 describe("operator steps in a plan", () => {
+  it.each(["{", '{"schema":"future"}'])("reports committed changes even when Focus is unreadable (%s)", async (raw) => {
+    const { api } = setup();
+    const plan = api.addPlan("ppn", { title: "Print", outcome: "Order confirmed" });
+    const task = api.addTask("ppn", { planId: plan.id, title: "Confirm", owner: "operator", instructions: ["Check order"], acceptance: ["Confirmed"] });
+    writeFileSync(boardFile(api.store.stateDir), raw);
+    expect(await api.startPlan("ppn", plan.id, null)).toMatchObject({ plan: { status: "approved" }, note: expect.stringContaining("Focus is unavailable") });
+    expect(api.markOperatorStep("ppn", task.id, true).status).toBe("done");
+    expect(() => api.markOperatorStep("ppn", task.id, false)).toThrow(/Focus is unavailable/);
+    expect(api.getProject("ppn").tasks[0].status).toBe("done");
+  });
+
   it("prepares old waiting rows once, keeps ticks and rewrites, and reads the next name live", () => {
     const { api, advance } = setup();
     const { plan, build, dns, deploy } = mixedPlan(api);

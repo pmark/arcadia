@@ -114,10 +114,11 @@ describe("Rowan's draft_plan uses loop save-plan", () => {
 
   it("prepares the operator's future part from the chat before it reaches Focus", async () => {
     const { api, draft } = setup("Save this plan");
-    const out = await draft.run({ ...PLAN, steps: PLAN.steps.replace("Open the vendor's page; Sign the terms", "Choose a format | recommend: PDF | why: The printer accepts it | minutes: 4 | link: https://print.example/form/2") });
+    const out = await draft.run({ ...PLAN, steps: PLAN.steps.replace("Open the vendor's page; Sign the terms", "Choose a format | recommend: PDF | why: The printer accepts it; layouts stay intact | minutes: 4 | link: https://print.example/form/2;print;; Sign | minutes: 1") });
     expect(out).not.toContain("is missing");
     expect(api.getProject("ppn").tasks.find((task) => task.owner === "operator")?.instructions).toEqual([
-      { text: "Choose a format", recommendation: "PDF", reason: "The printer accepts it", minutes: 4, link: "https://print.example/form/2" }
+      { text: "Choose a format", recommendation: "PDF", reason: "The printer accepts it; layouts stay intact", minutes: 4, link: "https://print.example/form/2;print" },
+      { text: "Sign", minutes: 1 }
     ]);
     expect(api.board().steps).toHaveLength(0);
   });

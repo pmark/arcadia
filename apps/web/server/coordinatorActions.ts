@@ -526,7 +526,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
           steps: {
             type: "string",
             description:
-              "One to twelve steps in order, one per line. An agent's step is \"persona | step title | criterion; criterion\" (persona: ellis, mira, iris, nadia, clara or quinn). The operator's own step is \"operator | step title | instruction; instruction\". Lead with the action or decision in plain words. Append recorded details to an instruction as ' | recommend: choice | why: reason | minutes: 3 | link: https://…'. Use the exact destination. Omit unknowns, never guess. Each step waits for the one before it."
+              "One to twelve steps in order, one per line. An agent's step is \"persona | step title | criterion; criterion\" (persona: ellis, mira, iris, nadia, clara or quinn). The operator's own step is \"operator | step title | instruction; instruction\". Lead with the action or decision in plain words. Append recorded details to an instruction as ' | recommend: choice | why: reason | minutes: 3 | link: https://…'. When adding these fields separate parts with a double semicolon (;;). Use the exact destination. Omit unknowns, never guess. Each step waits for the one before it."
           },
           leaves_out: { type: "string", description: "Anything the operator asked for that this plan won't deliver, one per line, with a count where there is one. Required whenever you narrow what they asked for; they read it before Start. Omit it when the plan delivers all of it; write \"none\" to clear what an earlier save of this draft said it leaves out." },
           sizes: {
@@ -563,7 +563,10 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
               const stepTitle = first < 0 ? "" : (second < 0 ? line.slice(first + 1) : line.slice(first + 1, second)).trim();
               const criteria = second < 0 ? "" : line.slice(second + 1);
               const lower = who.toLowerCase();
-              const items = criteria.split(";").map((c) => c.trim()).filter(Boolean);
+              // A tagged instruction can contain semicolons in advice and
+              // URLs. Separate those parts with a double semicolon.
+              const separator = lower === "operator" && /\s\|\s/.test(criteria) ? ";;" : ";";
+              const items = criteria.split(separator).map((c) => c.trim()).filter(Boolean);
               if (lower === "operator") {
                 if (!stepTitle) throw new Error(`Step ${i + 1} needs a title, as "operator | step title | instruction; instruction".`);
                 return { title: stepTitle, owner: "operator" as const, instructions: items };

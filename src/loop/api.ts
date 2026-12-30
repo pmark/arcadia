@@ -2196,10 +2196,13 @@ export class LoopApi {
    * Done lets the agent steps after it start.
    */
   markOperatorStep(slug: string, taskId: string, done: boolean): LoopTask {
+    // Undo also has to reopen its board row. Refuse before changing the task
+    // if the existing row cannot be checked.
+    if (!done && readWorkBoard(this.store.stateDir).unknown) throw new Error(FOCUS_UNAVAILABLE);
     const task = this.setOperatorTask(slug, taskId, done);
     // The board follows: a done step shows done there too.
-    this.syncOperatorSteps();
-    if (!done) this.reopenOperatorBoardStep(taskId);
+    const sync = this.syncOperatorSteps();
+    if (!done && !sync.unavailable) this.reopenOperatorBoardStep(taskId);
     return task;
   }
 
@@ -2806,8 +2809,8 @@ export class LoopApi {
       const next = nextReadyTaskIn(project, planId);
       if (!next) {
         // An operator step first in line goes on the Focus Board now, not at the next tick.
-        this.syncOperatorSteps();
-        return { plan, launch: null, note: nothingToStart(project, planId) };
+        const sync = this.syncOperatorSteps();
+        return { plan, launch: null, note: sync.unavailable ? `Approved. ${FOCUS_UNAVAILABLE}` : nothingToStart(project, planId) };
       }
       if (!deps) return { plan, launch: null, note: "Approved. Launching is off on this host, so the loop starts its steps when it is on." };
       const full = this.workerDeps(deps);

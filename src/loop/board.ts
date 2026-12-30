@@ -18,7 +18,7 @@ import { goalMet, type StoreRelease } from "./appStore.js";
 import path from "node:path";
 import { addPlan, addTask, isPersona, requireTask } from "./model.js";
 import { inferPersona } from "./personas.js";
-import { instructionMinutes, keepMessages, MAX_INSTRUCTIONS, nextCheckedAt, parseStepInstructions, ticksAfterRewrite } from "./instructions.js";
+import { instructionMinutes, keepMessages, MAX_INSTRUCTIONS, nextCheckedAt, parseStepInstructions, ticksAfterRewrite, totalInstructionMinutes } from "./instructions.js";
 import { cleanAllowTools } from "./workers.js";
 import { readPriorJsonForReplacement, withFileLock, writeJsonAtomic } from "./store.js";
 import { cardTaskReady, trackBoardWaitContinuity } from "./waitContinuity.js";
@@ -180,7 +180,9 @@ export function reviseStep(step: BoardStep, input: { title?: string; detail?: st
     step.checked = ticksAfterRewrite(earlier.instructions, instructions, step.checked ?? []);
     step.checkedAt = nextCheckedAt(step, now);
     step.instructions = instructions;
-    if (step.planTask) step.minutes = instructionMinutes(instructions);
+    if (step.planTask && (step.minutes === undefined || step.minutes === instructionMinutes(earlier.instructions))) {
+      step.minutes = totalInstructionMinutes(instructions);
+    }
     followWait(step, earlier, now.toISOString());
   }
   return step;

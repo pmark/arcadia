@@ -10,7 +10,7 @@
  */
 import type { BoardFile, BoardStep } from "./board.js";
 import { updateWorkBoard } from "./workInputs.js";
-import { instructionMinutes, prepareInstruction } from "./instructions.js";
+import { instructionMinutes, prepareInstruction, totalInstructionMinutes } from "./instructions.js";
 import { isSettled, operatorStepsDue } from "./model.js";
 import type { LoopPlan, LoopProject, LoopTask } from "./types.js";
 
@@ -25,7 +25,7 @@ export function operatorStepCode(taskId: string): string {
 /** The board step for one operator step whose turn came. */
 export function operatorBoardStep(project: LoopProject, plan: LoopPlan, task: LoopTask): BoardStep {
   const instructions = task.instructions?.length ? task.instructions.map(prepareInstruction) : [{ text: task.title }];
-  const minutes = instructionMinutes(instructions);
+  const minutes = totalInstructionMinutes(instructions);
   const step: BoardStep = {
     code: operatorStepCode(task.id),
     project: project.slug,
@@ -41,6 +41,7 @@ export function operatorBoardStep(project: LoopProject, plan: LoopPlan, task: Lo
 }
 
 export interface OperatorSync {
+  unavailable?: boolean;
   prepared: string[];
   /** Board codes added because their turn came. */
   added: string[];
@@ -74,9 +75,8 @@ export function applyOperatorSteps(
             const prepared = prepareInstruction(line);
             return existing.revisions?.length ? { ...prepared, text: line.text } : prepared;
           });
-          const partial = before.reduce((sum, part) => sum + (part.minutes ?? 0), 0);
-          if (existing.minutes === undefined || (!existing.revisions?.length && existing.minutes === partial)) {
-            existing.minutes = instructionMinutes(existing.instructions);
+          if (existing.minutes === undefined || (!existing.revisions?.length && existing.minutes === instructionMinutes(before))) {
+            existing.minutes = totalInstructionMinutes(existing.instructions);
           }
         }
         existing.preparedAt = at;
@@ -107,10 +107,10 @@ export function applyOperatorSteps(
 /** Reads the board, applies the sync and writes it back only when something changed. */
 export function syncOperatorSteps(stateDir: string, projects: LoopProject[], now: Date): OperatorSync {
   // A concurrent edit must be read under the same lock as the backfill.
-  return updateWorkBoard(stateDir, now, () => new Set(), (board, excluded, reserved) => {
+  return updateWorkBoard<OperatorSync>(stateDir, now, () => new Set(), (board, excluded, reserved) => {
     const result = applyOperatorSteps(board, projects.filter((project) => !excluded.has(project.slug)), now, reserved);
     return { changed: !!(result.added.length || result.closed.length || result.prepared.length), result };
-  });
+  }, () => ({ added: [], closed: [], prepared: [], unavailable: true }));
 }
 
 /**
@@ -147,7 +147,7 @@ export function stoppedAtYou(project: LoopProject, board: readonly BoardStep[] =
     const row = board.find((step) => step.planTask === task.id && step.project === project.slug);
     if (row && (row.parked || row.doneAt)) return [];
     const later = project.tasks.filter((other) => other.planId === plan.id && other.id !== task.id && !finished(other)).sort((a, b) => a.order - b.order);
-    const minutes = row?.minutes ?? instructionMinutes(row?.instructions ?? task.instructions ?? []);
+    const minutes = row?.minutes ?? totalInstructionMinutes(row?.instructions ?? task.instructions ?? []);
     const stop: StoppedAtYou = {
       project: project.slug, taskId: task.id, code: row?.code ?? operatorStepCode(task.id), title: row?.title ?? task.title,
       plan: { id: plan.id, title: plan.title }, waiting: { count: later.length, next: later[0]?.title ?? null }

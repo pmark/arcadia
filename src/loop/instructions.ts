@@ -11,6 +11,12 @@ export const MAX_INSTRUCTIONS = 100;
 /** The most minutes one instruction may claim: a working day. */
 const MAX_MINUTES = 480;
 
+/** A blank opening can still carry a recorded destination or estimate. */
+export function missingAction(line: unknown): boolean {
+  const action = typeof line === "object" && line !== null ? (line as { text?: unknown }).text : line;
+  return action == null || (typeof action === "string" && !action.trim());
+}
+
 /** Read the same labelled details from chat and older instructions. Never
  * infer a choice from its position or an estimate from the size of a task.
  * Unrecognised words stay in the instruction. Structured fields win. */
@@ -34,10 +40,14 @@ export function prepareInstruction(line: StepInstruction): StepInstruction {
   return out;
 }
 
-function exactLink(value: string): boolean {
-  if (value.length > 500 || !/^https:\/\/[^\s]+$/.test(value) || !URL.canParse(value)) return false;
-  const url = new URL(value);
-  return !url.username && !url.password;
+export function exactLink(value: string): URL | null {
+  if (value.length > 500 || !/^https:\/\/[^\s]+$/.test(value)) return null;
+  try {
+    const url = new URL(value);
+    return url.username || url.password ? null : url;
+  } catch {
+    return null;
+  }
 }
 
 /** Gaps in the opening part and whole-step estimate, for the save receipt. */
@@ -46,7 +56,7 @@ export function missingDetails(lines: readonly StepInstruction[], later: boolean
   if (!supplied) missing.push("what to do or decide");
   if (!lines[0]?.recommendation) missing.push("recommendation");
   if (!lines[0]?.reason) missing.push("reason");
-  if (!instructionMinutes(lines)) missing.push("minutes");
+  if (!totalInstructionMinutes(lines)) missing.push("minutes");
   if (!later) missing.push("what it frees");
   if (!lines[0]?.link || !exactLink(lines[0].link)) missing.push("exact link");
   return missing;
@@ -161,10 +171,14 @@ function sameInstruction(a: StepInstruction, b: StepInstruction): boolean {
   return norm(a) === norm(b);
 }
 
-/** Only a complete set of estimates says how long the whole step takes. */
+/** The subtotal of the parts with recorded estimates. */
 export function instructionMinutes(instructions: readonly StepInstruction[]): number | undefined {
-  if (!instructions.length || !instructions.every((line) => line.minutes && line.minutes > 0)) return undefined;
-  return instructions.reduce((sum, line) => sum + line.minutes!, 0);
+  return instructions.reduce((sum, line) => sum + (line.minutes ?? 0), 0) || undefined;
+}
+
+/** Only a complete set of estimates says how long the whole step takes. */
+export function totalInstructionMinutes(instructions: readonly StepInstruction[]): number | undefined {
+  return instructions.every((line) => line.minutes && line.minutes > 0) ? instructionMinutes(instructions) : undefined;
 }
 
 function text(value: unknown, what: string, max = 2000): string {
