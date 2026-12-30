@@ -18,7 +18,7 @@ import type { FocusInterruptionChange, FocusRecap, FocusRequest, FocusSubject } 
 import { boardStepKnown, FOCUS_UNAVAILABLE, PROJECT_UNAVAILABLE, readWorkBoard, readWorkProject, updateWorkBoard, workBoardWouldChange } from "./workInputs.js";
 import { WaitClock, type WaitMemory, type WaitTiming } from "./waitClock.js";
 import { claimedAttempt, coversExactly, helpClaimKey, HelpClaims, helpRequestKey, independentRefusal, isPreparingStage, projectHelp, scopeRevisionOf, type HelpAuthority, type HelpClaim, type HelpProjection, type PreparingStage } from "./helpOverTime.js";
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { answerCard as answerCardInFile, answersForTask, fileOldReports, raiseCard as raiseCardInFile, type RaiseResult } from "./cards.js";
@@ -102,7 +102,7 @@ import { appStoreHistory, productionDeploys, recordPastLines, repoProblem, type 
 import { appStoreLookup, channelOf, checkReleases, publicSiteReader, readReleaseRecord, recordReleaseHealth, releaseSummary, releaseWatchesProblem, releaseWeeks, type AppLookup, type ReleaseCheckReport, type ReleaseProject, type ReleaseReaders, type ReleaseSummary, type ReleaseWatch, type ReleaseWeeks, type SiteReader } from "./releases.js";
 import { checkProductHealth, customerPageViews, readProductHealth, releaseHealthFailures } from "./productHealth.js";
 import { customerPagesProblem } from "./customerPages.js";
-import { productUsage, usageSourcesProblem, type ProductUsage } from "./productUsage.js";
+import { countingProblem, fullReportFile, productUsage, siteCounting, usageSourcesProblem, type ProductUsage } from "./productUsage.js";
 import { checkAdvice, checkOffer, queueTrial, trialUpdates } from "./productAdvice.js";
 import { checkProductRenewals, publicRenewalReader } from "./productRenewal.js";
 import { productRecoveries } from "./productRecovery.js";
@@ -1206,6 +1206,10 @@ export class LoopApi {
       const problem = usageSourcesProblem(settings.usage);
       if (problem) throw new Error(problem);
     }
+    if (settings.counting !== undefined) {
+      const problem = countingProblem(settings.counting);
+      if (problem) throw new Error(problem);
+    }
     return this.mutate(slug, (project) => {
       project.settings = { ...project.settings, ...settings };
       return project.settings;
@@ -1245,10 +1249,38 @@ export class LoopApi {
    */
   productUsage(slug: string): ProductUsage {
     const project = this.store.requireProject(slug);
-    const { releases, customerPages, usage } = project.settings;
-    const result = productUsage([{ slug, title: project.title, releases, customerPages, usage }], readProductHealth(this.store.stateDir).ratings ?? {}, this.clock())[0];
+    const { releases, customerPages, usage, counting } = project.settings;
+    const result = productUsage([{ slug, title: project.title, releases, customerPages, usage, counting }], readProductHealth(this.store.stateDir).ratings ?? {}, this.clock())[0];
     const changes = trialUpdates(this.store, slug);
     return changes.length ? { ...result, changes } : result;
+  }
+
+  /** Each live product and whether its visits are counted, checked against the daily report. Reads files only. */
+  siteCounting() {
+    const projects = this.store.listProjectSlugs().flatMap((slug) => {
+      const project = this.store.readProject(slug);
+      if (!project) return [];
+      const { releases, customerPages, usage, counting } = project.settings;
+      return [{ slug, title: project.title, releases, customerPages, usage, counting }];
+    });
+    return { products: siteCounting(projects, this.clock()) };
+  }
+
+  /** The latest full daily report a Project's daily source keeps beside its data (latest.html), as bytes; null when there is none. */
+  usageReport(slug: string): Uint8Array | null {
+    const project = this.store.requireProject(slug);
+    for (const source of project.settings.usage ?? []) {
+      const file = fullReportFile(source);
+      if (!file) continue;
+      try {
+        const bytes = readFileSync(file);
+        // A daily report is tens of kilobytes; anything far bigger isn't one.
+        return bytes.length <= 5 * 1024 * 1024 ? bytes : null;
+      } catch {
+        return null;
+      }
+    }
+    return null;
   }
 
   checkProductAdvice() {

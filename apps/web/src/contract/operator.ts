@@ -1074,7 +1074,35 @@ export type UsageMetric =
   | { state: "not-connected"; why: string; setup?: UsageSetup }
   | { state: "unavailable"; source: string; asOf: string | null; why: string };
 export type UsageKey = "visitors" | "installs" | "enquiries" | "sales" | "ratings";
-export interface ProductUsageView { slug: string; title: string; live: boolean; lines: { key: UsageKey; label: string; metric: UsageMetric }[]; changes?: string[] }
+/** Whether a live product's visits are counted; "counted" is checked against the daily report. */
+export interface CountingView {
+  choice: "counted" | "counted-elsewhere" | "not-counted" | "needs-choice";
+  /** The choice and its check, short: "Counted, checked", "Not counted", "Needs a choice". */
+  label: string;
+  /** What it rests on: where, why, or what the report shows. */
+  words: string;
+  check: "confirmed" | "absent" | "no-visits" | "unknown" | null;
+  source: string | null;
+  asOf: string | null;
+}
+/** A site's own named events over the report's last seven days (names and counts only). */
+export type UsageEvents =
+  | { state: "measured"; source: string; asOf: string; start: string; end: string; events: { name: string; value: number | null }[]; stale: string | null }
+  | { state: "not-connected" | "unavailable"; why: string };
+export interface ProductUsageView {
+  slug: string; title: string; live: boolean; lines: { key: UsageKey; label: string; metric: UsageMetric }[];
+  changes?: string[];
+  /** Absent from an older loop. */
+  counting?: CountingView;
+  events?: UsageEvents | null;
+  /** The latest full daily report the host keeps (opened at usageReportPath); null when there is none. */
+  fullReport?: { day: string | null } | null;
+}
+/** Each live product and whether it is counted (src/loop/productUsage.ts siteCounting). Sites no Project claims never appear. */
+export interface SiteCountingView { products: { slug: string; title: string; counting: CountingView }[] }
+/** The API path of a Project's latest full daily report (served sandboxed, never scripted). */
+export const USAGE_REPORT_PATH = /^\/projects\/([a-z0-9][a-z0-9-]{0,63})\/usage\/report$/;
+export const usageReportPath = (slug: string) => `${OPERATOR_API_PREFIX}/projects/${encodeURIComponent(slug)}/usage/report`;
 
 /**
  * The New project flow (mirror src/loop/newProject.ts). Folders are browsed
@@ -1689,6 +1717,10 @@ export interface OperatorSource {
   releases?(): Promise<ReleasesView>;
   /** Whether people find, use and buy a Project's live product (read-only, files only). Absent on hosts whose loop has none. */
   usage?(slug: string): Promise<ProductUsageView>;
+  /** Each live product and whether its visits are counted (read-only). Absent on hosts whose loop has none. */
+  siteCounting?(): Promise<SiteCountingView>;
+  /** A Project's latest full daily report as HTML bytes, or null. Served outside the route table (handler.ts, USAGE_REPORT_PATH). */
+  readUsageReport?(slug: string): Promise<Uint8Array | null>;
   doc(slug: string, path: string): Promise<DocBody>;
 
   /** The Focus Board, joined with the live tasks. */

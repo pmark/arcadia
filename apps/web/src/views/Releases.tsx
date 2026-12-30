@@ -13,6 +13,7 @@ import { useRead } from "../client/data.tsx";
 import { href } from "../client/router.ts";
 import { Failed, Reading, Stale } from "../components/Reading.tsx";
 import { ExtLink } from "../components/ExtLink.tsx";
+import { SiteCounting } from "./Usage.tsx";
 import { WAITS_ON_WORDS, channelWords, countWords, momentWords, releasesSentence, waitWords, waitingGroups, weekName } from "../design/releases.ts";
 
 const OFF = "This host can't show releases yet.";
@@ -35,6 +36,7 @@ export function ReleasesPage() {
           <ReleasesBody view={read.data} />
         </>
       )}
+      <SiteCounting />
     </div>
   );
 }
