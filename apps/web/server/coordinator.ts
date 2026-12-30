@@ -532,9 +532,16 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           pictures: pictures.length ? pictures.map(({ type, data, ref }) => ({ type, data, ref })) : undefined,
           awayMinutes: awayMinutes(thread, now())
         };
-        const scheduled = schedule || followsSchedule ? opts.source.captureSchedule?.(slug, followsSchedule ? original.id : said.id, followsSchedule ? originalWords! : text, followsSchedule ? text : undefined) : null;
+        let scheduled: string | null | undefined;
+        let unsaved: string | null = null;
+        try {
+          if (schedule || followsSchedule) scheduled = opts.source.captureSchedule?.(slug, followsSchedule ? original.id : said.id, followsSchedule ? originalWords! : text, followsSchedule ? text : undefined);
+        } catch (error) {
+          // The reply has already started, so a failed save is answered in it. The model isn't asked: it could say the job was saved.
+          unsaved = `the schedule wasn't saved (${error instanceof Error ? error.message : String(error)})`;
+        }
         if (scheduled) emit(res, { kind: "delta", text: scheduled });
-        const { final, failed } = scheduled ? { final: scheduled, failed: null } : await run(turn, (ev) => {
+        const { final, failed } = scheduled || unsaved ? { final: scheduled ?? "", failed: unsaved } : await run(turn, (ev) => {
           if (ev.kind === "delta") emit(res, { kind: "delta", text: ev.text });
           else if (ev.kind === "tool") emit(res, { kind: "tool", name: ev.name });
         });

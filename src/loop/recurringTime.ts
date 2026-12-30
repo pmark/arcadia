@@ -21,7 +21,8 @@ export function occurrence(day: string, time: ScheduleTime): Date {
   const format = new Intl.DateTimeFormat("en-CA", { timeZone: time.timeZone, hourCycle: "h23", hour: "2-digit", minute: "2-digit" });
   const wallOf = (ms: number) => Date.parse(`${localDay(new Date(ms), time.timeZone)}T${format.format(ms)}:00Z`);
   const guesses = [-DAY, DAY].map((delta) => wall - (wallOf(wall + delta) - (wall + delta)));
-  return new Date(Math.min(...guesses.filter((ms) => wallOf(ms) >= wall)));
+  const reached = guesses.filter((ms) => wallOf(ms) >= wall);
+  return new Date(reached.length ? Math.min(...reached) : Math.max(...guesses));
 }
 
 export function nextOccurrence(time: ScheduleTime, after: Date): string | null {

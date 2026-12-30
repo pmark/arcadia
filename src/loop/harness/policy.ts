@@ -51,8 +51,11 @@ export const DEFAULT_WORKER_ALLOW = [
   "Bash(arcadia agent-ask vision:*)"
 ];
 
-/** A schedule can delegate these reads. All other tools need an individual decision. */
-export const SCHEDULED_WORKER_READS = ["Read", "Glob", "Grep", "WebFetch", "WebSearch"];
+/**
+ * What a scheduled run may do without asking. All other tools need an individual decision. Opening a page is one of
+ * them: nobody is watching, and a page or file it read could tell it to open an address that carries local files away.
+ */
+export const SCHEDULED_WORKER_READS = ["Read", "Glob", "Grep", "WebSearch"];
 
 /** Never allowed, whatever the allow list says: no merges, no history rewrites, no Git config changes. */
 export const DEFAULT_WORKER_DENY = [

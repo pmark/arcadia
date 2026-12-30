@@ -103,7 +103,8 @@ up when you need it.
   as in “Daily, check the builds.” Messages like “Every Monday we meet”
   and “Remind me what we decided” go to Rowan as regular conversation.
   Projects › Scheduled work lists the next time and
-  last result for every Project. Stop cancels future runs. The loop must be
+  last result for every Project. Stop cancels future runs. A scheduled job
+  can search the web by itself, and asks before it opens a page. The loop must be
   enabled for a due job to run.
 - **Changing triage.** In the Operator app, open Projects › Settings ›
   Triage. It is on by default and sorts open work by importance first. Save it

@@ -149,6 +149,7 @@ describe.each(HARNESSES.map((harness) => [harness.id, harness] as const))("harne
     expect(launch.asks).toBe(true);
     const seen = effective(launch.argv, runDir);
     expect(seen.allow).toEqual(SCHEDULED_WORKER_READS);
+    expect(seen.allow).not.toContain("WebFetch");
     for (const rule of DEFAULT_WORKER_ASK) expect([...seen.ask, ...seen.deny]).toContain(rule);
     expect(launch.argv).not.toContain("auto");
   });

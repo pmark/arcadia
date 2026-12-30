@@ -1962,7 +1962,13 @@ export class LoopApi {
   }
 
   scheduledWork(): ScheduledWork[] {
-    return this.store.listProjectSlugs().flatMap((slug) => scheduledWork(this.store.requireProject(slug)));
+    return this.store.listProjectSlugs().flatMap((slug) => {
+      try {
+        return scheduledWork(this.store.requireProject(slug));
+      } catch {
+        return []; // One unreadable Project doesn't hide the others' schedules.
+      }
+    });
   }
 
   stopSchedule(slug: string, id: string): void {

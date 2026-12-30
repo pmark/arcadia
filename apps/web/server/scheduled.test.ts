@@ -70,6 +70,12 @@ it("schedules from the actual conversation turn, clarifies once, and lists and s
     expect(project.plans[0]?.closeout).toBeUndefined();
     expect(endedAttempts(project)).toEqual([]);
     expect(await source.cards({ project: "shop" })).toEqual([]);
+    // A save that fails is answered in the same reply, never left hanging, and the model isn't asked.
+    const save = source.captureSchedule?.bind(source);
+    source.captureSchedule = () => { throw new Error("disk full"); };
+    expect(await turn("shop", "Every Tuesday, check the builds")).toContain("the schedule wasn't saved (disk full)");
+    source.captureSchedule = save;
+    expect(modelTurns).toEqual(ordinary);
     const [job] = rows;
     await ROUTES.stopSchedule.call(source, { slug: job.project, id: job.id });
     expect(new LoopApi(dir, {}, now).scheduledWork()[0]).toMatchObject({ stopped: true, nextAt: null });
