@@ -178,7 +178,7 @@ export function Focus({ step, focus = null, goal = null, reservation }: { step: 
       </header>
 
       {goal && <DailyGoalPanel key={goal.day} goal={goal} suggestion={recommended?.title ?? pick?.title} />}
-      {goal && !samples && <DayFitPanel key={`fit:${goal.day}`} base={dayFit} energy={energy} setEnergy={setEnergy} />}
+      {goal && !samples && <DayFitPanel key={`fit:${goal.day}`} base={dayFit} energy={energy} setEnergy={setEnergy} focus={shared ? recommended : undefined} />}
       {!samples && (reservation || portfolio.data) && <CreativeBlock projects={portfolio.data?.projects ?? []} reservation={reservation} />}
       {!samples && <BackAsYouAsked />}
       {portfolio.data && <ActiveWork projects={portfolio.data.projects} people={people.data ?? []} />}

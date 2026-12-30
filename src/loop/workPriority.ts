@@ -44,6 +44,10 @@ export type RankedWork = PriorityFacts & RequestFacts & {
   humanOnly?: boolean;
   /** Importance from the triage pass (triage.ts): 1 most, 4 least, null not established. Absent when triage is off. */
   level?: 1 | 2 | 3 | 4 | null;
+  /** Its launch must be checked before it can start, so a tie puts it after work that can start now. */
+  launchUnchecked?: boolean;
+  /** When its project last had a turn, or null with none on record. A tie goes to the project that waited longer. */
+  lastTurnAt?: string | null;
 };
 
 const stable = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
@@ -66,6 +70,7 @@ export function rankReadyWork(items: readonly WorkItem[], outcomes: readonly Ser
   const importance = (id: string) => levels ? levels.get(id) ?? 3.5 : 0;
   const turns = historyReadable ? reconstructTurns(outcomes) : [];
   const lastServed = new Map(turns.map(({ project }, index) => [project, index]));
+  const lastTurnAt = new Map(turns.map(({ project, confirmedAt }) => [project, confirmedAt]));
   const ranked = items.flatMap((item) => {
     if (item.freshness !== "fresh" || !item.recommendable) return [];
     const target = item.cardId ? { kind: "card", id: item.cardId } as const :
@@ -88,7 +93,9 @@ export function rankReadyWork(items: readonly WorkItem[], outcomes: readonly Ser
       ...(item.impactAt ? { impactAt: item.impactAt } : {}),
       ...(item.commitments?.length ? { commitments: item.commitments } : {}),
       ...(item.humanOnly !== undefined ? { humanOnly: item.humanOnly } : {}),
-      ...(levels ? { level: levels.get(item.id) ?? null } : {})
+      ...(levels ? { level: levels.get(item.id) ?? null } : {}),
+      ...(item.move === "check-launch" ? { launchUnchecked: true } : {}),
+      ...(historyReadable ? { lastTurnAt: lastTurnAt.get(item.project) ?? null } : {})
     };
     return [{ work, readiness: item.move === "check-launch" ? 1 : 0 }];
   }).sort(({ work: a, readiness: ar }, { work: b, readiness: br }) =>

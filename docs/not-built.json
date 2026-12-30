@@ -10,6 +10,22 @@
       "status": "open"
     },
     {
+      "id": "NB-customer-pages-live-host",
+      "asked": "MartianRover.com, MIDI Opener, numbertrek.com and Private Practice Now each have their pages listed on the host. No change is made in any product's own repository, and no Number Trek work starts.",
+      "askedSource": "Watch what customers do, not only the front page, acceptance criterion 3",
+      "built": "Arcadia can save and display the pages in each project's host settings. The worker's changes are confined to Arcadia.",
+      "missing": "The four lists on the operator's live host. The workspace sandbox refused the host settings lock.",
+      "status": "open"
+    },
+    {
+      "id": "NB-customer-pages-installed-app-proof",
+      "asked": "A page that fails follows today's outage rules, so one missed read stays quiet. Works in the installed app from host records, at 390 and 1440 px. A sample rehearsal doesn't count.",
+      "askedSource": "Watch what customers do, not only the front page, acceptance criterion 4",
+      "built": "The outage rule is tested. Chromium exercises the production app build through the host's real API and isolated on-disk records at both widths.",
+      "missing": "Verification at both widths on the operator's installed app and live host records after the feature ships and the lists are saved.",
+      "status": "open"
+    },
+    {
       "id": "NB-vision-m4-live-check",
       "asked": "The check passes on real projects.",
       "askedSource": "Vision M4: I am working on what matters, in the real app (vision-focus), Plan done-when",
@@ -116,6 +132,14 @@
         "pr": "https://github.com/pmark/arcadia/pull/3952",
         "proof": "apps/web/server/decisionBreak.test.tsx, tests/loop-decision-break.test.ts and tests/loop-off-duty.test.ts; seen in the installed app on a copy of the real records, 2026-12-29"
       }
+    },
+    {
+      "id": "NB-only-you-voice-everywhere",
+      "asked": "Today's brief and Catch me up are read by the host's voice as audio that plays on the device in hand, never through the Mac's speakers.",
+      "askedSource": "Plan only-you, task \"Make Catch me up cover every project, in Arcadia's voice\", criterion 2",
+      "built": "Catch me up and the brief's Hear it button play Arcadia's own voice (the host's /speech route) on the device that pressed them; when that voice can't be reached the words stay on screen and the screen says so.",
+      "missing": "With voice mode on, opening #/brief and the spoken \"brief me\" command still read the brief with the voice mode's own reader (the device's speech), not the host's voice.",
+      "status": "open"
     }
   ],
   "reviewed": [

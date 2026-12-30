@@ -187,7 +187,7 @@ describe("the app's activity for a running task", () => {
       id: "t", planId: "p", title: "T", acceptance: [], persona: "ellis" as const, status: "running" as const, dependsOn: [], order: 1, openCardId: null,
       attempts: [{ id: "a1", persona: "ellis" as const, startedAt: old.toISOString(), endedAt: null, outcome: null, summary: null, links: [], workerId: null, sessionId: session }]
     };
-    const activeAt = api.taskActiveAt(task as never, { configDir: config });
+    const activeAt = api.taskActiveAt(task as never, { env: { CLAUDE_CONFIG_DIR: config } });
     expect(Date.parse(activeAt!)).toBeGreaterThan(now - MINUTE);
     expect(stuckFor({ ...(task as never as Parameters<typeof stuckFor>[0]), activeAt: activeAt! }, undefined, now)).toBeNull();
   });

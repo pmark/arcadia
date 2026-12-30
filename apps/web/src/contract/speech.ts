@@ -12,8 +12,14 @@ export const SPEECH_PATH = "/speech" as const;
 /** The most text one request may voice: about eight minutes of listening. */
 export const MAX_SPEECH_CHARS = 8000;
 
-/** What the app asks the coordinator when the operator presses "Catch me up" (Clara's recap skin). */
+/** What the app asks a Project's coordinator when the operator narrows "Catch me up" to that Project (Clara's recap skin). */
 export const CATCH_UP_WORDS = "Catch me up";
+
+/** What the app asks when the operator presses "Catch me up": the default, a recap of every Project (server/tldr.ts recapScope). */
+export const CATCH_UP_ALL_WORDS = "Catch me up on every project";
+
+/** What the screen says when the host's voice can't be reached: the words stay on screen, and this says why nothing in Arcadia's voice plays. */
+export const VOICE_UNREACHABLE = "Arcadia's voice can't be reached on this host right now.";
 
 /** A recap's words as a voice should hear them: no Markdown marks, links as their words, no bare URLs. */
 export function speakable(text: string): string {

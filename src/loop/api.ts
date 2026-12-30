@@ -97,12 +97,15 @@ import { keepMessages, nextCheckedAt } from "./instructions.js";
 import { closeCard } from "./recoverStuck.js";
 import { closeLiveReleases, storeProjects, type StoreReader, type StoreRelease } from "./appStore.js";
 import { appStoreHistory, productionDeploys, recordPastLines, repoProblem, type DeploySource, type GithubGet, type ImportReport as PastReleaseImport, type PastLine } from "./releaseImport.js";
-import { appStoreLookup, channelOf, checkReleases, publicSiteReader, readReleaseRecord, releaseSummary, releaseWatchesProblem, releaseWeeks, type AppLookup, type ReleaseCheckReport, type ReleaseProject, type ReleaseReaders, type ReleaseSummary, type ReleaseWatch, type ReleaseWeeks, type SiteReader } from "./releases.js";
-import { checkProductHealth, readProductHealth } from "./productHealth.js";
+import { appStoreLookup, channelOf, checkReleases, publicSiteReader, readReleaseRecord, recordReleaseHealth, releaseSummary, releaseWatchesProblem, releaseWeeks, type AppLookup, type ReleaseCheckReport, type ReleaseProject, type ReleaseReaders, type ReleaseSummary, type ReleaseWatch, type ReleaseWeeks, type SiteReader } from "./releases.js";
+import { checkProductHealth, customerPageViews, readProductHealth, releaseHealthFailures } from "./productHealth.js";
+import { customerPagesProblem } from "./customerPages.js";
+import { checkProductRenewals, publicRenewalReader } from "./productRenewal.js";
 import { productRecoveries } from "./productRecovery.js";
 import { changeTradeOffs, tradeOffViews, type TradeOffChange } from "./tradeOffs.js";
 import { finishedWaiting, type FinishedWaiting } from "./finishedWaiting.js";
 import { closeLiveDeploys, foldDeploySteps, isDeployStep, shipsWithApp, stepDeploys } from "./deployStep.js";
+import { commitIn, readSitePublishes, siteShips } from "./sitePublish.js";
 import { applyOperatorSteps, stoppedAtYou, syncOperatorSteps, type StoppedAtYou } from "./operatorSteps.js";
 import { bringBackPlan, parkPlan } from "./planBurner.js";
 import { planLink } from "./returns.js";
@@ -120,8 +123,8 @@ import { ARCADIA_VISION_SOURCES, recoverVision, type VisionRecovery } from "../a
 import type { VisionAuthor } from "./visions.js";
 import { DirectSessions, defaultFindPaths } from "./directSessions.js";
 import { CliWorkerLauncher } from "./workers.js";
-import { readTaskSession, recordedWorkerSteps, taskActiveAt, taskLastOutput, taskProgress, type TaskProgress, type TaskSession } from "./session.js";
-import { harnessById } from "./harness/index.js";
+import { readTaskSession, recordedWorkerSteps, taskActiveAt, taskLastOutput, taskProgress, type SessionSource, type TaskProgress, type TaskSession } from "./session.js";
+import { harnessById, type HarnessAdapter } from "./harness/index.js";
 import { agentSettingsView, checkAgentSettings } from "./agents.js";
 import { endHold, holdChoice } from "./hold.js";
 import { recoveryFor, recoveryOn } from "./recovery.js";
@@ -1158,6 +1161,10 @@ export class LoopApi {
       const problem = releaseWatchesProblem(settings.releases);
       if (problem) throw new Error(problem);
     }
+    if (settings.customerPages !== undefined) {
+      const problem = customerPagesProblem(settings.customerPages);
+      if (problem) throw new Error(problem);
+    }
     return this.mutate(slug, (project) => {
       project.settings = { ...project.settings, ...settings };
       return project.settings;
@@ -1170,11 +1177,20 @@ export class LoopApi {
    * no repository, deploy, sign-in or key is touched.
    */
   async checkReleases(readers: ReleaseReaders = { app: appStoreLookup, site: publicSiteReader }): Promise<ReleaseCheckReport> {
-    return checkReleases(this.store.stateDir, this.releaseProjects(), readers, this.clock());
+    const { stateDir } = this.store;
+    return checkReleases(stateDir, this.releaseProjects(), readers, this.clock(), async (project, release) => {
+      const at = this.clock().toISOString();
+      const failures = await releaseHealthFailures(project, release.channel, readers);
+      recordReleaseHealth(stateDir, release, { at, failures });
+    });
   }
 
-  checkProductHealth(readers: ReleaseReaders = { app: appStoreLookup, site: publicSiteReader }) {
-    return checkProductHealth(this.store, this.releaseProjects(), readers, this.clock(), this.env);
+  async checkProductHealth(readers: ReleaseReaders = { app: appStoreLookup, site: publicSiteReader, renewal: publicRenewalReader }) {
+    const projects = this.releaseProjects();
+    const now = this.clock();
+    const health = await checkProductHealth(this.store, projects, readers, now, this.env);
+    if (readers.renewal) await checkProductRenewals(this.store, projects, readers.renewal, now);
+    return health;
   }
 
   productHealth() {
@@ -1238,20 +1254,21 @@ export class LoopApi {
    * reached customers yet with who it waits on (finishedWaiting.ts). Reads the
    * record, the board and the projects only.
    */
-  releaseWeeks(timeZone = VELOCITY_TIME_ZONE): ReleaseWeeks & { waiting: FinishedWaiting[] } {
+  releaseWeeks(timeZone = VELOCITY_TIME_ZONE): ReleaseWeeks & { waiting: FinishedWaiting[]; customerPages: ReturnType<typeof customerPageViews> } {
     const projects = this.releaseProjects();
     const weeks = releaseWeeks(this.store.stateDir, projects, this.clock(), timeZone);
     const { board } = readWorkBoard(this.store.stateDir);
     const { projects: loaded } = this.focusProjects();
     const appWatched = new Set(projects.filter((project) => project.releases?.some((watch) => watch.kind === "app-store")).map((project) => project.slug));
-    return { ...weeks, waiting: finishedWaiting({ board, projects: loaded, record: readReleaseRecord(this.store.stateDir), appWatched }) };
+    return { ...weeks, customerPages: customerPageViews(this.store.stateDir, projects),
+      waiting: finishedWaiting({ board, projects: loaded, record: readReleaseRecord(this.store.stateDir), appWatched }) };
   }
 
   private releaseProjects(): ReleaseProject[] {
     return this.store.listProjectSlugs().flatMap((slug) => {
       try {
         const project = this.store.readProject(slug);
-        return project ? [{ slug, title: project.title, releases: project.settings.releases }] : [];
+        return project ? [{ slug, title: project.title, releases: project.settings.releases, customerPages: project.settings.customerPages }] : [];
       } catch {
         // One unreadable project file mustn't stop the others being read.
         return [];
@@ -1968,20 +1985,42 @@ export class LoopApi {
 
   // ---- task sessions ----
 
-  /** A task's worker session, read from the agent's own transcript. Read-only. */
-  taskSession(slug: string, taskId: string, opts: { attemptId?: string; configDir?: string } = {}): TaskSession & { resumeRefusal: string | null } {
+  /**
+   * The harness an attempt's worker ran on, read from its run folder; null
+   * when unknown (a custom worker command, no worker yet, the folder gone),
+   * and the session reader then falls back to Claude Code's, as before adapters.
+   */
+  private attemptHarness(attempt: TaskAttempt | undefined): HarnessAdapter | null {
+    const workerId = attempt?.workerId;
+    if (!workerId || !/^[A-Za-z0-9_-]+$/.test(workerId)) return null;
+    try {
+      const launcher = new CliWorkerLauncher({ runsDir: path.join(this.store.stateDir, "runs"), identity: null, env: this.env });
+      const id = launcher.agentOf({ id: workerId });
+      return id ? harnessById(id) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Where a running task's session is read from: its latest attempt's harness, unless the caller names one. */
+  private sessionSource(task: LoopTask, source: SessionSource): SessionSource {
+    return { env: this.env, ...source, harness: source.harness ?? this.attemptHarness(task.attempts.at(-1)) ?? undefined };
+  }
+
+  /** A task's worker session, read from the agent's own transcript by its harness's reader. Read-only. */
+  taskSession(slug: string, taskId: string, opts: SessionSource & { attemptId?: string } = {}): TaskSession & { resumeRefusal: string | null } {
     const task = requireTask(this.store.requireProject(slug), taskId);
-    return { ...readTaskSession(slug, task, opts), resumeRefusal: resumeRefusal(task) };
+    return { ...readTaskSession(slug, task, { env: this.env, ...opts, harnessOf: (attempt) => opts.harness ?? this.attemptHarness(attempt) }), resumeRefusal: resumeRefusal(task) };
   }
 
   /** How far a running task's worker is through its own to-do list (null when it keeps none). Read-only. */
-  taskProgress(task: LoopTask, opts: { configDir?: string } = {}): TaskProgress | null {
-    return taskProgress(task, opts);
+  taskProgress(task: LoopTask, opts: SessionSource = {}): TaskProgress | null {
+    return taskProgress(task, this.sessionSource(task, opts));
   }
 
   /** What a running task's worker last wrote, one trimmed line, or null when unknown. Read-only. */
-  taskLastOutput(task: LoopTask, opts: { configDir?: string } = {}): string | null {
-    return taskLastOutput(task, opts);
+  taskLastOutput(task: LoopTask, opts: SessionSource = {}): string | null {
+    return taskLastOutput(task, this.sessionSource(task, opts));
   }
 
   /**
@@ -1990,15 +2029,7 @@ export class LoopApi {
    * command, no attempt yet, or the run folder is gone). Read-only.
    */
   taskAgent(task: LoopTask, attempt = task.attempts.at(-1)): string | null {
-    const workerId = attempt?.workerId;
-    if (!workerId) return null;
-    try {
-      const launcher = new CliWorkerLauncher({ runsDir: path.join(this.store.stateDir, "runs"), identity: null, env: this.env });
-      const id = launcher.agentOf({ id: workerId });
-      return id ? harnessById(id).label : null;
-    } catch {
-      return null;
-    }
+    return this.attemptHarness(attempt)?.label ?? null;
   }
 
   taskProgressHistory(attempt: TaskAttempt): ReturnType<typeof recordedWorkerSteps> {
@@ -2012,8 +2043,8 @@ export class LoopApi {
    * waiting question, a busy build), so the app never calls stuck a worker the
    * loop counts as working. Read-only, apart from the busy check's CPU sample.
    */
-  taskActiveAt(task: LoopTask, opts: { configDir?: string } = {}): string | null {
-    let latest = Date.parse(taskActiveAt(task, opts) ?? "");
+  taskActiveAt(task: LoopTask, opts: SessionSource = {}): string | null {
+    let latest = Date.parse(taskActiveAt(task, this.sessionSource(task, opts)) ?? "");
     const attempt = task.attempts.at(-1);
     if (task.status === "running" && attempt?.workerId && attempt.endedAt === null && /^[A-Za-z0-9_-]+$/.test(attempt.workerId)) {
       try {
@@ -2501,10 +2532,25 @@ export class LoopApi {
     const isSelf = (slug: string) => isSelfProject({ slug }, this.env);
     const deployUrls = app ? steps.filter((step) => isDeployStep(step) && !step.doneAt && !step.keepOpen && isSelf(step.project))
       .flatMap((step) => stepDeploys(step).filter((change) => shipsWithApp(change.ship, this.env)).flatMap((change) => change.prs)) : [];
-    const read = await readPrs([...urlsOf(steps), ...deployUrls], reader);
+    // An open deploy step of a Project whose site was published from Operator: its site changes' pull requests say whether that version has them.
+    const published = readSitePublishes(this.store.stateDir);
+    const siteChanges = steps.filter((step) => isDeployStep(step) && !step.doneAt && !step.keepOpen && published[step.project] && facts.projects.get(step.project)?.repoPath)
+      .flatMap((step) => stepDeploys(step).filter((change) => siteShips(change.ship, published[step.project].address)).map((change) => ({ slug: step.project, change })));
+    const siteUrls = siteChanges.flatMap(({ change }) => change.prs);
+    const read = await readPrs([...urlsOf(steps), ...deployUrls, ...siteUrls], reader);
     const running = new Set<string>();
     for (const commit of new Set(deployUrls.flatMap((url) => { const pr = read.get(url); return pr?.mergeCommit ? [pr.mergeCommit] : []; }))) {
       if (app && await app.contains(commit).catch(() => false)) running.add(commit);
+    }
+    const sites = new Map<string, { address: string; contains: Set<string> }>();
+    for (const { slug, change } of siteChanges) {
+      const site = sites.get(slug) ?? { address: published[slug].address, contains: new Set<string>() };
+      sites.set(slug, site);
+      const repoPath = facts.projects.get(slug)!.repoPath;
+      for (const url of change.prs) {
+        const commit = read.get(url)?.mergeCommit;
+        if (commit && !site.contains.has(commit) && await commitIn(repoPath, commit, published[slug].sha)) site.contains.add(commit);
+      }
     }
     const now = this.clock();
     const releases = new Map<string, { repoPath: string; live: StoreRelease | null }>();
@@ -2525,7 +2571,7 @@ export class LoopApi {
       const urls = new Set(urlsOf(board.steps));
       const current = new Map([...read].filter(([url]) => urls.has(url)));
       const report = applyRefresh(board, current, taskOf, now);
-      const live = closeLiveDeploys(board, { taskOf, isSelf, prs: read, running, env: this.env }, now);
+      const live = closeLiveDeploys(board, { taskOf, isSelf, prs: read, running, sites, env: this.env }, now);
       // A project moved to another folder meanwhile may be another app.
       const stores = new Map([...releases].filter(([slug, found]) => facts.projects.get(slug)?.repoPath === found.repoPath).map(([slug, found]) => [slug, found.live]));
       report.deployed = [...live.closed, ...closeLiveReleases(board, stores, taskOf, now)];

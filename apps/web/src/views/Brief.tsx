@@ -2,17 +2,21 @@
  * The morning brief (docs/design/calm/README.md §3.6, §4.6, §4.7), at
  * #/brief: phone first, one column. The headline says what needs the
  * operator, the lines say what happened since they last looked (or
- * overnight) and what is next. "Hear it" reads it aloud; with voice on it is
- * read once on opening. The words heard are the words shown (src/design/brief.ts).
+ * overnight) and what is next. "Hear it" reads it aloud in Arcadia's own
+ * voice, played on this device (client/hostReading.ts); when that
+ * voice can't be reached the screen says so and the device reads it. With
+ * voice on it is also read once on opening. The words heard are the words
+ * shown (src/design/brief.ts).
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { OperatorError, type Brief } from "../contract/operator.ts";
 import { useRead, useSourceWithRefresh } from "../client/data.tsx";
 import { href } from "../client/router.ts";
 import { Reading, Failed, Stale } from "../components/Reading.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { useVoice } from "../voice/VoiceProvider.tsx";
-import { speak, speechAvailable, stopSpeaking } from "../voice/speech.ts";
+import { stopSpeaking } from "../voice/speech.ts";
+import { useHostReading } from "../client/hostReading.ts";
 
 const OFF = "This host can't compose the morning brief yet.";
 
@@ -33,7 +37,8 @@ export function BriefView() {
 function BriefPanel({ brief }: { brief: Brief }) {
   const voice = useVoice();
   const said = useRef(false);
-  const [hearing, setHearing] = useState(false);
+  const { reading, note, read } = useHostReading();
+  const hearing = reading !== "idle";
   const first = brief.needYou[0];
 
   // With voice on, opening the brief reads it once (spoken with read-back on, captioned and announced with it off).
@@ -44,14 +49,8 @@ function BriefPanel({ brief }: { brief: Brief }) {
   }, [voice, brief.spoken]);
   useEffect(() => () => stopSpeaking(), []);
 
-  const hear = () => {
-    if (voice) return voice.say(brief.spoken);
-    if (hearing) {
-      stopSpeaking();
-      return setHearing(false);
-    }
-    void speak(brief.spoken, setHearing);
-  };
+  // Arcadia's own voice, played here; a second press stops it.
+  const hear = () => read(brief.spoken);
   const day = new Date(brief.at).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
 
   return (
@@ -79,12 +78,14 @@ function BriefPanel({ brief }: { brief: Brief }) {
               Show me
             </a>
           )}
-          {speechAvailable() && (
-            <button type="button" className="btn" aria-pressed={voice ? undefined : hearing} onClick={hear}>
-              {hearing ? "■ Stop" : "▶ Hear it"}
-            </button>
-          )}
+          <button type="button" className="btn" aria-pressed={hearing} aria-busy={reading === "voicing" || undefined} onClick={hear}>
+            {reading === "voicing" ? "Getting the voice ready… Stop" : hearing ? "■ Stop" : "▶ Hear it"}
+          </button>
         </div>
+        {/* Always mounted, so a screen reader hears why Arcadia's voice didn't play. */}
+        <p className="t-small muted brief-voice-note" role="status" style={{ margin: 0 }}>
+          {note ?? ""}
+        </p>
       </section>
     </article>
   );

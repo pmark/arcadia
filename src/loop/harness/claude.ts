@@ -10,7 +10,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { workerSettingsFlags } from "../notes.js";
 import { permitFlags } from "../permit.js";
-import { cachedTranscript, claudeConfigDir, findTranscript, subagentFiles } from "../session.js";
+import { cachedTranscript, claudeConfigDir, findTranscript, parseChecklist, parseTranscript, subagentFiles } from "./claudeTranscript.js";
 import { DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY, SCHEDULED_WORKER_READS } from "./policy.js";
 import { saysUsageLimit } from "./limits.js";
 import type { HarnessAdapter, HarnessLaunch, HarnessLaunchContext } from "./types.js";
@@ -133,6 +133,9 @@ export const claudeHarness: HarnessAdapter = {
   transcriptOf(sessionId: string, env: NodeJS.ProcessEnv): string | null {
     return cachedTranscript(sessionId, claudeConfigDir(env));
   },
+
+  // The task session view reads the transcript with these (src/loop/session.ts).
+  session: { entries: parseTranscript, checklist: parseChecklist },
 
   activityFiles(sessionId: string, transcript: string): string[] {
     // A subagent the worker started writes its own transcript under <session id>/ beside the main one.

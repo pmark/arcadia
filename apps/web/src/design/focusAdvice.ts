@@ -19,7 +19,29 @@ function hostReason(first: RankedWork, next: RankedWork) {
   if (time(first.consequenceAt) !== time(next.consequenceAt)) return compare("Consequence dates", first, next, (work) => date(work.consequenceAt));
   if (time(first.actionableAt) !== time(next.actionableAt)) return compare("Ready-since times", first, next, (work) => date(work.actionableAt));
   if (first.effortMinutes !== next.effortMinutes) return compare("Effort estimates", first, next, estimate);
-  return `${name(next)} ties on these facts. The host uses readiness, project turns and stable order to break ties.`;
+  return `${name(next)} is next. ${tiedOn(first)} ${tieBreak(first, next)}`;
+}
+
+/** The recorded facts two tied steps share, so a tie is never just asserted. */
+function tiedOn(work: RankedWork) {
+  const shared = [
+    work.level ? `triage level ${work.level}` : null,
+    work.impact ? `${work.impact} ${work.impact === 1 ? "task" : "tasks"} waiting on it` : null,
+    work.consequenceAt && `a consequence date of ${date(work.consequenceAt)}`,
+    work.actionableAt && `ready since ${date(work.actionableAt)}`,
+    work.effortMinutes !== null && `an estimate of ${estimate(work)}`
+  ].filter(Boolean);
+  return shared.length ? `Both have the same facts on record: ${shared.join(", ")}.` : "Neither has a recorded fact that sets it apart.";
+}
+
+/** The rule that settled a tie, in rankReadyWork's order. */
+function tieBreak(first: RankedWork, next: RankedWork) {
+  if (!first.launchUnchecked !== !next.launchUnchecked) return `${name(first)} can start now, and the other's launch must be checked first.`;
+  if (first.project !== next.project && first.lastTurnAt !== undefined && next.lastTurnAt !== undefined && first.lastTurnAt !== next.lastTurnAt) {
+    const turn = (work: RankedWork) => work.lastTurnAt ? `last turn ${date(work.lastTurnAt)}` : "no turn on record";
+    return `Projects take turns, and ${name(first)} belongs to the one that waited longer (${turn(first)}, against ${turn(next)}).`;
+  }
+  return "Nothing on record decides between them, so Arcadia keeps one fixed order and they don't swap places.";
 }
 
 export function focusAdvice(ranked: readonly RankedWork[], available: number | null, energy: FitEnergy | null = null) {

@@ -219,7 +219,7 @@ it("shows the top action with wait, effort and consequence apart, why it is firs
     expect(panel.dataset.cause).toBe("action");
     expect(primary(panel).map((b) => b.textContent)).toEqual(["Check playback on the phone"]);
     const facts = Object.fromEntries([...panel.querySelectorAll(".shared-top dl > div")].map((row) => [row.querySelector("dt")!.textContent, row.querySelector("dd")!.textContent]));
-    expect(facts).toEqual({ Wait: "Unknown", Effort: "About 15 minutes, by its instructions", Consequence: "Consequence in 7 hours" });
+    expect(facts).toEqual({ Wait: "No record of when it became ready", Effort: "About 15 minutes, by its instructions", Consequence: "Consequence in 7 hours" });
     expect(panel.querySelector(".shared-why summary")?.textContent).toBe("Why first?");
     expect(panel.querySelector(".shared-why")?.textContent).toContain(view === focus
       ? "Consequence dates put “Check playback on the phone” ahead (2026-12-20 01:00:00 UTC), with “Choose the store wording” next (2026-12-22 18:00:00 UTC)."
@@ -324,8 +324,8 @@ it("a retained stale order shows one notice, clears its suggestions and recovers
 
 it("wait and consequence words stay truthful for unreadable or future times", () => {
   const work = { id: "x", project: "p", title: "X", target: { kind: "step" as const, id: "X" }, explanation: "", impact: 0, consequenceAt: "not a time", actionableAt: "2026-12-19T19:00:00.000Z", effortMinutes: null, effort: null, waitsOn: [], changes: null };
-  expect(waitWords(work, +AT)).toBe("Unknown");
-  expect(waitWords({ ...work, actionableAt: "garbage" }, +AT)).toBe("Unknown");
+  expect(waitWords(work, +AT)).toBe("No record of when it became ready");
+  expect(waitWords({ ...work, actionableAt: "garbage" }, +AT)).toBe("No record of when it became ready");
   expect(waitWords({ ...work, actionableAt: "2026-12-19T17:00:00.000Z" }, +AT)).toBe("Ready for 1 hour");
   expect(consequenceWords(work, +AT)).toBe("No deadline recorded");
 });

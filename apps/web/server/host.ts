@@ -20,6 +20,7 @@ import { readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { OperatorSource } from "../src/contract/operator.ts";
+import { SITE_PREVIEW_PREFIX } from "../src/contract/projectSite.ts";
 import { createOperatorHandler, hostAllowed, type OperatorHandlerOptions } from "./handler.ts";
 import { createCoordinatorChat, createEchoRuntime, type CoordinatorChat, type ConversationLog } from "./coordinator.ts";
 import { createAgentSdkRuntime } from "./agentSdkRuntime.ts";
@@ -64,6 +65,15 @@ export function operatorAppHandler(opts: { source: OperatorSource; distDir?: str
           pathname = new URL(req.url ?? "/", "http://l").pathname;
         } catch {
           /* the app's page */
+        }
+        if (opts.sites && pathname.startsWith(SITE_PREVIEW_PREFIX)) {
+          // A project's site preview (publishing/projectSite.ts), only for this server's own names.
+          if (!hostAllowed(req, opts.allowedHosts)) {
+            res.statusCode = 403;
+            res.setHeader("content-type", "text/plain; charset=utf-8");
+            return void res.end("This host doesn't answer to that name.");
+          }
+          if (await opts.sites.serve(req, res, pathname)) return;
         }
         if (opts.lab && (pathname.startsWith("/lab/") || pathname === "/lab")) {
           if (!hostAllowed(req, opts.allowedHosts)) {

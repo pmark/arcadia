@@ -27,6 +27,8 @@ import vm from "node:vm";
 import { localDay } from "./rails.js";
 import { zonedInstant } from "./planBurner.js";
 import { withFileLock, writeJsonAtomic } from "./store.js";
+import type { CustomerPage } from "./customerPages.js";
+import type { RenewalReader } from "./productRenewal.js";
 
 /** How one product's releases are recognized. */
 export type ReleaseWatch =
@@ -76,6 +78,12 @@ export interface ReleaseEntry {
   link?: string | null;
   /** Added later, from public evidence of a release before the record saw it (releaseImport.ts), not by a read at the time. */
   addedLater?: true;
+  /**
+   * Written by the operator's Publish from Operator (sitePublish.ts), once the new build answered. A watch of
+   * the same site reads that version in its own terms next, so its first differing reading is a baseline,
+   * never a second release.
+   */
+  published?: true;
 }
 
 /** The last read of one channel, so a page that can't be reached shows as that, not as quiet. */
@@ -97,8 +105,13 @@ export interface AppReading { version: string; releasedAt: string | null; notes:
 /** Apple's public lookup for one bundle id. Null: the store has no such app now. Rejects when it can't be read. */
 export type AppLookup = (bundleId: string, country: string) => Promise<AppReading | null>;
 /** One public GET. Rejects when the address can't be reached. */
-export type SiteReader = (url: string) => Promise<{ status: number; body: string }>;
-export interface ReleaseReaders { app: AppLookup; site: SiteReader }
+export type SiteReader = (url: string) => Promise<{ status: number; body: string; url?: string }>;
+export interface ReleaseReaders { app: AppLookup; site: SiteReader; renewal?: RenewalReader }
+
+export interface ReleaseHealth {
+  at: string;
+  failures: { label: string; reason: string }[];
+}
 
 /**
  * "unconfirmed": a site showed a version it never had, once. It is recorded
@@ -113,7 +126,7 @@ export interface ReleaseCheckReport {
   notTracked: string[];
 }
 
-export interface ReleaseProject { slug: string; title: string; releases?: ReleaseWatch[] }
+export interface ReleaseProject { slug: string; title: string; releases?: ReleaseWatch[]; customerPages?: CustomerPage[] }
 
 export const recordFile = (stateDir: string) => path.join(stateDir, "releases.jsonl");
 const checksFile = (stateDir: string) => path.join(stateDir, "release-checks.json");
@@ -214,6 +227,7 @@ export function channelHistory(record: ReleaseEntry[], project: string, channel:
 export function judge(history: ReleaseEntry[], seen: { version: string; firstUsableAt: string | null; changes: string | null }, kind: ReleaseWatch["kind"]): { kind: "release" | "rollback" | "baseline"; previous: string | null } | null {
   const latest = history.at(-1);
   if (latest?.version === seen.version) return null;
+  if (latest?.published && kind === "site") return { kind: "baseline", previous: latest.version };
   // A site switched between a version pattern and comparing the page: the new reading starts a new baseline, never a release.
   if (latest && kind === "site" && isPageVersion(latest.version) !== isPageVersion(seen.version)) return { kind: "baseline", previous: latest.version };
   if (history.some((entry) => entry.version === seen.version)) return { kind: "rollback", previous: latest!.version };
@@ -229,7 +243,8 @@ export function judge(history: ReleaseEntry[], seen: { version: string; firstUsa
  * under its file's lock, so two checks at once never make a twin or lose the
  * other's reads, and a failure part way keeps what was read before it.
  */
-export async function checkReleases(stateDir: string, projects: ReleaseProject[], readers: ReleaseReaders, now: Date): Promise<ReleaseCheckReport> {
+export async function checkReleases(stateDir: string, projects: ReleaseProject[], readers: ReleaseReaders, now: Date,
+  afterRelease?: (project: ReleaseProject, entry: ReleaseEntry) => Promise<void>): Promise<ReleaseCheckReport> {
   const at = now.toISOString();
   const report: ReleaseCheckReport = { checkedAt: at, results: [], notTracked: projects.filter((project) => !project.releases?.length).map((project) => project.slug) };
   for (const project of projects) {
@@ -260,7 +275,7 @@ export async function checkReleases(stateDir: string, projects: ReleaseProject[]
       const found = seen;
       if (found.page) page = { varying: [...(page?.varying ?? []), ...found.page.learned].slice(-PAGE_VARYING_MAX), stable: found.page.kept };
       // Re-read the record under its lock for each place, so a second check running meanwhile can't make a twin.
-      const outcome = withFileLock(recordFile(stateDir), (): { kind: CheckOutcome; text: string | null } => {
+      const outcome = withFileLock(recordFile(stateDir), (): { kind: CheckOutcome; text: string | null; entry?: ReleaseEntry } => {
         const history = channelHistory(readReleaseRecord(stateDir), project.slug, channel);
         const judged = judge(history, found, watch.kind);
         if (!judged) return { kind: "same", text: null };
@@ -271,17 +286,19 @@ export async function checkReleases(stateDir: string, projects: ReleaseProject[]
         const firstSeen = last?.ok && last.version === found.version ? last.at : null;
         if (watch.kind === "site" && verdict.kind !== "baseline" && !firstSeen) return { kind: "unconfirmed", text: "Seen once; it is recorded when the next read shows it too." };
         const counted = verdict.kind === "release";
-        appendReleaseEntry(stateDir, {
+        const entry: ReleaseEntry = {
           kind: verdict.kind, project: project.slug, product: project.title, channel, version: found.version, previous: verdict.previous,
           changes: counted ? found.changes ?? (verdict.previous ? `${verdict.previous} → ${found.version}` : null) : null,
           firstUsableAt: counted ? (watch.kind === "site" ? firstSeen : found.firstUsableAt) ?? at : null,
           recordedAt: at,
           evidence: { read: found.read, at, saw: firstSeen && watch.kind === "site" ? `${found.saw}, first seen ${firstSeen}` : found.saw },
           link: found.link
-        });
-        return { kind: verdict.kind, text: relearned ? "Parts of the page that had stayed the same were seen to change between reads; they are left out from now on, so this read is a new baseline." : null };
+        };
+        appendReleaseEntry(stateDir, entry);
+        return { kind: verdict.kind, entry, text: relearned ? "Parts of the page that had stayed the same were seen to change between reads; they are left out from now on, so this read is a new baseline." : null };
       });
       note(outcome.kind, found.version, outcome.text);
+      if (outcome.entry && (outcome.kind === "release" || outcome.kind === "rollback")) await afterRelease?.(project, outcome.entry);
     }
   }
   return report;
@@ -502,7 +519,7 @@ export const publicSiteReader: SiteReader = async (address) => {
     await refusePrivateName(url);
     let response: Response;
     try {
-      response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(15_000), credentials: "omit", headers: { "user-agent": "ArcadiaReleases/1" } });
+      response = await fetch(url, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(15_000), credentials: "omit", headers: { "user-agent": "ArcadiaReleases/1" } });
     } catch (error) {
       throw new Error(`${address} couldn't be reached (${error instanceof Error ? error.message : String(error)}).`, { cause: error });
     }
@@ -512,7 +529,7 @@ export const publicSiteReader: SiteReader = async (address) => {
       continue;
     }
     const body = (await response.text()).slice(0, 1_000_000);
-    return { status: response.status, body };
+    return { status: response.status, body, url };
   }
   throw new Error(`${address} redirected too many times.`);
 };
@@ -569,8 +586,26 @@ export interface ReleaseLine {
   link: string;
   firstUsableAt: string;
   changes: string | null;
+  health?: ReleaseHealth;
   /** Added later from public evidence (releaseImport.ts), not read at the time. */
   addedLater?: true;
+}
+
+const releaseHealthFile = (stateDir: string) => path.join(stateDir, "release-health.json");
+const releaseHealthKey = (entry: ReleaseEntry) => JSON.stringify([entry.project, entry.channel, entry.version, entry.recordedAt]);
+
+function readReleaseHealth(stateDir: string): Record<string, ReleaseHealth> {
+  try {
+    return JSON.parse(readFileSync(releaseHealthFile(stateDir), "utf8")) as Record<string, ReleaseHealth>;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return {};
+  }
+}
+
+export function recordReleaseHealth(stateDir: string, entry: ReleaseEntry, health: ReleaseHealth): void {
+  const file = releaseHealthFile(stateDir);
+  withFileLock(file, () => writeJsonAtomic(file, { ...readReleaseHealth(stateDir), [releaseHealthKey(entry)]: health }, 0o600));
 }
 
 /** One week: seven calendar days in the operator's time zone, `from` and `to` included. */
@@ -607,9 +642,11 @@ export function releaseWeeks(stateDir: string, projects: ReleaseProject[], now: 
   const today = localDay(now, timeZone);
   const startOf = (day: string) => zonedInstant(day, timeZone) ?? new Date(`${day}T00:00:00Z`);
   const record = readReleaseRecord(stateDir);
+  const health = readReleaseHealth(stateDir);
   const line = (entry: ReleaseEntry): ReleaseLine => ({
     version: entry.version, channel: entry.channel, link: releaseLink(entry), firstUsableAt: entry.firstUsableAt ?? entry.recordedAt, changes: entry.changes,
-    ...(entry.addedLater ? { addedLater: true as const } : {})
+    ...(entry.addedLater ? { addedLater: true as const } : {}),
+    ...(health[releaseHealthKey(entry)] ? { health: health[releaseHealthKey(entry)] } : {})
   });
   const weeks = Array.from({ length: RELEASE_WEEKS }, (_, i): ReleaseWeek => {
     const to = dayShift(today, -7 * i);

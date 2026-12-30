@@ -12,6 +12,7 @@ import path from "node:path";
 import { BOARD_SCHEMA, readBoard, writeBoard, type BoardDeploy, type BoardFile, type BoardStep } from "./board.js";
 import type { BoardPrState } from "./board.js";
 import { NOT_BUILT_FILE } from "./notBuilt.js";
+import { siteShips } from "./sitePublish.js";
 import type { LoopProject, LoopTask } from "./types.js";
 
 const DEPLOY_NOTE = /merging (?:doesn['’]t|does not) deploy (?:this|it)[^:\n]*?;?\s*to ship it:\s*([^\n]+)/i;
@@ -304,11 +305,22 @@ export interface LiveDeployFacts {
   prs: ReadonlyMap<string, BoardPrState>;
   /** Merge commits the running operator app contains. */
   running: ReadonlySet<string>;
+  /**
+   * Each Project's site as it was last published from Operator (sitePublish.ts): its address, and the merge
+   * commits that published version contains, read from the Project's own repository. Absent: none.
+   */
+  sites?: ReadonlyMap<string, { address: string; contains: ReadonlySet<string> }>;
   env: NodeJS.ProcessEnv;
 }
 
 /** Whether one change is in the operator app that is running now. */
 export function changeIsLive(slug: string, change: BoardDeploy, facts: LiveDeployFacts): boolean {
+  // A site change is live once a confirmed Publish of the Project's site holds every one of its merges.
+  const site = facts.sites?.get(slug);
+  if (site && change.prs.length > 0 && siteShips(change.ship, site.address) && change.prs.every((url) => {
+    const pr = facts.prs.get(url);
+    return pr?.state === "merged" && !!pr.mergeCommit && site.contains.has(pr.mergeCommit);
+  })) return true;
   // Only an app that pulls, builds and restarts itself onto merged main is proof: its running revision is what it built.
   return selfUpdatingApp(facts.env) && facts.isSelf(slug) && change.prs.length > 0 && shipsWithApp(change.ship, facts.env) &&
     change.prs.every((url) => {
@@ -328,7 +340,8 @@ export interface LiveDeployReport {
  * Deploy steps that already happened leave the board by themselves: their
  * launched deploy finished, or (for the operator app's own project) every
  * change they ship is in the app that is running now, because the app pulls
- * merged main and restarts itself. A step that still waits on some changes
+ * merged main and restarts itself, or every site change they ship is in the
+ * version of the Project's site the operator last published from Operator. A step that still waits on some changes
  * keeps only those, in fresh words, so it says what is really left. A step
  * the operator reopened stays as it is, and so does one whose deploy is at
  * work or waiting on a card; one the coordinator reworded keeps its words.

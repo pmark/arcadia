@@ -17,6 +17,7 @@ import { notesDirOf } from "../src/loop/notes.js";
 import { asksDirOf, PERMIT_TOOL } from "../src/loop/permit.js";
 import { LoopApi } from "../src/loop/api.js";
 import { CliWorkerLauncher, parseWorkerOutcome } from "../src/loop/workers.js";
+import { HIDDEN_ENV_OUTPUT, LAST_OUTPUT_READ_LIMIT, lastOutputOf, progressOf, taskLastOutput, type SessionEntry } from "../src/loop/session.js";
 import type { LoopPlan, LoopProject, LoopTask } from "../src/loop/types.js";
 
 const temporary: string[] = [];
@@ -197,6 +198,193 @@ describe.each(HARNESSES.map((harness) => [harness.id, harness] as const))("harne
     const launcher = new CliWorkerLauncher({ runsDir: tempDir(), harness });
     expect(launcher.spendProvider).toBe(harness.spendProvider);
     expect(harness.identityAgent).toBe(id);
+  });
+});
+
+/**
+ * Session reading, for every harness: recorded worker sessions, cleaned with
+ * scripts/clean-session-fixture.mjs, read as the same kinds of entry. A new
+ * harness adds its fixtures, where its sessions live (PLACE) and how one of
+ * its tool calls looks (SEED), for the secrets check.
+ */
+const FIXTURES_DIR = path.join(__dirname, "fixtures", "harness-sessions");
+const fixture = (name: string) => readFileSync(path.join(FIXTURES_DIR, name), "utf8");
+
+interface SessionFixture {
+  file: string;
+  /** Entry kinds the recorded session must yield. */
+  kinds: SessionEntry["kind"][];
+  /** The worker's checklist as it last stood, or null when it kept none. */
+  checklist: { done: number; total: number } | null;
+}
+
+const SESSION_FIXTURES: Record<string, SessionFixture[]> = {
+  // A Quinn worker run, 2026-12-29. Claude Code workers on this host keep no TodoWrite/TaskCreate list.
+  claude: [{ file: "claude-worker.jsonl", kinds: ["brief", "text", "tools", "outcome"], checklist: null }],
+  codex: [
+    // A Quinn worker run in code mode, 2026-12-29: no plan kept, an outcome line one "}" short (the loop repairs it).
+    { file: "codex-worker.jsonl", kinds: ["brief", "text", "tools", "outcome"], checklist: null },
+    // An interactive Codex session, 2026-08-03, that kept a plan through tools.update_plan in code mode.
+    { file: "codex-plan.jsonl", kinds: ["brief", "said", "text", "tools"], checklist: { done: 5, total: 5 } }
+  ]
+};
+
+/** Puts a session's transcript where the harness keeps it, returning the env that points there. */
+const PLACE: Record<string, (sessionId: string, text: string) => NodeJS.ProcessEnv> = {
+  claude(sessionId, text) {
+    const config = tempDir();
+    mkdirSync(path.join(config, "projects", "-w"), { recursive: true });
+    writeFileSync(path.join(config, "projects", "-w", `${sessionId}.jsonl`), text);
+    return { CLAUDE_CONFIG_DIR: config };
+  },
+  codex(sessionId, text) {
+    const home = tempDir();
+    const day = path.join(home, "sessions", "2026", "12", "29");
+    mkdirSync(day, { recursive: true });
+    writeFileSync(path.join(day, `rollout-2026-12-29T00-00-00-${sessionId}.jsonl`), text);
+    return { CODEX_HOME: home };
+  }
+};
+
+const FAKE_KEY = "ghp_abcdefghijklmnopqrstuvwxyz0123";
+/** Two tool calls in the harness's own shape: one printing a key, one reading an .env file. */
+const SEED: Record<string, () => string> = {
+  claude: () => [
+    { type: "assistant", timestamp: "2026-12-29T00:00:01Z", message: { content: [{ type: "tool_use", id: "s1", name: "Bash", input: { command: "gh auth token" } }, { type: "tool_use", id: "s2", name: "Read", input: { file_path: "/w/.env" } }] } },
+    { type: "user", timestamp: "2026-12-29T00:00:02Z", message: { content: [{ type: "tool_result", tool_use_id: "s1", content: `token ${FAKE_KEY}` }, { type: "tool_result", tool_use_id: "s2", content: "API_KEY=plainvalue" }] } }
+  ].map((line) => JSON.stringify(line)).join("\n"),
+  codex: () => [
+    { type: "custom_tool_call", name: "exec", input: 'const r = await tools.exec_command({cmd:"gh auth token"});text(r.output)', call_id: "s1" },
+    { type: "custom_tool_call_output", call_id: "s1", output: [{ type: "input_text", text: "Script completed\nWall time 0.1 seconds\nOutput:\n" }, { type: "input_text", text: JSON.stringify({ exit_code: 0, output: `token ${FAKE_KEY}` }) }] },
+    { type: "function_call", name: "exec_command", arguments: JSON.stringify({ cmd: "cat .env" }), call_id: "s2" },
+    { type: "function_call_output", call_id: "s2", output: "API_KEY=plainvalue" }
+  ].map((payload) => JSON.stringify({ timestamp: "2026-12-29T00:00:01Z", type: "response_item", payload })).join("\n")
+};
+
+describe.each(HARNESSES.map((harness) => [harness.id, harness] as const))("harness %s reads its sessions", (id, harness) => {
+  const fixtures = SESSION_FIXTURES[id] ?? [];
+  const reader = harness.session!;
+
+  it("has a session reader, recorded fixtures, a place for its files and a secrets seed", () => {
+    expect(harness.capabilities.transcript).toBe(true);
+    expect(harness.session, `add a session reader for ${id}`).toBeDefined();
+    expect(typeof harness.transcriptOf).toBe("function");
+    expect(fixtures.length, `record a cleaned session fixture for ${id}`).toBeGreaterThan(0);
+    expect(PLACE[id]).toBeTypeOf("function");
+    expect(SEED[id]).toBeTypeOf("function");
+  });
+
+  it.each(fixtures.map((item) => [item.file, item] as const))("reads %s as words, folded tool runs, checklist and outcome", (_file, item) => {
+    const text = fixture(item.file);
+    const entries = reader.entries(text);
+    for (const kind of item.kinds) expect(entries.map((e) => e.kind), kind).toContain(kind);
+    // Folded: tool runs never sit next to each other, and each step names its tool.
+    entries.forEach((entry, index) => {
+      if (entry.kind === "tools") expect(entries[index - 1]?.kind).not.toBe("tools");
+    });
+    const steps = entries.flatMap((e) => (e.kind === "tools" ? e.steps : []));
+    expect(steps.every((step) => typeof step.tool === "string" && step.tool.length > 0)).toBe(true);
+    expect(steps.some((step) => (step.output ?? "").length > 0)).toBe(true);
+    // The brief is the persona's words, never the agent's own injected context.
+    const brief = entries.find((e) => e.kind === "brief");
+    expect(brief?.kind === "brief" && /^# AGENTS\.md|^<[a-z_]+>/.test(brief.text)).toBe(false);
+    // No raw outcome JSON is left in the worker's words once it is an outcome entry.
+    for (const entry of entries) if (entry.kind === "text") expect(entry.text.trim().startsWith('{"kind"')).toBe(false);
+    if (item.kinds.includes("outcome")) expect(entries.at(-1)?.kind).toBe("outcome");
+    const list = reader.checklist(text);
+    expect(list ? progressOf(list) : null).toEqual(item.checklist === null ? null : expect.objectContaining(item.checklist));
+    // "Last wrote": the worker's last words, one line.
+    const words = entries.filter((e) => e.kind === "text").at(-1);
+    expect(lastOutputOf(text, reader)).toBe(words?.kind === "text" ? words.text.replace(/\s+/g, " ").trim().slice(0, 279) + (words.text.replace(/\s+/g, " ").trim().length > 280 ? "…" : "") : null);
+  });
+
+  it("masks keys in tool output and hides an .env read, as for every agent", () => {
+    const entries = reader.entries(`${fixture(fixtures[0].file)}\n${SEED[id]()}`);
+    const steps = entries.flatMap((e) => (e.kind === "tools" ? e.steps : []));
+    const printed = steps.find((step) => step.target === "gh auth token");
+    expect(printed?.output).toBeDefined();
+    expect(printed!.output).not.toContain(FAKE_KEY);
+    const env = steps.find((step) => step.target === "cat .env" || step.target === ".env");
+    expect(env?.output).toBe(HIDDEN_ENV_OUTPUT);
+    expect(JSON.stringify(entries)).not.toContain(FAKE_KEY);
+    expect(JSON.stringify(entries)).not.toContain("plainvalue");
+  });
+
+  it("shows a running task's conversation, checklist, last words and activity through the app's API, by the harness its run folder names", async () => {
+    for (const item of fixtures) {
+      const state = tempDir();
+      const sessionId = "0d1e2f3a-4b5c-4d6e-8f70-8192a3b4c5d6";
+      // Every agent's folder is a throwaway one, so nothing here reads the host's own sessions.
+      const env = { CLAUDE_CONFIG_DIR: tempDir(), CODEX_HOME: tempDir(), ...PLACE[id](sessionId, fixture(item.file)) };
+      const api = new LoopApi(state, env);
+      api.registerProject({ slug: "app", title: "App", repoPath: tempDir() });
+      const { task } = api.addQuickTask("app", "Build it -- It works");
+      const workerId = `wrk_${id}`;
+      mkdirSync(path.join(state, "runs", workerId), { recursive: true });
+      writeFileSync(path.join(state, "runs", workerId, "meta.json"), JSON.stringify({ harness: id, sessionId: harness.pinsSessionId ? sessionId : null }));
+      const launcher = { name: "fake", start: async () => ({ id: workerId, sessionId }), poll: async () => null };
+      await api.launchTask("app", task.id, { launcher, provider: harness.spendProvider, spendCheck: () => ({ ok: true as const }) });
+      const running = api.getProject("app").tasks.find((t) => t.id === task.id)!;
+      expect(running.status).toBe("running");
+      expect(api.taskAgent(running)).toBe(harness.label);
+
+      const session = api.taskSession("app", task.id);
+      expect(session.found).toBe(true);
+      expect(session.entries.map((e) => e.kind)).toEqual(harness.session!.entries(fixture(item.file)).map((e) => e.kind));
+      const progress = api.taskProgress(running);
+      expect(progress).toEqual(item.checklist === null ? null : expect.objectContaining(item.checklist));
+      // Without a checklist the app has only the run's start time to show: nothing invented.
+      if (item.checklist === null) expect(session.checklist).toBeUndefined();
+      expect(api.taskLastOutput(running)).toBe(lastOutputOf(fixture(item.file), harness.session));
+      // The stuck sign reads the same transcript.
+      expect(Date.parse(api.taskActiveAt(running)!)).toBeGreaterThan(Date.now() - 60_000);
+      // Read by another agent's reader, the file isn't found: nothing false is shown.
+      const other = HARNESSES.find((h) => h.id !== id)!;
+      expect(api.taskProgress(running, { harness: other })).toBeNull();
+    }
+  });
+});
+
+describe("Codex session reading", () => {
+  it("finds what the worker last wrote behind long tool output, as on the host's own rollouts", () => {
+    const sessionId = "0d1e2f3a-4b5c-4d6e-8f70-8192a3b4c5d7";
+    const filler = Array.from({ length: 40 }, (_, i) => [
+      { type: "custom_tool_call", name: "exec", input: "text(await tools.exec_command({cmd:'pnpm test'}))", call_id: `f${i}` },
+      { type: "custom_tool_call_output", call_id: `f${i}`, output: "x".repeat(10_000) }
+    ]).flat();
+    const lines = [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "The first tests passed." }] }, ...filler]
+      .map((payload) => JSON.stringify({ timestamp: "2026-12-29T00:00:00Z", type: "response_item", payload })).join("\n");
+    expect(lines.length).toBeGreaterThan(LAST_OUTPUT_READ_LIMIT);
+    const env = { CODEX_HOME: tempDir(), CLAUDE_CONFIG_DIR: tempDir(), ...PLACE.codex(sessionId, `${fixture("codex-worker.jsonl").split("\n").slice(0, 2).join("\n")}\n${lines}`) };
+    const task = { status: "running", attempts: [{ id: "a", sessionId, endedAt: null }] } as unknown as LoopTask;
+    expect(taskLastOutput(task, { harness: codexHarness, env })).toBe("The first tests passed.");
+  });
+
+  it("shows the plan as it stood mid-run: the step in progress, and what is left", () => {
+    const lines = fixture("codex-plan.jsonl").split("\n");
+    // Up to the first update_plan only.
+    const first = lines.findIndex((line) => line.includes("tools.update_plan("));
+    const progress = progressOf(codexHarness.session!.checklist(lines.slice(0, first + 1).join("\n"))!);
+    expect(progress).toEqual({ done: 0, total: 5, now: "Inventory ownership, diffs, and validation requirements for every at-risk working copy" });
+  });
+
+  it("reads a direct update_plan call, a failed command, and a long script's output arriving through wait", () => {
+    const items = [
+      { type: "message", role: "user", content: [{ type: "input_text", text: "<environment_context>\n<cwd>/w</cwd>\n</environment_context>" }, { type: "input_text", text: "You are Ellis. Fix it." }] },
+      { type: "function_call", name: "update_plan", arguments: JSON.stringify({ plan: [{ step: "Read", status: "completed" }, { step: "Fix", status: "in_progress" }, { step: "Test", status: "pending" }] }), call_id: "p1" },
+      { type: "custom_tool_call", name: "exec", input: "const r = await tools.exec_command({cmd:'pnpm test'});text(r)", call_id: "c1" },
+      { type: "custom_tool_call_output", call_id: "c1", output: "Script running with cell ID 7\nWall time 1.0 seconds\nOutput:\n" },
+      { type: "function_call", name: "wait", arguments: JSON.stringify({ cell_id: "7" }), call_id: "w1" },
+      { type: "function_call_output", call_id: "w1", output: [{ type: "input_text", text: "Script completed\nWall time 9 seconds\nOutput:\n" }, { type: "input_text", text: JSON.stringify({ exit_code: 1, output: "1 test failed" }) }] },
+      { type: "custom_tool_call", name: "apply_patch", input: "*** Begin Patch\n*** Update File: src/a.ts\n@@\n-a\n+b\n*** End Patch", call_id: "c2" }
+    ].map((payload) => JSON.stringify({ timestamp: "2026-12-29T00:00:00Z", type: "response_item", payload })).join("\n");
+    const entries = codexHarness.session!.entries(items);
+    expect(entries[0]).toEqual({ kind: "brief", text: "You are Ellis. Fix it.", at: "2026-12-29T00:00:00Z" });
+    const steps = entries.flatMap((e) => (e.kind === "tools" ? e.steps : []));
+    expect(steps.map((s) => [s.tool, s.target])).toEqual([["update_plan", null], ["exec_command", "pnpm test"], ["apply_patch", "a.ts"]]);
+    expect(steps[1]).toMatchObject({ failed: true, output: expect.stringContaining("1 test failed") });
+    expect(steps[1].output).not.toContain("Wall time");
+    expect(progressOf(codexHarness.session!.checklist(items)!)).toEqual({ done: 1, total: 3, now: "Fix" });
   });
 });
 

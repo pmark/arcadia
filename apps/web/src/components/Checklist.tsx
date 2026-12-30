@@ -1,7 +1,7 @@
 import type { ChecklistItem, TaskProgress } from "../contract/operator.ts";
 
 /**
- * A running worker's own to-do list (src/loop/session.ts parseChecklist): the
+ * A running worker's own to-do list (src/loop/session.ts, read by its harness's session reader): the
  * Claude Projects checklist, ✓ done, ✱ the one it is on, ○ not started.
  */
 

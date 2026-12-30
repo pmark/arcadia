@@ -74,9 +74,9 @@ const runWrangler: Wrangler = (args, cwd, env) => new Promise((resolve) => {
 });
 
 /** The version Cloudflare serves now; "none" when this Worker was never deployed, null when that can't be told. */
-async function liveVersion(run: Wrangler, name: string, dir: string, env: NodeJS.ProcessEnv): Promise<string | null> {
+async function liveVersion(run: Wrangler, name: string, dir: string, env: NodeJS.ProcessEnv, config = "wrangler.jsonc"): Promise<string | null> {
   // Wrangler prints this JSON, and why a read failed, only at its ordinary log level.
-  const status = await run(["deployments", "status", "--json", "--name", name, "--config", "wrangler.jsonc"], dir, { ...env, WRANGLER_LOG_LEVEL: "log" });
+  const status = await run(["deployments", "status", "--json", "--name", name, "--config", config], dir, { ...env, WRANGLER_LOG_LEVEL: "log" });
   if (status.kind === "absent") return "none";
   if (status.kind !== "ok") return null;
   try {
@@ -88,12 +88,12 @@ async function liveVersion(run: Wrangler, name: string, dir: string, env: NodeJS
 }
 
 /** After a failed Publish: makes sure the version visitors had before is the live one, and says in one sentence what is live. */
-async function putBack(run: Wrangler, name: string, dir: string, env: NodeJS.ProcessEnv, before: string): Promise<string> {
+async function putBack(run: Wrangler, name: string, dir: string, env: NodeJS.ProcessEnv, before: string, config: string): Promise<string> {
   if (before === "none") return "There was no earlier version to put back, so the new one may still be up; publish again to check it.";
-  if ((await liveVersion(run, name, dir, env)) === before) return "The old site is still up.";
-  await run(["rollback", before, "--yes", "--name", name, "--message", "Arcadia: the new version couldn't be confirmed", "--config", "wrangler.jsonc"], dir, env);
+  if ((await liveVersion(run, name, dir, env, config)) === before) return "The old site is still up.";
+  await run(["rollback", before, "--yes", "--name", name, "--message", "Arcadia: the new version couldn't be confirmed", "--config", config], dir, env);
   // Cloudflare's own answer decides, not the command's exit.
-  if ((await liveVersion(run, name, dir, env)) === before) return "Arcadia put the old site back.";
+  if ((await liveVersion(run, name, dir, env, config)) === before) return "Arcadia put the old site back.";
   return "Arcadia couldn't confirm the old site is back; choose the previous version under this Worker's Deployments in Cloudflare.";
 }
 
@@ -137,6 +137,11 @@ export interface SendSiteInput {
   /** How the project records its address, said when a site already live elsewhere is refused. */
   addressHint?: string;
   worker?: SiteWorker;
+  /**
+   * The site's own Wrangler config in `dir` (wrangler.jsonc, wrangler.json or wrangler.toml), used as it is:
+   * nothing is written and `worker` is ignored. Its routes are the site's own, so no address is turned off here.
+   */
+  config?: string;
   /** Called just before a site's first send, so an unconfirmed first Publish can be tried again at the same address. */
   onFirst: () => void;
   env: NodeJS.ProcessEnv;
@@ -162,16 +167,18 @@ export async function sendSite(input: SendSiteInput): Promise<void> {
   if (identity.kind !== "ok") throw fail(LOGIN_HELP);
 
   // Known before anything is sent, so a failure can always put it back.
-  const before = await liveVersion(run, name, dir, env);
+  const config = input.config ?? "wrangler.jsonc";
+  if (input.config !== undefined && !/^wrangler\.(?:jsonc|json|toml)$/.test(input.config)) throw fail("A site's own Cloudflare config is wrangler.jsonc, wrangler.json or wrangler.toml at its top.");
+  const before = await liveVersion(run, name, dir, env, config);
   if (before === null) throw fail("Cloudflare didn't say which version of the site is live now, so nothing was sent.");
   // A site published from here has a version. None means the sign-in is for another account, where sending would create a stray site.
   if (before === "none" && input.published) throw fail(`The connected Cloudflare account has no site named ${name}, so nothing was sent; connect the account you published from.`);
   // Sending to a new domain turns the old address off, and putting a version back doesn't bring an address back.
-  if (before !== "none" && !workers && !input.known) throw fail(`${name} is already live in Cloudflare at another address, so nothing was sent; publish to that address${input.addressHint ? `, or ${input.addressHint}` : ""}.`);
-  const failed = async (message: string) => fail(`${message} ${await putBack(run, name, dir, env, before)}`);
+  if (before !== "none" && !workers && !input.known && input.config === undefined) throw fail(`${name} is already live in Cloudflare at another address, so nothing was sent; publish to that address${input.addressHint ? `, or ${input.addressHint}` : ""}.`);
+  const failed = async (message: string) => fail(`${message} ${await putBack(run, name, dir, env, before, config)}`);
 
   const worker = input.worker ?? {};
-  writeWhole(join(dir, "wrangler.jsonc"), JSON.stringify({
+  if (input.config === undefined) writeWhole(join(dir, "wrangler.jsonc"), JSON.stringify({
     name,
     main: worker.main,
     compatibility_date: "2025-11-01",
@@ -186,7 +193,7 @@ export async function sendSite(input: SendSiteInput): Promise<void> {
   }));
   // Remembered before it goes, so a first Publish that can't be confirmed can be tried again at the same address.
   if (before === "none") input.onFirst();
-  const sent = await run(["deploy", "--config", "wrangler.jsonc"], dir, env);
+  const sent = await run(["deploy", "--config", config], dir, env);
   if (sent.kind === "login") throw fail(LOGIN_HELP);
   if (sent.kind === "timeout") throw await failed("The upload to Cloudflare timed out.");
   if (sent.kind !== "ok") throw await failed("Wrangler couldn't send the site; check the Cloudflare account's Worker permissions and address.");

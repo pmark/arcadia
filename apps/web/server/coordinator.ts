@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { OperatorError, type About, type ConversationMessage, type DecisionCard, type MessagePart, type OperatorSource, type PersonaId } from "../src/contract/operator.ts";
 import type { CoordinatorEvent, CoordinatorStatus } from "../src/contract/coordinator.ts";
 import type { ActionsFactory, CoordinatorAction } from "./coordinatorActions.ts";
-import { isRecapAsk, isTldrAsk, recapSince, tldrSince, tldrSnapshot } from "./tldr.ts";
+import { isRecapAsk, isTldrAsk, portfolioRecapSnapshot, recapScope, recapSince, tldrSince, tldrSnapshot } from "./tldr.ts";
 import { handledLine, handledOf } from "../src/design/handled.ts";
 import { memoryForTurn } from "./memory.ts";
 import { preferencesPath, readPreferences } from "./preferences.ts";
@@ -249,6 +249,28 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
     return approvalLines(read, project, !!opts.selfSlug && project.slug === opts.selfSlug);
   };
 
+  /**
+   * Every Project in the portfolio, for a recap of all of them. The one asked
+   * in is already read; one that can't be read is named, never dropped silently.
+   */
+  const readEveryProject = async (slug: string, here: Awaited<ReturnType<OperatorSource["project"]>>, hereCards: DecisionCard[]) => {
+    const listed = await opts.source.portfolio().then((p) => p.projects, () => [] as { slug: string; title: string }[]);
+    const projects: Awaited<ReturnType<OperatorSource["project"]>>[] = [];
+    const unread: string[] = [];
+    for (const entry of listed.some((p) => p.slug === slug) ? listed : [{ slug, title: here.title }, ...listed]) {
+      if (entry.slug === slug) projects.push(here);
+      else {
+        try {
+          projects.push(await opts.source.project(entry.slug));
+        } catch {
+          unread.push(entry.title || entry.slug);
+        }
+      }
+    }
+    const allCards = await opts.source.cards().catch(() => hereCards);
+    return { projects, unread, allCards };
+  };
+
   /** What the coordinator hasn't seen yet, and the Project's memory, for one turn. */
   const prepare = async (slug: string, project: Awaited<ReturnType<OperatorSource["project"]>>) => {
     const limit = opts.historyLimit ?? 30;
@@ -441,9 +463,14 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         if (skin) {
           const board = await opts.source.board().catch(() => null);
           const since = skin === "recap" ? recapSince(thread, now()) : tldrSince(thread, now());
-          snapshot = tldrSnapshot({ kind: skin, project, cards, board, since, now: now(), approvals: readApprovals(project) });
+          if (skin === "recap" && recapScope(text) === "all") {
+            // "Catch me up" on every project: the same lists, over each Project the portfolio holds.
+            const { projects, unread, allCards } = await readEveryProject(slug, project, cards);
+            snapshot = portfolioRecapSnapshot({ projects: projects.map((p) => ({ project: p, approvals: readApprovals(p) })), cards: allCards, board, since, now: now(), unread });
+            for (const p of projects) snapshot.push(...(opts.source.milestoneRecap?.(p.slug, since.toISOString()) ?? []).map((line) => `${p.title}: ${line}`));
+          } else snapshot = tldrSnapshot({ kind: skin, project, cards, board, since, now: now(), approvals: readApprovals(project) });
           if (skin === "recap") {
-            snapshot.push(...(opts.source.milestoneRecap?.(slug, since.toISOString()) ?? []));
+            if (recapScope(text) !== "all") snapshot.push(...(opts.source.milestoneRecap?.(slug, since.toISOString()) ?? []));
             // What Arcadia finished without the operator over the window, counted from the triage record; an unread record says so.
             let handled: string | null;
             try {

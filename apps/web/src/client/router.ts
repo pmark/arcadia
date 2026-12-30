@@ -38,7 +38,7 @@ import { useEffect, useState } from "react";
 /** A Vision selection lives in the route, including the stop opened from a synthesis citation. */
 export type VisionPlace = { name: "vision"; project?: string; landmark?: string; intention?: string; suggestion?: string };
 
-export type Tab = "map" | "docs" | "crew" | "learned" | "library" | "history" | "velocity" | "settings";
+export type Tab = "map" | "docs" | "crew" | "learned" | "library" | "history" | "velocity" | "settings" | "site";
 export type Sheet = { kind: "task" | "plan" | "proposal" | "doc"; id: string; session?: boolean } | ThreadSheet | null;
 /** A sheet the room draws itself (views/ThreadView.tsx), not the record sheet: a thread, or a card's thread. */
 export type ThreadSheet = { kind: "thread" | "card"; id: string; session?: undefined };
@@ -89,7 +89,7 @@ export function parse(hash: string): Place {
     }
     // Settings keeps the row and field as written: the view says plainly when a link names one it doesn't have.
     if (a === "settings") return { name: "project", slug, tab: "settings", sheet: null, row: b ?? null, field: (b && parts[4]) || null };
-    const tab: Tab = a === "docs" || a === "crew" || a === "learned" || a === "library" || a === "history" || a === "velocity" ? a : "map";
+    const tab: Tab = a === "docs" || a === "crew" || a === "learned" || a === "library" || a === "history" || a === "velocity" || a === "site" ? a : "map";
     return { name: "project", slug, tab, sheet: null };
   }
   if (parts[0] === "projects") return { name: "portfolio" };

@@ -1,13 +1,14 @@
 /**
- * "Catch me up": one press asks a Project's coordinator for Clara's recap
- * (the arcadia-recap skill; server/tldr.ts RECAP_BRIEF), shows it in the
- * Project's conversation as any reply, then has the host speak it in
- * Arcadia's own voice (contract/speech.ts) and plays it here, on the phone or
- * the desk the operator pressed it on. When the host's voice is off, the
- * device's voice reads it instead.
+ * "Catch me up": one press asks for Clara's recap (the arcadia-recap skill;
+ * server/tldr.ts RECAP_BRIEF) of every Project, or, from inside a Project,
+ * of that one. It lands in a conversation as any reply, then the host speaks
+ * it in Arcadia's own voice (contract/speech.ts) and it plays here, on the
+ * phone or the desk the operator pressed it on, never on the host. When the
+ * host's voice can't be reached, the words show on screen, the screen says
+ * so, and the device's voice reads them where it can.
  */
 import { OPERATOR_API_PREFIX, OperatorError, type ConversationMessage } from "../contract/operator.ts";
-import { SPEECH_PATH, speakable } from "../contract/speech.ts";
+import { SPEECH_PATH, VOICE_UNREACHABLE, speakable } from "../contract/speech.ts";
 
 const LAST_PROJECT = "arcadia.catchUp.project";
 
@@ -21,6 +22,11 @@ export function catchUpProject(onScreen: string | null, projects: { slug: string
     last = null;
   }
   if (last && projects.some((p) => p.slug === last)) return last;
+  return projects.find((p) => p.slug === selfSlug)?.slug ?? projects[0]?.slug ?? null;
+}
+
+/** Where a recap of every Project is asked and kept: Arcadia's own Project, else the first. */
+export function homeProject(projects: { slug: string }[], selfSlug = "arcadia"): string | null {
   return projects.find((p) => p.slug === selfSlug)?.slug ?? projects[0]?.slug ?? null;
 }
 
@@ -75,4 +81,9 @@ export function unlockedPlayer(): HTMLAudioElement | null {
     // No speech here: the recap is still in the conversation.
   }
   return audio;
+}
+
+/** Why Arcadia's voice didn't play, as the screen says it: the words are on screen either way. */
+export function unreachableNote(deviceReads: boolean, why = ""): string {
+  return `${VOICE_UNREACHABLE}${why ? ` (${why})` : ""} The words are on screen${deviceReads ? ", and this device is reading them" : ""}.`;
 }
