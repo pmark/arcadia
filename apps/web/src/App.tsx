@@ -55,7 +55,7 @@ import { oneScreenOn, worldOn } from "./client/oneScreen.ts";
 import { BackButton } from "./components/BackButton.tsx";
 import { UpdateButton, UpdateStatus, updateLabel } from "./components/UpdateButton.tsx";
 import { useAppUpdate, useUpdating } from "./client/appUpdate.ts";
-import { needsYouCount } from "./design/attention.ts";
+import { needsYouCount, portfolioSteps } from "./design/attention.ts";
 import { STATUS_WORD } from "./design/status.ts";
 import { useProtectedFocus } from "./client/protectedFocus.ts";
 import { FocusReturn, PassiveFocus, ProtectedFocus } from "./views/ProtectedFocus.tsx";
@@ -269,8 +269,8 @@ function Places() {
   const p = portfolio.data;
   const project = place.name === "project" ? p?.projects.find((x) => x.slug === place.slug) : undefined;
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
-  // Cards waiting on the operator: the one count the chrome always shows, in amber, and never as zero.
-  const waiting = needsYouCount(cards.data ?? []);
+  // Cards and plans stopped at the operator: the one count the chrome always shows, in amber, and never as zero.
+  const waiting = needsYouCount(cards.data ?? [], portfolioSteps(p));
   const calmHome = isZenHome(place, useSavedHome());
   // The app is talking to the host: the home mark sends out a ping (eye only; nothing is announced).
   // An update under way pings it too, until the page is back on the new build.

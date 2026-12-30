@@ -102,7 +102,7 @@ import { productRecoveries } from "./productRecovery.js";
 import { changeTradeOffs, tradeOffViews, type TradeOffChange } from "./tradeOffs.js";
 import { finishedWaiting, type FinishedWaiting } from "./finishedWaiting.js";
 import { closeLiveDeploys, foldDeploySteps, isDeployStep, shipsWithApp, stepDeploys } from "./deployStep.js";
-import { applyOperatorSteps, syncOperatorSteps } from "./operatorSteps.js";
+import { applyOperatorSteps, stoppedAtYou, syncOperatorSteps, type StoppedAtYou } from "./operatorSteps.js";
 import { bringBackPlan, parkPlan } from "./planBurner.js";
 import { planLink } from "./returns.js";
 import { savePlan, savePlanReply, type SavePlanInput, type SavePlanResult } from "./savePlan.js";
@@ -2094,6 +2094,16 @@ export class LoopApi {
   }
 
   /** Puts each plan operator step whose turn came on the board (operatorSteps.ts). Starts nothing. */
+  /**
+   * Every plan stopped at the operator's own step, across projects (operatorSteps.ts
+   * stoppedAtYou). Read-only: a project or board that can't be read adds nothing.
+   */
+  stoppedAtYou(): StoppedAtYou[] {
+    const { projects } = this.focusProjects();
+    const board = readWorkBoard(this.store.stateDir).board?.steps ?? [];
+    return [...projects.values()].flatMap((project) => stoppedAtYou(project, board));
+  }
+
   syncOperatorSteps(projects = this.store.listProjectSlugs().map((slug) => this.store.requireProject(slug))): { added: string[]; closed: string[] } {
     return syncOperatorSteps(this.store.stateDir, projects, this.clock());
   }

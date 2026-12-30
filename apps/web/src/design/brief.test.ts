@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { OVERNIGHT_MS, briefSince, composeBrief, greeting } from "./brief.ts";
-import type { DecisionCard, LoopProject, LoopTask } from "../contract/operator.ts";
+import type { DecisionCard, LoopProject, LoopTask, YourStep } from "../contract/operator.ts";
 
 // 7:30 AM Pacific, the default brief time.
 const NOW = new Date("2026-12-14T15:30:00Z");
@@ -73,5 +73,42 @@ describe("the morning brief", () => {
     expect(greeting(NOW, TZ)).toBe("Good morning.");
     expect(greeting(NOW, "Europe/London")).toBe("Good afternoon.");
     expect(greeting(NOW, "Asia/Kolkata")).toBe("Good evening.");
+  });
+
+  describe("a plan stopped at the operator", () => {
+    const stop = (extra: Partial<YourStep> = {}): YourStep =>
+      ({ project: "trek", taskId: "sign", code: "YOU-SIGN", title: "Sign the store form", plan: { id: "p", title: "Ship to the store" }, waiting: { count: 3, next: "Upload the build" }, ...extra });
+    const tasks = () => [trek([task("sign", { title: "Sign the store form", status: "ready", owner: "operator" }), task("up", { title: "Upload the build", status: "ready" })])];
+
+    it("counts with the cards, says the plan stopped at them and names what waits on it", () => {
+      const brief = composeBrief(tasks(), [card("c1")], ago(9), NOW, TZ, { steps: [stop()] });
+      expect(brief.headline).toBe("Good morning. 2 things need you.");
+      expect(brief.lines).toEqual([
+        "Since yesterday 10:30 PM: nothing merged and nothing stuck.",
+        "First for you in Number Trek: Add a sound library.",
+        "“Ship to the store” in Number Trek has stopped at your step “Sign the store form”; “Upload the build” and 2 more steps wait on it."
+      ]);
+      expect(brief.needYou.map((r) => [r.kind, r.id])).toEqual([["card", "c1"], ["step", "YOU-SIGN"]]);
+    });
+
+    it("leads with the first in the host's shared work order, not a ranking of its own", () => {
+      const brief = composeBrief(tasks(), [card("c1")], ago(9), NOW, TZ, { steps: [stop()], first: { project: "trek", title: "Sign the store form", target: { kind: "step", id: "YOU-SIGN" } } });
+      expect(brief.lines[1]).toBe("First for you in Number Trek: your step “Sign the store form”. “Ship to the store” has stopped at it; “Upload the build” and 2 more steps wait on it.");
+      expect(brief.needYou.map((r) => r.id)).toEqual(["YOU-SIGN", "c1"]);
+      // A card first in the order leads too, even when it isn't the first card.
+      const second = composeBrief(tasks(), [card("c1"), card("c2", { title: "Pick a font" })], ago(9), NOW, TZ, { first: { project: "trek", title: "Pick a font", target: { kind: "card", id: "c2" } } });
+      expect(second.lines[1]).toBe("First for you in Number Trek: Pick a font.");
+      expect(second.needYou.map((r) => r.id)).toEqual(["c2", "c1"]);
+    });
+
+    it("counts a step and its card once, and names more stopped plans by number", () => {
+      const about = card("c1", { taskId: "sign" });
+      expect(composeBrief(tasks(), [about], ago(9), NOW, TZ, { steps: [stop()] }).headline).toBe("Good morning. 1 thing needs you.");
+      const two = composeBrief(tasks(), [], ago(9), NOW, TZ, { steps: [stop(), stop({ project: "trek", taskId: "other", code: "YOU-OTHER", plan: { id: "q", title: "Sounds" } })] });
+      expect(two.headline).toBe("Good morning. 2 things need you.");
+      expect(two.lines[1]).toBe("First for you: “Ship to the store” in Number Trek has stopped at your step “Sign the store form”; “Upload the build” and 2 more steps wait on it. 1 more plan has stopped at you.");
+      // Nothing waiting behind the stopped plan is "next up".
+      expect(two.lines.some((l) => l.startsWith("Next up"))).toBe(false);
+    });
   });
 });
