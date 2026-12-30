@@ -7,7 +7,7 @@ question: Should any project be able to run Lab experiments, with the arcade mov
 
 # The Lab in any project, and the arcade in its own repository
 
-Status: plan written 2026-12-30. The operator said yes to the split that night: the Lab as a feature any project can switch on, the Lab repository for ideas without a project, the arcade in its own repository, and publishing in Arcadia's core. The steps are not built or queued yet, and nothing moves until the operator has seen this. It grants no authority to publish. Why the Lab exists: [docs/lab/README.md](../lab/README.md).
+Status: plan written 2026-12-30. The operator said yes to the split that night: the Lab as a feature any project can switch on, the Lab repository for ideas without a project, the arcade in its own repository, and publishing in Arcadia's core. The operator then made the arcade's repository. The numbered steps are not built or queued yet. It grants no authority to publish. Why the Lab exists: [docs/lab/README.md](../lab/README.md).
 
 ## What the operator asked
 
@@ -30,9 +30,8 @@ Checked in the code on 2026-12-30.
 - **Arcadia finds one Lab.** It takes the first project marked as a Lab (`look()` in `apps/web/server/lab.ts`). A second one would be ignored.
 - **An experiment is known only by its name.** Its address, its private key, its saves and its idea board all use the name alone. Two projects with a "maze" experiment would share saves.
 - **A new experiment is pushed straight to `main`.** That is fine in the Lab. In a project whose `main` goes live, or whose checks cost money, it is not.
-- **The arcade is already in the Lab.** Since 2026-12-29 the Lab's site is the arcade: 34 finished games, their source in `arcade/`, and two pages. Fifteen other experiments sit beside it, hidden.
-- **The Lab has no public address recorded**, so as far as Arcadia knows the arcade has never been published.
-- **The Lab can already publish its site**, on the operator's press, to a `workers.dev` address or a domain on the operator's Cloudflare account. No operator has done it for real yet.
+- **The arcade started in the Lab** and was the Lab's own site. Its games, their source and the site are now being copied to a private repository of their own.
+- **The Lab can already publish its site**, on the operator's press. Only a Lab can, until publishing moves to core.
 - **Make it a project** moves one experiment's folder. It can't move the arcade, which is many folders, a site and a build.
 
 ## The choices that matter
@@ -48,14 +47,12 @@ Checked in the code on 2026-12-30.
 
 ## The arcade goes public first
 
-The shortest route needs none of the steps below. The arcade is already the Lab's site, and the Lab's own **Your site** can publish it. Waiting for core publishing or a new repository would only delay it.
+It doesn't wait for anything below. Its repository holds the games, the site, its builder and its own Cloudflare settings, so it can be published from the operator's Mac on the operator's word for one exact version, the way MartianRover.com is today.
 
-1. **Pick an address that doesn't need the arcade's name** and can last, such as `arcade.` on a domain the operator already owns. A player's saves belong to the address they played at, so changing it later loses saves and breaks shared links.
-2. **Give the site its own Worker name**, not the template's `lab`, so the arcade keeps it when it moves.
-3. **The operator** opens **Lab → Your site**, tries **Preview**, enters the address, and presses **Publish** and **Confirm Publish**.
-4. **When the name is chosen**, change one line in `site/site.json` and publish again.
-
-This is the site only: no app, purchases or unlock.
+- **Use an address that doesn't need the arcade's name** and can last, such as `arcade.` on a domain the operator already owns. A player's saves belong to the address they played at, so changing it later loses saves and breaks shared links.
+- **When the name is chosen**, change one line in the site's settings and publish again.
+- **Don't publish it from the Lab as well.** Operator can do that today, but it would need a second move later, with the address and its records handed over.
+- This is the site only, not an app.
 
 ## Order of work after that
 
@@ -94,30 +91,27 @@ Done when:
 - It publishes through Arcadia's core publishing, only on the operator's press.
 - Play counts and **Hot now** stay with the site they belong to.
 
-### 4. Give the arcade its own repository
+### 4. Make the arcade an ordinary Arcadia project
 
-A game's own source lives here. The engine, and any mechanic many games share, stay in Web Game DSL.
-
-The same games are also playable on Web Game DSL's own site, from copies in its `demos/`. Once the arcade is live, that site should keep a few as examples and link to the arcade for the rest, so no game has two sources. That change belongs to the Web Game DSL project.
-
-**The operator's part:** press **New project** in Operator, or make an empty private repository on GitHub. A plain working name is fine: GitHub sends old links on when a repository is renamed.
-
-**The crew's part.** Done when:
-
-- The new repository holds the 34 games, their source and tests, the site, its covers and its builder. It starts with a fresh history and a note of the Lab commit it came from, so no other experiment's history travels with it.
-- A build there and a build in the Lab give the same games and pages, checked file by file.
-- All games start, change on screen and keep a save, on the check the Lab already uses.
-- It takes over the same address and Worker, so shared links, players' saves and play counts carry on. Arcadia moves its own record of the address from the Lab to the arcade, and the Lab can no longer publish there.
-- Operator previews the arcade from its new home. The operator's press publishes it.
-
-### 5. Tidy the Lab
-
-Only after the operator has seen the arcade working from its new repository.
+Its repository exists. This step brings it into Operator with the features above. A game's own source lives in it. The engine, and any mechanic many games share, stay in Web Game DSL.
 
 Done when:
 
-- The 34 games, `arcade/` and the arcade's pages are gone from the Lab's `main`, in one pull request that can be undone. History keeps them.
-- The 15 other experiments, their saves and their idea boards are untouched.
+- The arcade is a project in Operator, with Experiments on and **Your site** for arranging its pages.
+- Arcadia's core publishes it at the address it already has and to the same Worker, so shared links, players' saves and play counts carry on. The first press after the change is tried on a copy first.
+- The operator can see its play counts, which the site keeps from the first day.
+- A new game goes from a sentence to a playable trial to the public site without leaving the arcade's project.
+
+The same games are also playable on Web Game DSL's own site, from copies in its `demos/`. Once the arcade is live, that site should keep a few as examples and link to the arcade for the rest, so no game has two sources. That change belongs to the Web Game DSL project.
+
+### 5. Tidy the Lab
+
+This one can happen any time after the operator has seen the arcade live.
+
+Done when:
+
+- The Lab's copy of the arcade is gone from its `main`, in one pull request that can be undone. History keeps it.
+- Every other experiment, its saves and its idea board are untouched.
 - The Lab's **Your site** still works, empty, for anyone who wants to share a few experiments from it.
 
 ## What this leaves alone
@@ -131,8 +125,8 @@ Done when:
 
 - **Too many screens.** If Experiments makes a project's page busier for people who never use it, it has failed. It is off by default for that reason.
 - **Experiments that never end.** Ten projects could each gather a pile. They never count as waiting work, and never ask for attention.
-- **Moving the arcade twice.** Doing step 4 before steps 2 and 3 would leave it without its own **Try something new** and **Your site**. The arcade is live from the Lab in the meantime, so there is no hurry.
+- **Two copies of the arcade.** Until step 5 the Lab still has one. Its documents say to change games only in the arcade's repository.
 
 ## Question for the operator
 
-**Recommended:** publish the arcade from the Lab now, then queue steps 1 to 5 in this order once publishing has moved to core.
+**Recommended:** publish the arcade now, then queue steps 1 to 5 in this order once publishing has moved to core.

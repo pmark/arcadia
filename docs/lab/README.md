@@ -42,9 +42,9 @@ The operator, 2026-12-30: "Come to think of it, why shouldn't the Lab functional
 1. **Any project can run experiments.** A shop tries three checkout pages. A game site tries ten games. They stay beside the product they are for, apart from what customers see.
 2. **The Lab stays, as the home for ideas that don't belong to a project yet.** An idea that grows up leaves for its own project, as it can today.
 3. **Publishing belongs to Arcadia, not to the Lab.** Any project's site goes public the same way: preview the exact version, then the operator's own press.
-4. **Real products leave the Lab.** The first is the operator's arcade: dozens of games made quickly. It goes public from the Lab first, because that works today, and then gets a repository of its own.
+4. **Real products leave the Lab.** The first is the operator's arcade: dozens of games made quickly. It has a repository of its own.
 
-The operator agreed to this direction the same night. It isn't built yet, except that one experiment can already become a project. The plan has the order.
+The operator agreed to this direction the same night. Little of it is built yet: one experiment can already become a project, and the arcade has its repository. The plan has the order.
 
 ## How to tell it is working
 
