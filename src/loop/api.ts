@@ -121,8 +121,8 @@ import { ARCADIA_VISION_SOURCES, recoverVision, type VisionRecovery } from "../a
 import type { VisionAuthor } from "./visions.js";
 import { DirectSessions, defaultFindPaths } from "./directSessions.js";
 import { CliWorkerLauncher } from "./workers.js";
-import { readTaskSession, recordedWorkerSteps, taskActiveAt, taskLastOutput, taskProgress, type TaskProgress, type TaskSession } from "./session.js";
-import { harnessById } from "./harness/index.js";
+import { readTaskSession, recordedWorkerSteps, taskActiveAt, taskLastOutput, taskProgress, type SessionSource, type TaskProgress, type TaskSession } from "./session.js";
+import { harnessById, type HarnessAdapter } from "./harness/index.js";
 import { agentSettingsView, checkAgentSettings } from "./agents.js";
 import { endHold, holdChoice } from "./hold.js";
 import { recoveryFor, recoveryOn } from "./recovery.js";
@@ -1971,20 +1971,42 @@ export class LoopApi {
 
   // ---- task sessions ----
 
-  /** A task's worker session, read from the agent's own transcript. Read-only. */
-  taskSession(slug: string, taskId: string, opts: { attemptId?: string; configDir?: string } = {}): TaskSession & { resumeRefusal: string | null } {
+  /**
+   * The harness an attempt's worker ran on, read from its run folder; null
+   * when unknown (a custom worker command, no worker yet, the folder gone),
+   * and the session reader then falls back to Claude Code's, as before adapters.
+   */
+  private attemptHarness(attempt: TaskAttempt | undefined): HarnessAdapter | null {
+    const workerId = attempt?.workerId;
+    if (!workerId || !/^[A-Za-z0-9_-]+$/.test(workerId)) return null;
+    try {
+      const launcher = new CliWorkerLauncher({ runsDir: path.join(this.store.stateDir, "runs"), identity: null, env: this.env });
+      const id = launcher.agentOf({ id: workerId });
+      return id ? harnessById(id) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Where a running task's session is read from: its latest attempt's harness, unless the caller names one. */
+  private sessionSource(task: LoopTask, source: SessionSource): SessionSource {
+    return { env: this.env, ...source, harness: source.harness ?? this.attemptHarness(task.attempts.at(-1)) ?? undefined };
+  }
+
+  /** A task's worker session, read from the agent's own transcript by its harness's reader. Read-only. */
+  taskSession(slug: string, taskId: string, opts: SessionSource & { attemptId?: string } = {}): TaskSession & { resumeRefusal: string | null } {
     const task = requireTask(this.store.requireProject(slug), taskId);
-    return { ...readTaskSession(slug, task, opts), resumeRefusal: resumeRefusal(task) };
+    return { ...readTaskSession(slug, task, { env: this.env, ...opts, harnessOf: (attempt) => opts.harness ?? this.attemptHarness(attempt) }), resumeRefusal: resumeRefusal(task) };
   }
 
   /** How far a running task's worker is through its own to-do list (null when it keeps none). Read-only. */
-  taskProgress(task: LoopTask, opts: { configDir?: string } = {}): TaskProgress | null {
-    return taskProgress(task, opts);
+  taskProgress(task: LoopTask, opts: SessionSource = {}): TaskProgress | null {
+    return taskProgress(task, this.sessionSource(task, opts));
   }
 
   /** What a running task's worker last wrote, one trimmed line, or null when unknown. Read-only. */
-  taskLastOutput(task: LoopTask, opts: { configDir?: string } = {}): string | null {
-    return taskLastOutput(task, opts);
+  taskLastOutput(task: LoopTask, opts: SessionSource = {}): string | null {
+    return taskLastOutput(task, this.sessionSource(task, opts));
   }
 
   /**
@@ -1993,15 +2015,7 @@ export class LoopApi {
    * command, no attempt yet, or the run folder is gone). Read-only.
    */
   taskAgent(task: LoopTask, attempt = task.attempts.at(-1)): string | null {
-    const workerId = attempt?.workerId;
-    if (!workerId) return null;
-    try {
-      const launcher = new CliWorkerLauncher({ runsDir: path.join(this.store.stateDir, "runs"), identity: null, env: this.env });
-      const id = launcher.agentOf({ id: workerId });
-      return id ? harnessById(id).label : null;
-    } catch {
-      return null;
-    }
+    return this.attemptHarness(attempt)?.label ?? null;
   }
 
   taskProgressHistory(attempt: TaskAttempt): ReturnType<typeof recordedWorkerSteps> {
@@ -2015,8 +2029,8 @@ export class LoopApi {
    * waiting question, a busy build), so the app never calls stuck a worker the
    * loop counts as working. Read-only, apart from the busy check's CPU sample.
    */
-  taskActiveAt(task: LoopTask, opts: { configDir?: string } = {}): string | null {
-    let latest = Date.parse(taskActiveAt(task, opts) ?? "");
+  taskActiveAt(task: LoopTask, opts: SessionSource = {}): string | null {
+    let latest = Date.parse(taskActiveAt(task, this.sessionSource(task, opts)) ?? "");
     const attempt = task.attempts.at(-1);
     if (task.status === "running" && attempt?.workerId && attempt.endedAt === null && /^[A-Za-z0-9_-]+$/.test(attempt.workerId)) {
       try {

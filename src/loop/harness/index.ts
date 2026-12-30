@@ -10,6 +10,7 @@ import type { HarnessAdapter } from "./types.js";
 export type { HarnessAdapter, HarnessCapabilities, HarnessLaunch, HarnessLaunchContext } from "./types.js";
 export { claudeHarness, claudeWorkerCommand, defaultWorkerCommand } from "./claude.js";
 export { codexHarness } from "./codex.js";
+export type { ChecklistItem, SessionEntry, SessionReader, SessionStep } from "./transcript.js";
 
 /** ARCADIA_WORKER_HARNESS picks the harness when no --harness is given. Default: claude. */
 export const WORKER_HARNESS_ENV = "ARCADIA_WORKER_HARNESS";
