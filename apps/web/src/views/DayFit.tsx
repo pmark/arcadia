@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { DayFitView, FitDevice, FitEnergy } from "../../../../src/loop/dayFit.ts";
 import { MAX_FIT_MINUTES } from "../../../../src/loop/dayFit.ts";
-import { useRead, useWrite } from "../client/data.tsx";
+import { useRead, useWrite, type Read } from "../client/data.tsx";
 import { href } from "../client/router.ts";
 import { usePhone } from "../client/ui.ts";
 import { goalWords } from "./DailyGoal.tsx";
@@ -17,22 +17,26 @@ export function returnWords(at: string): string {
 }
 
 /** F09 on the live Focus Board: say how long there is and how much energy, get one step that fits, and shorten today without losing anything. */
-export function DayFitPanel() {
+export function DayFitPanel({ base, energy, setEnergy }: {
+  base: Read<DayFitView | null>;
+  energy: FitEnergy | null;
+  setEnergy: (energy: FitEnergy) => void;
+}) {
   const phone = usePhone();
   const [device, setDevice] = useState<FitDevice | null>(null);
-  const [energy, setEnergy] = useState<FitEnergy>("usual");
   const [minutes, setMinutes] = useState<number | null>(null);
   const [other, setOther] = useState("");
   const [undone, setUndone] = useState<DayFitView["undone"] | null>(null);
   const on = device ?? (phone ? "phone" : "desk");
   const asked = minutes ? { minutes, device: on, ...(energy === "low" ? { energy } : {}) } : undefined;
-  const fit = useRead(`day-fit:${asked ? `${asked.minutes}:${asked.device}:${energy}` : ""}`, (s) => s.dayFit ? s.dayFit(asked) : Promise.resolve(null));
+  const preview = useRead(`day-fit:${asked ? `${asked.minutes}:${asked.device}:${energy}` : ""}`, (s) => asked && s.dayFit ? s.dayFit(asked) : Promise.resolve(null));
+  const fit = asked ? preview : base;
   const { run, busy, error } = useWrite();
   const heading = useId();
   // Each choice asks the host again. The last answer keeps the panel standing (and open) meanwhile; only its offer waits.
   const last = useRef<DayFitView | null>(null);
   if (fit.data) last.current = fit.data;
-  const view = fit.data ?? last.current;
+  const view = fit.data ?? last.current ?? base.data;
   const [open, setOpen] = useState(false);
   const shortened = !!view?.shortened;
   useEffect(() => { if (shortened) setOpen(true); }, [shortened]);

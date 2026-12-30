@@ -14,8 +14,8 @@ import { changeOffDuty, offDutyCoverage, offDutyView, type OffDutyChange, type O
 import { addEntry, checkRecord, checkReturn, checkTarget, parkWhy, removeEntries, sideWorkView, type SideEntry, type SideWork, type SideWorkChange, type SideWorkView } from "./sideWork.js";
 import { randomUUID } from "node:crypto";
 import type { FocusInterruptionChange, FocusRecap, FocusRequest, FocusSubject } from "./focusFirewall.js";
-import { boardStepKnown, FOCUS_UNAVAILABLE, PROJECT_UNAVAILABLE, readWorkBoard, readWorkProject, updateWorkBoard } from "./workInputs.js";
-import { WaitClock, type WaitTiming } from "./waitClock.js";
+import { boardStepKnown, FOCUS_UNAVAILABLE, PROJECT_UNAVAILABLE, readWorkBoard, readWorkProject, updateWorkBoard, workBoardWouldChange } from "./workInputs.js";
+import { WaitClock, type WaitMemory, type WaitTiming } from "./waitClock.js";
 import { claimedAttempt, coversExactly, helpClaimKey, HelpClaims, helpRequestKey, independentRefusal, isPreparingStage, projectHelp, scopeRevisionOf, type HelpAuthority, type HelpClaim, type HelpProjection, type PreparingStage } from "./helpOverTime.js";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -102,7 +102,7 @@ import { productRecoveries } from "./productRecovery.js";
 import { changeTradeOffs, tradeOffViews, type TradeOffChange } from "./tradeOffs.js";
 import { finishedWaiting, type FinishedWaiting } from "./finishedWaiting.js";
 import { closeLiveDeploys, foldDeploySteps, isDeployStep, shipsWithApp, stepDeploys } from "./deployStep.js";
-import { applyOperatorSteps, syncOperatorSteps } from "./operatorSteps.js";
+import { applyOperatorSteps, stoppedAtYou, syncOperatorSteps, type StoppedAtYou } from "./operatorSteps.js";
 import { bringBackPlan, parkPlan } from "./planBurner.js";
 import { planLink } from "./returns.js";
 import { savePlan, savePlanReply, type SavePlanInput, type SavePlanResult } from "./savePlan.js";
@@ -258,6 +258,8 @@ function takeBack(step: BoardStep, moved: DayFitRecord["moved"][number]): void {
   if (step.parkedTimes === 0) delete step.parkedTimes;
   if (moved.cameBack) step.cameBack = moved.cameBack;
 }
+
+export interface ReadContext { stateDir: string; env: NodeJS.ProcessEnv; now: Date; waits: WaitMemory }
 
 export class LoopApi {
   readonly store: LoopStore;
@@ -2067,29 +2069,67 @@ export class LoopApi {
     this.bringBoardUpToDate(projects, damaged);
   }
 
+  /** Whether refreshDue() would write the board now. Reads only and takes no lock, so another thread may ask. */
+  refreshIsDue(): boolean {
+    const { projects, damaged } = this.focusProjects();
+    const now = this.clock();
+    return workBoardWouldChange(this.store.stateDir, now, damaged, this.dueChanges(projects, now));
+  }
+
+  /** What another thread needs to read the same records as this one, at the same moment (apps/web/server/readThread.ts). */
+  readContext(): ReadContext {
+    return { stateDir: this.store.stateDir, env: { ...this.env }, now: this.clock(), waits: this.waits.memory() };
+  }
+
+  /** What the last wait observation saw, when another thread made it. Null forgets it, as a failed observation does. */
+  adoptWaits(waits: WaitMemory): void {
+    this.waits.adopt(waits);
+  }
+
   private bringBoardUpToDate(projects: ReadonlyMap<string, LoopProject>, damaged: ReadonlySet<string>): void {
     // A board that can't be read is left exactly as it is.
     if (readWorkBoard(this.store.stateDir).unknown) return;
     const now = this.clock();
-    updateWorkBoard(this.store.stateDir, now, () => damaged, (board, excluded, reserved) => {
+    updateWorkBoard(this.store.stateDir, now, () => damaged, this.dueChanges(projects, now));
+  }
+
+  private dueChanges(projects: ReadonlyMap<string, LoopProject>, now: Date): Parameters<typeof workBoardWouldChange>[3] {
+    return (board, excluded, reserved) => {
       const parked = board.steps.filter((step) => step.parked).length;
       this.wakeVerifiedBoard(board, reserved);
       const woke = board.steps.filter((step) => step.parked).length !== parked;
       const sync = applyOperatorSteps(board, [...projects.values()].filter((project) => !excluded.has(project.slug)), now, reserved);
       return { changed: woke || sync.added.length > 0 || sync.closed.length > 0, result: undefined };
-    });
+    };
   }
 
   board(): BoardView {
     const { projects, damaged } = this.focusProjects();
     this.bringBoardUpToDate(projects, damaged);
+    return this.boardOf(projects, damaged, true);
+  }
+
+  /** The board as it is stored, brought up to date by nobody: for another thread, which only reads (refreshIsDue). */
+  boardAsStored(): BoardView {
+    const { projects, damaged } = this.focusProjects();
+    return this.boardOf(projects, damaged, true);
+  }
+
+  /** The board's steps without their waits and help, which cost a full read of every record. */
+  boardSteps(): BoardView["steps"] {
+    const { projects, damaged } = this.focusProjects();
+    this.bringBoardUpToDate(projects, damaged);
+    return this.boardOf(projects, damaged, false).steps;
+  }
+
+  private boardOf(projects: ReadonlyMap<string, LoopProject>, damaged: ReadonlySet<string>, waits: boolean): BoardView {
     const read = readWorkBoard(this.store.stateDir);
     const view = boardView(read.board, (slug) => projects.get(slug) ?? null, this.store.isKilled());
     for (const step of view.steps) step.selectionRevision = stepSelectionRevision(step, projects.get(step.project) ?? null, view.killed);
     if (read.unknown) view.unavailable = FOCUS_UNAVAILABLE;
     for (const project of view.projects) if (damaged.has(project.slug)) project.registered = true;
     const steps = view.steps.filter((step) => step.kind === "you" && step.planTask && !step.doneAt);
-    if (steps.length === 0) return view;
+    if (!waits || steps.length === 0) return view;
     const snapshot = this.workSnapshot(steps.map((step) => step.project));
     const items = new Map(snapshot.projects.flatMap((project) => project.items.map((item) => [item.id, item] as const)));
     for (const step of steps) {
@@ -2108,6 +2148,16 @@ export class LoopApi {
   }
 
   /** Puts each plan operator step whose turn came on the board (operatorSteps.ts). Starts nothing. */
+  /**
+   * Every plan stopped at the operator's own step, across projects (operatorSteps.ts
+   * stoppedAtYou). Read-only: a project or board that can't be read adds nothing.
+   */
+  stoppedAtYou(): StoppedAtYou[] {
+    const { projects } = this.focusProjects();
+    const board = readWorkBoard(this.store.stateDir).board?.steps ?? [];
+    return [...projects.values()].flatMap((project) => stoppedAtYou(project, board));
+  }
+
   syncOperatorSteps(projects = this.store.listProjectSlugs().map((slug) => this.store.requireProject(slug))): { added: string[]; closed: string[] } {
     return syncOperatorSteps(this.store.stateDir, projects, this.clock());
   }

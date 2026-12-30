@@ -1,4 +1,4 @@
-import type { DecisionCard, Portfolio as PortfolioT, ProjectSummary, Status } from "../contract/operator.ts";
+import type { DecisionCard, Portfolio as PortfolioT, ProjectSummary, Status, YourStep } from "../contract/operator.ts";
 import { useRead } from "../client/data.tsx";
 import { href } from "../client/router.ts";
 import { taskStatus } from "../design/status.ts";
@@ -8,7 +8,7 @@ import { DecisionCardView } from "../components/DecisionCardView.tsx";
 import { Mark } from "../components/Mark.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph, StatusPair } from "../components/StatusGlyph.tsx";
-import { needsYouNow } from "../design/attention.ts";
+import { needsYouNow, portfolioSteps, stepsNeedingYou } from "../design/attention.ts";
 import { Reading, Failed, Stale } from "../components/Reading.tsx";
 import { CardPattern } from "../components/CardPattern.tsx";
 import { useVoice } from "../voice/VoiceProvider.tsx";
@@ -33,6 +33,8 @@ export function Portfolio() {
   const p = portfolio.data;
   const projects = [...p.projects].sort((a, b) => ORDER.indexOf(a.health) - ORDER.indexOf(b.health) || b.openCards - a.openCards);
   const asking = (cards.data ?? []).filter(needsYouNow);
+  // Plans stopped at the operator count with the cards, once each (design/attention.ts).
+  const steps = stepsNeedingYou(cards.data ?? [], portfolioSteps(p));
 
   return (
     <div className="stack-group">
@@ -42,7 +44,7 @@ export function Portfolio() {
       <a className="btn" href={href({ name: "display" })}>Room display</a>
       <Stale read={portfolio} />
       <Stale read={cards} />
-      {cards.data ? <NeedsYou cards={asking} portfolio={p} focusId={focusId} /> : cards.state === "error" ? <Failed error={cards.error} /> : <Reading what="what needs you" card="standard" />}
+      {cards.data ? <NeedsYou cards={asking} steps={steps} portfolio={p} focusId={focusId} /> : cards.state === "error" ? <Failed error={cards.error} /> : <Reading what="what needs you" card="standard" />}
       <section aria-label="Projects">
         <BarKey />
         <div className="portfolio-grid">
@@ -74,8 +76,8 @@ export function Portfolio() {
  * What needs the operator, folded to one row that goes to Focus, where cards
  * are answered. The card the voice is talking about opens here in full.
  */
-export function NeedsYou({ cards, portfolio, focusId }: { cards: DecisionCard[]; portfolio: PortfolioT; focusId: string | null }) {
-  if (cards.length === 0) {
+export function NeedsYou({ cards, steps = [], portfolio, focusId }: { cards: DecisionCard[]; steps?: YourStep[]; portfolio: PortfolioT; focusId: string | null }) {
+  if (cards.length + steps.length === 0) {
     return (
       <section className="panel row needs-row" aria-label="Needs you">
         <StatusGlyph status="done" size="md" />
@@ -87,18 +89,38 @@ export function NeedsYou({ cards, portfolio, focusId }: { cards: DecisionCard[];
   }
   const spoken = focusId ? cards.find((c) => c.id === focusId) : undefined;
   const projectOf = (slug: string) => portfolio.projects.find((x) => x.slug === slug) ?? null;
-  const n = cards.length;
+  const n = cards.length + steps.length;
+  // Cards alone keep their word; with a plan stopped at the operator, the total is in things.
+  const word = steps.length === 0 ? (n === 1 ? "card" : "cards") : n === 1 ? "thing" : "things";
+  // A lone stopped plan opens its step; anything else opens Focus, where cards are answered.
+  const to = cards.length === 0 && steps.length === 1 ? href({ name: "board", step: null, focus: { kind: "step", id: steps[0].code } }) : href({ name: "board", step: null, home: "full" });
   return (
     <section className="needs-you" aria-label={`Needs you: ${n}`}>
       {/* The route to Needs you. Its total is said in words: the one amber badge is Focus's, in the header. */}
-      <a className="panel row needs-row" href={href({ name: "board", step: null, home: "full" })} aria-label={`Needs you: ${n} ${n === 1 ? "card" : "cards"}. Answer them on Focus.`}>
+      <a className="panel row needs-row" href={to} aria-label={`Needs you: ${n} ${word}. ${steps.length ? "Do or answer them" : "Answer them"} on Focus.`}>
         <StatusGlyph status="attention" size="md" />
         <span className="t-heading grow">Needs you</span>{" "}
         <span className="t-label needs-total">
-          {n} {n === 1 ? "card" : "cards"}
+          {n} {word}
         </span>
         <span className="chevron" aria-hidden="true" />
       </a>
+      {steps.length > 0 && (
+        <ul className="stack needs-stopped" aria-label="Plans stopped at you">
+          {steps.map((step) => (
+            <li key={`${step.project}:${step.taskId}`}>
+              <a className="panel row" href={href({ name: "board", step: null, focus: { kind: "step", id: step.code } })}>
+                <span className="grow t-small">
+                  {portfolio.projects.find((x) => x.slug === step.project)?.title ?? step.project}: “{step.plan.title}” has stopped at your step “{step.title}”.
+                  {step.waiting.count > 0 && step.waiting.next ? ` “${step.waiting.next}”${step.waiting.count > 1 ? ` and ${step.waiting.count - 1} more` : ""} wait${step.waiting.count > 1 ? "" : "s"} on it.` : ""}
+                  {step.minutes ? ` About ${step.minutes} min.` : ""}
+                </span>
+                <span className="chevron" aria-hidden="true" />
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
       {spoken && <DecisionCardView key={spoken.id} card={spoken} project={projectOf(spoken.project)} />}
     </section>
   );

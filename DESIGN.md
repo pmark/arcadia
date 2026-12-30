@@ -68,7 +68,7 @@ Status is the most important thing the app draws, so it has one fixed encoding e
 | `idle` | warm grey | dashed ring | none |
 | `unknown` | faint ink | hollow diamond | none; never shown as calm |
 
-`attention` means *the operator is needed*. Only an open Card may produce it. Next to a status glyph, the status word is set in `type.label`, the way the site's status board pairs a dot with a mono word. Rust is never a status colour: it means "Arcadia" or "this Project", not "something is wrong".
+`attention` means *the operator is needed*. Only an open Card, or a plan stopped at the operator's own step, may produce it: the one rule in `apps/web/src/design/attention.ts`. A plan stops at the operator when the step of theirs whose turn has come waits in a started plan; a paused, held or back-burner plan, a later step and a Focus Board step with no plan behind it do not count, and a step and an open Card about the same thing count once. The Focus badge, the weather, Zen, Portfolio, the brief and the voice all count with that rule, so they say one number. Next to a status glyph, the status word is set in `type.label`, the way the site's status board pairs a dot with a mono word. Rust is never a status colour: it means "Arcadia" or "this Project", not "something is wrong".
 
 ### Type
 

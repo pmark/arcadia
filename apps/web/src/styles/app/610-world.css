@@ -535,6 +535,8 @@
   background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
 }
 .world-table {
+  /* Holds the cells' .sr-only words, which would otherwise widen the page past the scroll. */
+  position: relative;
   padding: var(--space-inset-card);
   overflow-x: auto;
   background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);

@@ -9,8 +9,8 @@ import { describe, expect, it } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { needsYouCount, needsYouNow } from "./attention.ts";
-import type { DecisionCard } from "../contract/operator.ts";
+import { needsYouCount, needsYouNow, portfolioSteps, stepsNeedingYou } from "./attention.ts";
+import type { DecisionCard, YourStep } from "../contract/operator.ts";
 import { appCss } from "../../scripts/css-sources.mjs";
 
 const web = fileURLToPath(new URL("../..", import.meta.url));
@@ -21,6 +21,7 @@ const AUDITED: Record<string, number> = {
   "src/contract/operator.ts": 1,
   "src/design/attention.ts": 1,
   "src/design/digest.ts": 1,
+  "src/design/brief.ts": 1,
   "src/design/status.ts": 4,
   "src/design/work.ts": 1,
   "src/design/thread.ts": 2,
@@ -66,6 +67,34 @@ describe("needsYouNow: the one rule for amber", () => {
   it("counts one number, never a notice or an answered card", () => {
     expect(needsYouCount([card({}), card({ kind: "failed" }), card({ kind: "done", options: [] }), card({ answer: { optionId: "a", note: null, by: "operator", answeredAt: "x" } })])).toBe(2);
     expect(needsYouCount([])).toBe(0);
+  });
+});
+
+const step = (extra: Partial<YourStep> = {}): YourStep =>
+  ({ project: "p", taskId: "task_sign", code: "YOU-SIGN", title: "Sign the form", plan: { id: "plan_1", title: "Launch" }, waiting: { count: 2, next: "Ship it" }, ...extra });
+
+describe("a plan stopped at the operator's own step counts with the open cards", () => {
+  it("adds each stopped plan to the one number", () => {
+    expect(needsYouCount([card({})], [step()])).toBe(2);
+    expect(needsYouCount([], [step(), step({ project: "q", taskId: "task_other", code: "YOU-OTHER" })])).toBe(2);
+    expect(needsYouCount([], [])).toBe(0);
+  });
+
+  it("counts a step and an open card about the same thing once, as the card", () => {
+    const about = card({ project: "p", taskId: "task_sign" });
+    expect(needsYouCount([about], [step()])).toBe(1);
+    expect(stepsNeedingYou([about], [step()])).toEqual([]);
+    // Same task id in another project is another thing.
+    expect(needsYouCount([card({ project: "q", taskId: "task_sign" })], [step()])).toBe(2);
+    // An answered card no longer covers the step: the step still waits.
+    expect(needsYouCount([{ ...about, answer: { optionId: "a", note: null, by: "operator", answeredAt: "x" } }], [step()])).toBe(1);
+    // A step listed twice is one step.
+    expect(needsYouCount([], [step(), step()])).toBe(1);
+  });
+
+  it("reads every project's stopped plans from the portfolio, none from an older host", () => {
+    expect(portfolioSteps({ projects: [{ yourSteps: [step()] }, {}, { yourSteps: [] }] })).toEqual([step()]);
+    expect(portfolioSteps(null)).toEqual([]);
   });
 });
 
