@@ -7,6 +7,7 @@ import { checkThreadInput } from "./threads.ts";
 import { markIssue } from "./newProject.ts";
 import { checkPlaceLinks } from "./places.ts";
 import type { AnswerMilestone, ReviewSuggestion, SaveVision } from "./vision.ts";
+import type { FocusRequest } from "./operator.ts";
 import { AGENT_SPLITS, DIGEST_MAX_MINUTES, DRAWN_MARK, INSTRUCTIONS_MAX, OperatorError, PLAN_DRAFT_LIMITS, PLAN_MOVES, PERSONA_IDS, PUSH_CHANNELS, SETTINGS_KEYS, TASK_WORKERS, type OperatorSource, type PersonaId, type PlanMove, type PortfolioSettingsPatch, type SettingsPatch, type StepPatch, type ParkWake } from "./operator.ts";
 import { MAX_PARK_WHY, wakeRefusal } from "../../../../src/loop/backBurner.ts";
 import { MAX_FIT_MINUTES, validFitRequest } from "../../../../src/loop/dayFit.ts";
@@ -406,19 +407,37 @@ export const ROUTES = {
     return keep ? s.changeSideWork({ keep: input }) : s.changeSideWork({ switch: { ...input, record: body.record } });
   } },
   beginFocus: { method: "POST", path: "/protected-focus/start", call: (s, _p, _q, b) => {
-    const { kind, id, project, minutes } = (b ?? {}) as Record<string, unknown>;
-    if ((kind !== "task" && kind !== "step") || typeof id !== "string" || !id || typeof project !== "string" || !project ||
+    const { kind, id, project, minutes, title, startsAt } = (b ?? {}) as Record<string, unknown>;
+    const invalid = kind === "creative" ? "Choose a project, name the creative block and set a planned return within 8 hours."
+      : "Choose a step and a planned return within 8 hours.";
+    if (typeof project !== "string" || !project ||
         typeof minutes !== "number" || !Number.isInteger(minutes) || minutes < 1 || minutes > 480) {
-      throw new OperatorError("invalid", "Choose a step and a planned return within 8 hours.");
+      throw new OperatorError("invalid", invalid);
+    }
+    let input: FocusRequest;
+    if (kind === "creative" && typeof title === "string" && (startsAt === undefined || typeof startsAt === "string")) {
+      input = { kind, project, minutes, title, startsAt };
+    } else if ((kind === "task" || kind === "step") && typeof id === "string" && id) {
+      input = { kind, id, project, minutes, title: "" };
+    } else {
+      throw new OperatorError("invalid", invalid);
     }
     if (!s.beginFocus) throw new OperatorError("unavailable", "This host can't protect focus yet.");
-    return s.beginFocus({ kind, id, project, minutes, title: "" });
+    return s.beginFocus(input);
+  } },
+  changeFocusInterruption: { method: "POST", path: "/protected-focus/interruption", call: (s, _p, _q, b) => {
+    const { reason } = (b ?? {}) as Record<string, unknown>;
+    if (reason !== null && typeof reason !== "string") throw new OperatorError("invalid", "Correct the reason or hold the interruption.");
+    if (!s.changeFocusInterruption) throw new OperatorError("unavailable", "This host can't change interruption reasons yet.");
+    return s.changeFocusInterruption({ since: str(b, "since", 40), id: str(b, "id", 40), cardId: str(b, "cardId", 200), reason });
   } },
   endFocus: { method: "POST", path: "/protected-focus/end", call: (s, _p, _q, b) => {
-    const { since } = (b ?? {}) as Record<string, unknown>;
-    if (typeof since !== "string" || !Number.isFinite(Date.parse(since))) throw new OperatorError("invalid", "The focus start time is required.");
+    const { since, id } = (b ?? {}) as Record<string, unknown>;
+    if (typeof since !== "string" || !Number.isFinite(Date.parse(since)) || (id !== undefined && typeof id !== "string")) {
+      throw new OperatorError("invalid", "The focus start time is required.");
+    }
     if (!s.endFocus) throw new OperatorError("unavailable", "This host can't end focus yet.");
-    return s.endFocus(since);
+    return id === undefined ? s.endFocus(since) : s.endFocus(since, id);
   } },
   triage: {
     method: "GET",

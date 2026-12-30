@@ -58,7 +58,7 @@ export interface CardsFile {
   dailyGoal?: import("./dailyGoal.js").DailyGoal;
   dayFit?: import("./dayFit.js").DayFitRecord;
   offDuty?: import("./offDuty.js").OffDutyRecord;
-  lastFocusRecap?: { since: string; recap: FocusRecap };
+  lastFocusRecap?: { since: string; id?: string; recap: FocusRecap };
   decisionBreak?: import("./decisionBreak.js").DecisionBreakRecord;
   /** Side work kept for later and commitments a switch set aside (sideWork.ts). */
   sideWork?: import("./sideWork.js").SideWorkRecord;

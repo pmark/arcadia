@@ -25,6 +25,7 @@
  * are ordinary draft items.
  */
 import type { CardsFile } from "./store.js";
+import { activeFocus } from "./focusFirewall.js";
 
 /** What brings set-aside work back. */
 export type SideReturn = { kind: "focus-ends" } | { kind: "at"; at: string };
@@ -96,7 +97,7 @@ export const MAX_IDEA_CHARS = 2000;
 /** Whether an entry has come back: its focus ended, or its time came while no focus is protected. */
 export function isBack(entry: SideEntry, file: Pick<CardsFile, "focus">, now: Date): boolean {
   if (entry.returns.kind === "focus-ends") return file.focus?.since !== entry.since;
-  return now.getTime() >= Date.parse(entry.returns.at) && !file.focus;
+  return now.getTime() >= Date.parse(entry.returns.at) && !activeFocus(file.focus, now);
 }
 
 export function sideWorkView(file: Pick<CardsFile, "focus" | "sideWork">, now: Date): SideWorkView {

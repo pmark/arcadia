@@ -5,7 +5,7 @@
 import { readStanding, removeStanding, type StandingRule } from "./standing.js";
 import { recordStandingAnswer } from "./standingOffers.js";
 import { cardItemId, readWorkSnapshot, requestWaitId, withWaitTiming } from "./workSnapshot.js";
-import { finishFocus, focusOrder, holdFocusNotices, readFocus, startFocus } from "./focusPeriod.js";
+import { changeFocusInterruption, finishFocus, focusOrder, holdFocusNotices, readFocus, startFocus } from "./focusPeriod.js";
 import { changeDecisionBreak, decisionBreakView, type DecisionBreakChange } from "./decisionBreak.js";
 import { changeDailyGoal, dailyGoal, type DailyGoal, type DailyGoalChange } from "./dailyGoal.js";
 import { fitDay, fitStepOf, movedWhy, tomorrowStart, type DayFitChange, type DayFitRecord, type DayFitView, type FitAsk } from "./dayFit.js";
@@ -13,7 +13,7 @@ import { digestBackends } from "./notify.js";
 import { changeOffDuty, offDutyCoverage, offDutyView, type OffDutyChange, type OffDutyCoverage, type OffDutyView } from "./offDuty.js";
 import { addEntry, checkRecord, checkReturn, checkTarget, parkWhy, removeEntries, sideWorkView, type SideEntry, type SideWork, type SideWorkChange, type SideWorkView } from "./sideWork.js";
 import { randomUUID } from "node:crypto";
-import type { FocusRecap, FocusRequest } from "./focusFirewall.js";
+import type { FocusInterruptionChange, FocusRecap, FocusRequest, FocusSubject } from "./focusFirewall.js";
 import { boardStepKnown, FOCUS_UNAVAILABLE, PROJECT_UNAVAILABLE, readWorkBoard, readWorkProject, updateWorkBoard } from "./workInputs.js";
 import { WaitClock, type WaitTiming } from "./waitClock.js";
 import { claimedAttempt, coversExactly, helpClaimKey, HelpClaims, helpRequestKey, independentRefusal, isPreparingStage, projectHelp, scopeRevisionOf, type HelpAuthority, type HelpClaim, type HelpProjection, type PreparingStage } from "./helpOverTime.js";
@@ -341,7 +341,18 @@ export class LoopApi {
   // ---- reading ----
 
   protectedFocus() {
-    return readFocus(this.store, this.env, this.clock());
+    return readFocus(this.store, this.env, this.clock(), (focus) => {
+      if (focus.kind !== "creative" || !focus.vision) return;
+      const scope = focus.vision.scope === "portfolio" ? { kind: "portfolio" as const } : { kind: "project" as const, slug: focus.project };
+      try {
+        const view = this.visions.view(scope);
+        if (scope.kind === "project" && view.consent !== "on") return;
+        return view.revisions.find(({ revision }) => revision === focus.vision?.revision)?.text;
+      } catch {
+        // The optional vision must not take the block or its firewall off screen.
+        return;
+      }
+    });
   }
 
   resumeStep() {
@@ -575,18 +586,40 @@ export class LoopApi {
   }
 
   beginFocus(input: FocusRequest) {
+    const now = this.clock();
+    if (input.kind === "creative") {
+      const title = input.title.trim();
+      if (!title || title.length > 200) throw new Error("Name what you want to explore in 200 characters or fewer.");
+      const starts = input.startsAt === undefined ? now : new Date(input.startsAt);
+      if (!Number.isFinite(starts.getTime()) || starts < now) throw new Error("Choose a future start or start now.");
+      const projectVision = this.visions.view({ kind: "project", slug: input.project });
+      let vision: Extract<FocusSubject, { kind: "creative" }>["vision"];
+      if (projectVision.consent === "on" && projectVision.current) {
+        vision = { scope: "project", revision: projectVision.revision };
+      } else {
+        const portfolio = this.visions.view({ kind: "portfolio" });
+        if (portfolio.current) vision = { scope: "portfolio", revision: portfolio.revision };
+      }
+      return startFocus(this.store, {
+        kind: "creative", id: randomUUID(), project: input.project, title, minutes: input.minutes, ...(vision ? { vision } : {})
+      }, now, undefined, starts);
+    }
     const entry = input.kind === "step"
       ? this.board().steps.find((step) => step.code === input.id && step.project === input.project)
       : this.getProject(input.project).tasks.find((task) => task.id === input.id && !task.withdrawn);
     if (!entry) throw new Error("The selected step could not be found.");
-    const now = this.clock();
     return startFocus(this.store, { ...input, title: entry.title }, now, (file) => {
       this.releaseSideParks(this.takeSideEntries(file, input), now);
     });
   }
 
-  endFocus(since: string) {
-    const recap = finishFocus(this.store, since, this.env, this.clock());
+  changeFocusInterruption(change: FocusInterruptionChange) {
+    changeFocusInterruption(this.store, this.env, this.clock(), change);
+    return this.protectedFocus();
+  }
+
+  endFocus(since: string, id?: string) {
+    const recap = finishFocus(this.store, since, this.env, this.clock(), undefined, id);
     this.returnSideSteps(since);
     return recap;
   }
@@ -620,7 +653,7 @@ export class LoopApi {
     const apply = (file: CardsFile) => {
       // Keep the focus fixed through the draft and board writes. A step switch keeps the same start time.
       const focus = file.focus;
-      if (!focus || focus.since !== since || focus.kind !== kind || focus.id !== id || focus.project !== project) {
+      if (!focus || focus.kind === "creative" || focus.since !== since || focus.kind !== kind || focus.id !== id || focus.project !== project) {
         throw new Error("This focus already ended or changed on another device.");
       }
       let side: SideWork;

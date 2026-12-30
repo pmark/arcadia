@@ -51,6 +51,57 @@ function patchTask(api: LoopApi, taskId: string, patch: Partial<LoopTask>, slug 
 }
 
 describe("the live focus firewall", () => {
+  it("protects a reserved creative block only from its start and holds urgency without harm or a cost inside the block", async () => {
+    const { api, add, restart, advance } = setup();
+    const at = (minutes: number) => new Date(time.getTime() + minutes * 60_000);
+    const facts = [
+      { code: "MO-1", title: "Urgent routine review", consequenceAt: at(20).toISOString() },
+      { code: "MO-2", title: "Exact return", waitingCost: "A slot expires.", consequenceAt: at(40).toISOString() },
+      { code: "MO-3", title: "Too late", waitingCost: "A second slot expires.", consequenceAt: at(41).toISOString() },
+      { code: "MO-4", title: "Cost inside the block", waitingCost: "The window closes.", consequenceAt: at(39).toISOString() },
+      { code: "MO-5", title: "Customers harmed now", customerHarm: "Checkout is down." },
+    ];
+    api.importBoard({ title: "Focus", projects: [{ slug: "midi", title: "MIDI Opener" }], steps: facts.map((fact) => ({ ...fact, project: "midi", kind: "agent" })) });
+    const reserve = () => api.beginFocus({ kind: "creative", project: "midi", title: "Compose a new lesson", startsAt: at(10).toISOString(), minutes: 30 });
+    const first = reserve().period;
+    expect(api.endFocus(first.since, first.id)).toEqual({ held: [], gaps: [] });
+    const { period } = reserve();
+    expect(api.endFocus(first.since, first.id)).toEqual({ held: [], gaps: [] });
+    expect(restart().protectedFocus()).toMatchObject({ scheduled: true, period });
+    expect(api.holdFocusNotices([])).toBe(false);
+    const cards = facts.map((fact) => {
+      const task = add("midi");
+      const card = api.store.updateCards((file) => raiseCard(file, {
+        project: "midi", taskId: task.id, kind: "needs-you", title: fact.title, questionKey: fact.code,
+        body: "", links: [], options, recommended: null,
+      }, at(10)).card);
+      patchTask(api, task.id, { status: "needs-you", boardCode: fact.code, openCardId: card.id });
+      return card;
+    });
+    advance(at(10));
+    expect(api.holdFocusNotices([])).toBe(true);
+    expect(restart().protectedFocus()).toMatchObject({ held: [{ cardId: cards[0].id }] });
+    const reasons = [cards[3].id, cards[4].id];
+    const view = restart().protectedFocus()!;
+    expect([view.alert, ...(view.more ?? [])].map((alert) => alert?.cardId).sort()).toEqual(reasons.sort());
+    const change = { since: period.since, id: period.id };
+    expect(() => api.changeFocusInterruption({ ...change, cardId: cards[0].id, reason: "Urgent" })).toThrow("no longer shown");
+    api.changeFocusInterruption({ ...change, cardId: cards[3].id, reason: "There is a fee to rebook this slot." });
+    api.changeFocusInterruption({ ...change, cardId: cards[4].id, reason: null });
+    const notify = vi.fn();
+    const deps: Parameters<LoopApi["pollWorkers"]>[0] = {
+      launcher: { name: "test", start: async () => { throw new Error("No launch expected"); }, poll: async () => null },
+      provider: "test", notify,
+    };
+    await restart().pollWorkers(deps);
+    await restart().pollWorkers(deps);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify.mock.calls[0][0]).toMatchObject({ cardIds: [cards[3].id], focusAlert: { waitingCost: "There is a fee to rebook this slot." } });
+    expect(restart().endFocus(period.since, period.id).held.map(({ id }) => id).sort()).toEqual(
+      [cards[0].id, cards[1].id, cards[2].id, cards[4].id].sort()
+    );
+  });
+
   it("keeps decisions available after the daily goal while the worker watch finishes agent work", async () => {
     const { api, add, restart, advance } = setup();
     const task = add("midi");

@@ -1,6 +1,6 @@
 import type { Board, BoardStep, ConversationMessage, DecisionCard, LoopTask, Persona } from "../contract/operator.ts";
 import type { DraftItem } from "../contract/drafts.ts";
-import type { FocusTarget } from "../../../../src/loop/focusFirewall.ts";
+import type { FocusSubject } from "../../../../src/loop/focusFirewall.ts";
 import { threadKey } from "../contract/threads.ts";
 
 /**
@@ -39,7 +39,7 @@ export interface WorkingRecord extends Record<RecordPart, RecordLine[]> {
 }
 
 export interface RecordInput {
-  focus: FocusTarget;
+  focus: FocusSubject;
   /** The board step, when the focus is one and the board was read. */
   step: BoardStep | null;
   /** The loop task behind it, when there is one. */
@@ -57,7 +57,7 @@ export interface RecordInput {
 }
 
 /** The thread keys that are this step's: its own, its task's and its task's open card. */
-export function stepKeys(focus: FocusTarget, step: BoardStep | null, task: LoopTask | null): Set<string> {
+export function stepKeys(focus: FocusSubject, step: BoardStep | null, task: LoopTask | null): Set<string> {
   const keys = new Set<string>();
   if (focus.kind === "step") keys.add(threadKey({ kind: "step", code: focus.id }));
   if (task) keys.add(threadKey({ kind: "task", id: task.id }));
@@ -114,7 +114,7 @@ export function workingRecord(input: RecordInput): WorkingRecord {
   const lastReport = [...ended].reverse().find((attempt) => attempt.report);
 
   const intent: RecordLine[] = [];
-  intent.push({ text: step?.title ?? task?.title ?? focus.title, basis: "fact", source: step ? "the step" : task ? "the task" : "the step or task you opened" });
+  intent.push({ text: step?.title ?? task?.title ?? focus.title, basis: "fact", source: focus.kind === "creative" ? "your creative block" : step ? "the step" : task ? "the task" : "the step or task you opened" });
   if (serves) intent.push({ text: `${serves.plan}: ${serves.outcome}`, basis: "fact", source: "its plan's outcome" });
   if (task?.ask) intent.push({ text: clip(task.ask), basis: "fact", source: "your words that asked for it" });
   for (const done of step?.acceptance ?? task?.acceptance ?? []) intent.push({ text: `Done when: ${done}`, basis: "fact", source: step ? "the step" : "the task" });
@@ -172,7 +172,9 @@ export function workingRecord(input: RecordInput): WorkingRecord {
     openQuestion.push({ text: clip(question), basis: "guess", source: answered ? "your last question in the thread; it got a reply, whether that answered it isn't known" : "your last question in the thread; no reply is recorded" });
   }
 
-  const nextAction = nextActionOf({ step, task, card, openCardId, instructions, beside, people });
+  const nextAction = focus.kind === "creative"
+    ? { text: focus.title, basis: "fact" as const, source: "your creative block" }
+    : nextActionOf({ step, task, card, openCardId, instructions, beside, people });
 
   const withoutYou: RecordLine[] = [];
   if (task && task.owner !== "operator" && task.status === "running") {
@@ -237,7 +239,7 @@ export interface Change {
 /** What the app kept of the record when it last drew it (client/workingRecord.ts). */
 export interface KeptRecord {
   /** The protected focus it belongs to. */
-  focus: Pick<FocusTarget, "kind" | "id" | "project">;
+  focus: Pick<FocusSubject, "kind" | "id" | "project">;
   /** When the operator last had it on screen. */
   at: string;
   record: WorkingRecord;

@@ -1,7 +1,7 @@
 import { ActiveWork } from "../components/ActiveWork.tsx";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { SettingsFix } from "../components/SettingsFix.tsx";
-import { OperatorError, type Board, type BoardProject, type BoardStep, type Brand, type DecisionCard, type Digest, type DigestRow, type OperatorSource, type Persona, type Portfolio as PortfolioT, type RankedWork } from "../contract/operator.ts";
+import { OperatorError, type Board, type BoardProject, type BoardStep, type Brand, type DecisionCard, type Digest, type DigestRow, type FocusView, type OperatorSource, type Persona, type Portfolio as PortfolioT, type RankedWork } from "../contract/operator.ts";
 import { notifyWrote, useOverHttp, useRead, useRefreshEvery, useSourceWithRefresh, useWrite } from "../client/data.tsx";
 import { hostRefused, launchBaseline, launchProgress, mayAskAgain, mayRequestLaunch, newRequestKey, pendingLaunch, sameStep, setLaunchRefusal, settlePendingLaunch, setPendingLaunch, useLaunchRefusal, usePendingLaunch, type LaunchProgress, type PendingLaunch } from "../client/launchProgress.ts";
 import { useAnnouncer } from "../client/announcer.tsx";
@@ -42,6 +42,7 @@ import { WalkAway } from "./WalkAway.tsx";
 import { DailyGoalPanel } from "./DailyGoal.tsx";
 import { DayFitPanel } from "./DayFit.tsx";
 import { BackAsYouAsked } from "./SideWork.tsx";
+import { CreativeBlock } from "./CreativeBlock.tsx";
 import type { DailyGoal } from "../../../../src/loop/dailyGoal.ts";
 
 /** The command that turns launching on, shown where launching is off. */
@@ -54,7 +55,7 @@ export const LAUNCH_COMMAND = "ARCADIA_OPERATOR_APP=1 ARCADIA_BOARD_LAUNCH=1 pnp
  * cards waiting, then each project folded to a single line. Choosing a row
  * puts it on the stage; nothing in the index ever expands in place.
  */
-export function Focus({ step, focus = null, goal = null }: { step: string | null; focus?: BoardFocus | null; goal?: DailyGoal | null }) {
+export function Focus({ step, focus = null, goal = null, reservation }: { step: string | null; focus?: BoardFocus | null; goal?: DailyGoal | null; reservation?: FocusView }) {
   const overHttp = useOverHttp();
   const board = useRead("board", (s) => s.board());
   const portfolio = useRead("portfolio", (s) => s.portfolio());
@@ -171,6 +172,7 @@ export function Focus({ step, focus = null, goal = null }: { step: string | null
 
       {goal && <DailyGoalPanel key={goal.day} goal={goal} suggestion={recommended?.title ?? pick?.title} />}
       {goal && !samples && <DayFitPanel key={`fit:${goal.day}`} />}
+      {!samples && (reservation || portfolio.data) && <CreativeBlock projects={portfolio.data?.projects ?? []} reservation={reservation} />}
       {!samples && <BackAsYouAsked />}
       {portfolio.data && <ActiveWork projects={portfolio.data.projects} people={people.data ?? []} />}
       {!periodStep && !walkStep && <Arrival digest={digest.data ?? null} settled={digest.state !== "reading" && cards.state !== "reading"} calm={calm ? `${calm.sentence} ${calm.line}` : null} calmSaid={calmSaid} />}

@@ -1,4 +1,4 @@
-import type { ProtectedFocus } from "./protectedFocus.ts";
+import type { FocusSubject } from "../contract/operator.ts";
 import type { KeptRecord } from "../views/workingRecord.ts";
 
 /**
@@ -18,7 +18,7 @@ function key(ordinary: boolean): string {
 const fallback = new Map<string, string>();
 
 /** The kept record for this focus, or null when there is none or it was for another. */
-export function keptRecord(focus: Pick<ProtectedFocus, "kind" | "id" | "project">, ordinary = false): KeptRecord | null {
+export function keptRecord(focus: Pick<FocusSubject, "kind" | "id" | "project">, ordinary = false): KeptRecord | null {
   const storageKey = key(ordinary);
   let raw: string | null;
   try {

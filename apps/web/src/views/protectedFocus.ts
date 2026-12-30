@@ -1,6 +1,5 @@
 import type { Board, BoardStep, DecisionCard, FocusView, LoopProject, Persona, Portfolio, ProjectWorkStatus, RankedWork } from "../contract/operator.ts";
-import type { ProtectedFocus } from "../client/protectedFocus.ts";
-import type { FocusTarget } from "../../../../src/loop/focusFirewall.ts";
+import type { FocusSubject } from "../../../../src/loop/focusFirewall.ts";
 import { isStepDone } from "../design/status.ts";
 import { wakeSentence } from "../components/BackBurner.tsx";
 
@@ -10,8 +9,8 @@ import { wakeSentence } from "../components/BackBurner.tsx";
  */
 
 /** The loop task behind a protected step or task (the same match src/loop/board.ts uses). */
-function taskFor(focus: FocusTarget, step: BoardStep | null, project: LoopProject | null) {
-  if (!project) return null;
+function taskFor(focus: FocusSubject, step: BoardStep | null, project: LoopProject | null) {
+  if (!project || focus.kind === "creative") return null;
   if (focus.kind === "task") return project.tasks.find((task) => task.id === focus.id) ?? null;
   const id = step?.planTask ?? step?.taskId ?? step?.task?.id ?? null;
   return project.tasks.find((task) => (id ? task.id === id : task.boardCode === focus.id)) ?? null;
@@ -20,7 +19,7 @@ function taskFor(focus: FocusTarget, step: BoardStep | null, project: LoopProjec
 export type Serves = { kind: "plan"; plan: string; outcome: string } | { kind: "unknown"; why: string };
 
 /** The outcome the plan holding this work serves. The Focus Board's own holding plan is not a plan the operator wrote. */
-export function servesOutcome(focus: FocusTarget, step: BoardStep | null, project: LoopProject | null): Serves {
+export function servesOutcome(focus: FocusSubject, step: BoardStep | null, project: LoopProject | null): Serves {
   if (!project) return { kind: "unknown", why: "The project's plans couldn't be read, so the outcome this serves is unknown." };
   const task = taskFor(focus, step, project);
   const plan = task ? project.plans.find((entry) => entry.id === task.planId) : undefined;
@@ -55,7 +54,7 @@ export interface HostFocus {
   held: NonNullable<FocusView["held"]>;
 }
 
-export function restFacts(focus: ProtectedFocus, board: Board | null, cards: DecisionCard[] | null, ranked: RankedWork[] | null, host?: HostFocus): RestFacts {
+export function restFacts(focus: Pick<FocusSubject, "kind" | "id">, board: Board | null, cards: DecisionCard[] | null, ranked: RankedWork[] | null, host?: HostFocus): RestFacts {
   const others = (board?.steps ?? []).filter((step) => !isStepDone(step) && !(focus.kind === "step" && step.code === focus.id));
   const dated = (ranked ?? [])
     .filter((work) => !(work.target.kind === focus.kind && work.target.id === focus.id) && work.consequenceAt && Number.isFinite(Date.parse(work.consequenceAt)))
@@ -92,7 +91,7 @@ export function restLine(facts: RestFacts, boardRead = true): string {
 }
 
 /** One row per other project, including known projects whose status couldn't be read. */
-export function otherCommitments(focus: ProtectedFocus, board: Board | null, portfolio: Portfolio | null, statuses: ProjectWorkStatus[], people: Persona[], failedRead: boolean) {
+export function otherCommitments(focus: Pick<FocusSubject, "project">, board: Board | null, portfolio: Portfolio | null, statuses: ProjectWorkStatus[], people: Persona[], failedRead: boolean) {
   const titles = new Map(statuses.map((status) => [status.project, status.title]));
   for (const entry of [...(board?.projects ?? []), ...(portfolio?.projects ?? [])]) titles.set(entry.slug, entry.title);
   titles.delete(focus.project);

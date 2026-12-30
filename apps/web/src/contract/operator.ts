@@ -1455,7 +1455,7 @@ export interface CardAnswerInput {
 }
 
 export type { RankedWork } from "../../../../src/loop/workPriority.ts";
-export type { FocusRequest, FocusTarget, FocusView, FocusRecap } from "../../../../src/loop/focusFirewall.ts";
+export type { FocusAlert, FocusInterruptionChange, FocusRequest, FocusSubject, FocusTarget, FocusView, FocusRecap } from "../../../../src/loop/focusFirewall.ts";
 export type { TriageItem, TriageView } from "../../../../src/loop/triage.ts";
 export type { HostWorkPriority as WorkPriority, ProjectWorkStatus, WorkCause, WorkNext } from "../../../../src/loop/workStatus.ts";
 export type { HelpProjection } from "../../../../src/loop/helpOverTime.ts";
@@ -1467,6 +1467,7 @@ import type { HelpProjection } from "../../../../src/loop/helpOverTime.ts";
  */
 export interface OperatorSource {
   protectedFocus?(): Promise<import("../../../../src/loop/focusFirewall.ts").FocusView | null>;
+  changeFocusInterruption?(change: import("../../../../src/loop/focusFirewall.ts").FocusInterruptionChange): Promise<import("../../../../src/loop/focusFirewall.ts").FocusView | null>;
   resumeStep?(): Promise<{ code: string; title: string } | null>;
   rememberStep?(code: string, project: string): Promise<{ code: string }>;
   dailyGoal?(): Promise<import("../../../../src/loop/dailyGoal.ts").DailyGoal | null>;
@@ -1482,7 +1483,7 @@ export interface OperatorSource {
   sideWork?(): Promise<import("../../../../src/loop/sideWork.ts").SideWorkView | null>;
   changeSideWork?(change: import("../../../../src/loop/sideWork.ts").SideWorkChange): Promise<import("../../../../src/loop/sideWork.ts").SideWorkView & { recap?: import("../../../../src/loop/focusFirewall.ts").FocusRecap }>;
   beginFocus?(input: import("../../../../src/loop/focusFirewall.ts").FocusRequest): Promise<import("../../../../src/loop/focusFirewall.ts").FocusView>;
-  endFocus?(since: string): Promise<import("../../../../src/loop/focusFirewall.ts").FocusRecap>;
+  endFocus?(since: string, id?: string): Promise<import("../../../../src/loop/focusFirewall.ts").FocusRecap>;
   workPriority?(): Promise<import("../../../../src/loop/workStatus.ts").HostWorkPriority | null>;
   setFocusChoice?(id: string | null): Promise<import("../../../../src/loop/focusCommitment.ts").FocusChoice | null>;
   /** Every open thing with its verdict, and what Arcadia handled by itself since `since` (the last day when absent; src/loop/triage.ts). Null while triage is off. */

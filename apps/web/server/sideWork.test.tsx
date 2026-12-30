@@ -8,6 +8,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { LoopApi } from "../../../src/loop/api.ts";
+import { raiseCard } from "../../../src/loop/cards.ts";
 import { App } from "../src/App.tsx";
 import { SourceProvider } from "../src/client/data.tsx";
 import { createHttpSource } from "../src/client/http.ts";
@@ -97,8 +98,81 @@ async function openApp(h: ReturnType<typeof host>) {
     });
   };
   const statuses = () => [...node.querySelectorAll('[role="status"]')].map((entry) => entry.textContent).join(" | ");
-  return { node, button, click, choose, radio, type, statuses, settle };
+  const input = async (selector: string, value: string) => {
+    const box = node.querySelector<HTMLInputElement>(selector)!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(box, value);
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  return { node, button, click, choose, radio, type, input, statuses, settle };
 }
+
+it("reserves a suggested creative block on the installed path and opens it with the host's declared vision", async () => {
+  const h = host();
+  const scope = { kind: "project" as const, slug: "studio" };
+  h.api.drafts.setConsent("studio", "operator", "on", "cli");
+  h.api.visions.declare(scope, { requestId: "studio-vision-1", text: "Make room for playful sketches.", by: { surface: "operator" } });
+  const app = await openApp(h);
+  await app.click("Use suggestion");
+  await app.input('input[type="datetime-local"]', "2026-12-29T14:15");
+  await app.click("Reserve block");
+  const reserved = h.restart().protectedFocus()!;
+  expect(reserved).toMatchObject({ scheduled: true, vision: "Make room for playful sketches.", period: {
+    kind: "creative", project: "studio", title: "Explore ideas for Studio", vision: { scope: "project", revision: 1 },
+  } });
+  expect(app.node.textContent).toContain("Creative block reserved");
+  expect(app.node.textContent).toContain("Approve the store listing");
+  h.api.visions.revise(scope, { requestId: "studio-vision-2", baseRevision: 1, text: "Make games together.", by: { surface: "operator" } });
+  h.advance(15);
+  localStorage.clear();
+  const reopened = await openApp(h);
+  expect(reopened.node.querySelector("h1")?.textContent).toBe("Explore ideas for Studio");
+  const record = reopened.node.querySelector('[aria-label="Working record"]');
+  expect(record?.querySelector("p strong")?.textContent).toBe("Explore ideas for Studio");
+  expect(reopened.node.textContent).toContain("Make room for playful sketches.");
+  expect([...reopened.node.querySelectorAll("button")].filter((button) => button.textContent === "Keep an idea")).toHaveLength(1);
+  await reopened.click("End focus");
+  expect(reopened.node.querySelector("h1")?.textContent).toBe("Back from focus");
+  expect(h.restart().protectedFocus()).toBeNull();
+  expect(h.api.visions.view(scope).current?.text).toBe("Make games together.");
+});
+
+it("reserves a hand-written block without a vision and lets the operator correct or hold a recorded interruption", async () => {
+  const h = host();
+  const plan = h.api.addPlan("trek", { title: "Reviews", outcome: "Review completed" });
+  const task = h.api.addTask("trek", { planId: plan.id, title: "Review the build", acceptance: ["Reviewed"] });
+  h.api.setPlanStatus("trek", plan.id, "approved");
+  const at = new Date(2026, 11, 29, 14);
+  h.api.importBoard({ title: "Focus", projects: [{ slug: "trek", title: "Number Trek" }], steps: [
+    { code: "NT-2", project: "trek", kind: "agent", title: "Review the build", consequenceAt: new Date(2026, 11, 29, 14, 30).toISOString(), waitingCost: "The review slot is lost." },
+  ] });
+  const card = h.api.store.updateCards((file) => raiseCard(file, {
+    project: "trek", taskId: task.id, kind: "needs-you", title: "Review the build?", questionKey: "review-build",
+    body: "", options: [{ id: "yes", label: "Review", consequence: "Review the build" }, { id: "no", label: "Wait", consequence: "Leave the build as it is" }], recommended: null, links: [],
+  }, at).card);
+  h.api.store.updateProject("trek", (project) => Object.assign(project.tasks.find(({ id }) => id === task.id)!,
+    { status: "needs-you", boardCode: "NT-2", openCardId: card.id }), at);
+  const app = await openApp(h);
+  await app.input('input[maxlength="200"]', "Try a different way to teach fractions");
+  await app.click("Reserve block");
+  expect(app.node.querySelector("h1")?.textContent).toBe("Try a different way to teach fractions");
+  expect(app.node.textContent).toContain("No vision was declared for this block.");
+  expect(app.node.textContent).toContain("The review slot is lost.");
+  await app.click("Change reason");
+  await app.input('input[maxlength="200"]', "The store review moves to next month.");
+  await app.click("Save reason");
+  expect(h.restart().protectedFocus()?.alert?.waitingCost).toBe("The store review moves to next month.");
+  expect(app.node.textContent).toContain("The store review moves to next month.");
+  await app.click("Hold for this block");
+  expect(h.restart().protectedFocus()).toMatchObject({ alert: null, dismissed: [card.id] });
+  await app.click("Check status");
+  expect(app.node.textContent).toContain("Held for this block by your choice");
+  await app.click("End focus");
+  expect(app.node.querySelector("main")?.textContent).toContain("Review the build?");
+  expect(h.restart().listCards().find(({ id }) => id === card.id)?.answer).toBeNull();
+  expect(h.restart().visions.view({ kind: "portfolio" }).current).toBeNull();
+});
 
 it("switches to another step on the installed app path, keeps the displaced step's working record and brings it back when the focus ends", async () => {
   const h = host();
