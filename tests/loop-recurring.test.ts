@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
 import { queueScheduled } from "../src/loop/recurring.js";
-import { nextOccurrence, occurrence, readSchedule, SCHEDULE_QUESTION } from "../src/loop/recurringTime.js";
+import { nextOccurrence, occurrence, readSchedule, REMINDER_SUBJECT_QUESTION, scheduleAsks, scheduleFollowUp, SCHEDULE_QUESTION } from "../src/loop/recurringTime.js";
 import { readAsks } from "../src/loop/permit.js";
 import type { WorkerOutcome } from "../src/loop/types.js";
 
@@ -39,7 +39,8 @@ it("reads the operator's words back in the project time zone and saves nothing o
   expect(api.scheduledWork()).toEqual([]);
   const words = "Every Monday, check the App Store listing";
   expect(api.captureSchedule("shop", "3", words)).toContain("Monday, Dec 28, 2026, 9:00 AM PST (America/Los_Angeles)");
-  expect(api.captureSchedule("shop", "4", "remind me Friday")).toContain("Friday, Jan 1, 2027, 9:00 AM PST");
+  expect(api.captureSchedule("shop", "4", "remind me Friday")).toBe(REMINDER_SUBJECT_QUESTION);
+  expect(api.captureSchedule("shop", "4", "remind me Friday to review the notes")).toContain("Friday, Jan 1, 2027, 9:00 AM PST");
   restart().captureSchedule("shop", "3", words);
   expect(restart().scheduledWork()).toHaveLength(2);
   expect(restart().store.requireProject("shop").schedules?.[0]?.words).toBe(words);
@@ -60,6 +61,58 @@ it("recognizes explicit cadences and still clarifies incomplete schedules", () =
   expect(readSchedule("Remind me to check builds", now, zone, "Friday at 4 pm")).toMatchObject({
     reminder: true, title: "check builds", time: { cadence: "once", hour: 16 }
   });
+});
+
+it("finds a reminder or repeating job inside a longer message and leaves ordinary words alone", () => {
+  const now = new Date("2026-12-28T16:00:00Z");
+  const three = "Three things: 1) add a --shout flag to greet.js that prints the greeting in capitals, 2) how many lines is greet.test.js? 3) remind me Friday at 3 pm to review the release notes.";
+  expect(scheduleAsks(three, now, zone)).toEqual([{
+    words: "remind me Friday at 3 pm to review the release notes.",
+    read: expect.objectContaining({ reminder: true, title: "review the release notes", time: expect.objectContaining({ cadence: "once", day: "2027-01-01", hour: 15 }) })
+  }]);
+  expect(scheduleAsks("Fix the login bug, and remind me tomorrow at 9 am to check it", now, zone)[0]).toMatchObject({ words: "remind me tomorrow at 9 am to check it", read: { title: "check it" } });
+  expect(scheduleAsks("Thanks for the fix. Every Monday at 9 am, check the App Store listing. Also what broke?", now, zone)[0]).toMatchObject({
+    read: { reminder: false, title: "check the App Store listing", time: { cadence: "weekly" } }
+  });
+  expect(scheduleAsks("Can you look at the build? Could you remind me Friday at 4 pm to ship it?", now, zone)[0]).toMatchObject({ read: { title: "ship it" } });
+  // Said alone, the whole message is the ask, as before.
+  expect(scheduleAsks("Every Monday, check the listing", now, zone)).toEqual([{ words: "Every Monday, check the listing", read: expect.objectContaining({ title: "check the listing" }) }]);
+  for (const words of [
+    "Every Monday we meet. Can you fix the build?", "Fix the build. Every day the build fails.", "That will remind me to check tomorrow",
+    "Remind me what we decided, then fix it.", "Daily builds failed; why?", "Fix the tests\n- every Monday we meet"
+  ]) expect(scheduleAsks(words, now, zone), words).toEqual([]);
+  // An unclear time or a missing subject gets one question, inside a longer message too.
+  expect(scheduleAsks("Fix the build. Remind me later to call Sam.", now, zone)[0]?.read).toEqual({ question: SCHEDULE_QUESTION });
+  expect(scheduleAsks("Fix the build. Remind me Friday.", now, zone)[0]?.read).toEqual({ question: REMINDER_SUBJECT_QUESTION });
+});
+
+it("asks what a reminder is about instead of saving one called Reminder, and reads the answer with its ask", () => {
+  const now = new Date("2026-12-28T16:00:00Z");
+  for (const words of ["remind me Friday", "Remind me Friday at 3 pm", "remind me tomorrow"]) expect(readSchedule(words, now, zone), words).toEqual({ question: REMINDER_SUBJECT_QUESTION });
+  expect(scheduleFollowUp(REMINDER_SUBJECT_QUESTION, "Fix the build. Remind me Friday at 3 pm.", "review the release notes", now, zone))
+    .toEqual({ words: "Remind me Friday at 3 pm to review the release notes", index: 0 });
+  // "Remind me later to call Sam", answered with a time, keeps its subject.
+  expect(readSchedule("Remind me later to call Sam", now, zone, "Friday at 4 pm")).toMatchObject({ title: "call Sam", time: { hour: 16 } });
+  // "Remind me later", then a time, then what about.
+  expect(readSchedule("Remind me later", now, zone, "Friday at 4 pm")).toEqual({ question: REMINDER_SUBJECT_QUESTION });
+  expect(scheduleFollowUp(REMINDER_SUBJECT_QUESTION, "Friday at 4 pm", "to call Sam", now, zone)).toEqual({ words: "remind me Friday at 4 pm to call Sam", index: 0 });
+  for (const answer of ["never mind", "how many lines is greet.js?", ""]) expect(scheduleFollowUp(REMINDER_SUBJECT_QUESTION, "remind me Friday", answer, now, zone), answer).toBeNull();
+  expect(scheduleFollowUp(SCHEDULE_QUESTION, "Fix it. Remind me later to call Sam.", "Friday at 4 pm", now, zone)).toEqual({ words: "Remind me later to call Sam.", clarification: "Friday at 4 pm", index: 0 });
+  expect(scheduleFollowUp(SCHEDULE_QUESTION, "Fix it. Remind me later to call Sam.", "what about the build", now, zone)).toBeNull();
+});
+
+it("never saves the same request twice", () => {
+  const { api, restart } = host();
+  expect(api.captureSchedule("shop", "1", "remind me Friday at 3 pm to review the release notes")).toMatch(/^Saved a reminder for “review the release notes”\. Next: Friday, Jan 1, 2027, 3:00 PM PST/);
+  // Replayed by its message, said again in other words, or saved again by Rowan's verb: one job.
+  expect(restart().captureSchedule("shop", "1", "remind me Friday at 3 pm to review the release notes")).toMatch(/^Saved a reminder/);
+  expect(api.captureSchedule("shop", "2:verb", "Remind me on Friday at 3 PM to Review the release notes")).toMatch(/^Already saved a reminder for “review the release notes”\. Next: Friday, Jan 1, 2027/);
+  api.captureSchedule("shop", "3", "Every Monday, check the listing");
+  expect(api.captureSchedule("shop", "4", "Every Monday at 9 am, check the listing")).toMatch(/^Already saved a job every week/);
+  expect(api.scheduledWork()).toHaveLength(2);
+  // Another time is another request.
+  api.captureSchedule("shop", "5", "remind me Friday at 4 pm to review the release notes");
+  expect(api.scheduledWork()).toHaveLength(3);
 });
 
 it("uses local wall time across both DST changes and chooses exactly one instant in a fold", () => {
@@ -132,7 +185,7 @@ it("waits for the flag, loop switch, OFF, pause, cap, quiet night and spend chec
 
 it("holds a reminder during focus or off duty, then records it once without a worker", async () => {
   const { api, restart, deps, start, at } = host();
-  api.captureSchedule("shop", "1", "remind me Friday");
+  api.captureSchedule("shop", "1", "remind me Friday to call Sam");
   at("2027-01-01T18:00Z");
   api.changeOffDuty({ returnAt: "2027-01-01T19:00:00Z", exceptions: [] });
   await api.pollWorkers(deps);
@@ -146,7 +199,7 @@ it("holds a reminder during focus or off duty, then records it once without a wo
   await restart().pollWorkers(deps);
   await restart().pollWorkers(deps);
   expect(start).not.toHaveBeenCalled();
-  expect(api.store.readCards().cards.map((card) => card.title)).toEqual(["Reminder"]);
+  expect(api.store.readCards().cards.map((card) => card.title)).toEqual(["Reminder: call Sam"]);
   expect(api.scheduledWork()[0]).toMatchObject({ nextAt: null, last: { status: "done" } });
 });
 

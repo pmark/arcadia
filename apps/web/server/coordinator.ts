@@ -26,7 +26,7 @@ import type { PictureStore } from "./pictures.ts";
 import { readAbout } from "./about.ts";
 import { GENERAL_KEY, GENERAL_TOPIC, threadKey } from "../src/contract/threads.ts";
 import { mdLink, nameIds, readNames, threadHref } from "../src/contract/names.ts";
-import { readSchedule, SCHEDULE_QUESTION } from "../../../src/loop/recurringTime.ts";
+import { readSchedule, scheduleAsks, scheduleFollowUp, SCHEDULE_QUESTIONS } from "../../../src/loop/recurringTime.ts";
 import type { RoutedMessage, ThreadRouter } from "./threadRoute.ts";
 import type { OutputLedger } from "./library.ts";
 import { approvalLines, type ApprovalsRead } from "./approvalLines.ts";
@@ -493,14 +493,18 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         // Every message of the turn knows its thread: what the operator asked about, else where the router files it, else General.
         const zone = project.settings.timeZone ?? "America/Los_Angeles";
         const schedule = opts.source.captureSchedule && readSchedule(text, now(), zone);
+        // A reminder or repeating job inside a longer message ("1) fix X 3) remind me Friday at 3 pm to Y"):
+        // saved through the same captureSchedule, while Rowan still takes the message's other asks.
+        const inside = opts.source.captureSchedule && !schedule && !skin ? scheduleAsks(text, now(), zone) : [];
         const currentThread = about ?? { kind: "topic" as const, id: GENERAL_TOPIC };
         const prior = thread.filter((message) => threadKey(message.about ?? { kind: "topic", id: GENERAL_TOPIC }) === threadKey(currentThread) && message.from.kind !== "system").slice(-2);
         const [original, question] = prior;
         const originalWords = original?.parts.find((part) => part.kind === "text")?.text;
-        const clarification = !(schedule && "time" in schedule) && opts.source.captureSchedule && original?.from.kind === "operator" && originalWords && question?.from.kind === "persona" &&
-          question.parts.some((part) => part.kind === "text" && part.text === SCHEDULE_QUESTION)
-          ? readSchedule(originalWords, now(), zone, text) : null;
-        const followsSchedule = clarification && "time" in clarification;
+        // The operator answers the one question their last schedule ask got: when it runs, or what a reminder is about.
+        const asked = !(schedule && "time" in schedule) && !inside.length && opts.source.captureSchedule && original?.from.kind === "operator" && originalWords && question?.from.kind === "persona"
+          ? SCHEDULE_QUESTIONS.find((q) => question.parts.some((part) => part.kind === "text" && part.text.includes(q))) : undefined;
+        const followUp = asked && originalWords ? scheduleFollowUp(asked, originalWords, text, now(), zone) : null;
+        const followsSchedule = !!followUp;
         const routed = about || skin || schedule || followsSchedule ? null : await routeTurn(slug, text);
         const turnThread: About = about ?? routed?.about ?? { kind: "topic", id: GENERAL_TOPIC };
         /** The tasks verbs started this turn, in order: one takes the turn over; several each get a thread of their own under the reply. */
@@ -516,6 +520,23 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         res.flushHeaders?.();
         emit(res, { kind: "said", message: said });
 
+        // Saved before Rowan's turn, so Rowan reads it back and never saves it twice or says Operator can't.
+        const savedInside: string[] = [];
+        for (const [index, ask] of inside.entries()) {
+          try {
+            const line = opts.source.captureSchedule?.(slug, index ? `${said.id}:${index}` : said.id, ask.words);
+            if (line) savedInside.push(line);
+          } catch (error) {
+            savedInside.push(`The reminder “${ask.words}” wasn't saved (${error instanceof Error ? error.message : String(error)}).`);
+          }
+        }
+        if (savedInside.length) {
+          context.push(
+            `Arcadia already took the reminder or repeating job in this message; your reply will open with what it told the operator: ${savedInside.map((line) => `“${line}”`).join(" ")}`,
+            "Don't save it again, repeat it or say you can't do reminders. Answer the message's other asks."
+          );
+          emit(res, { kind: "delta", text: `${savedInside.join("\n")}\n\n` });
+        }
         const turn: CoordinatorTurnInput = {
           slug,
           projectTitle: project.title,
@@ -526,7 +547,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           signal: abort.signal,
           actions: skin
             ? undefined
-            : opts.actions?.({ slug, operatorWords: text, messageId: said.id, stepCode: aboutRead?.stepCode, about: turnThread, onLearned: (mark) => void marks.push(mark), onStarted: (taskId) => void (began.includes(taskId) || began.push(taskId)) }),
+            : opts.actions?.({ slug, operatorWords: text, messageId: said.id, stepCode: aboutRead?.stepCode, about: turnThread, scheduled: savedInside, onLearned: (mark) => void marks.push(mark), onStarted: (taskId) => void (began.includes(taskId) || began.push(taskId)) }),
           skin,
           snapshot,
           memory: memory.lines.length ? memory.lines : undefined,
@@ -537,7 +558,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         let scheduled: string | null | undefined;
         let unsaved: string | null = null;
         try {
-          if (schedule || followsSchedule) scheduled = opts.source.captureSchedule?.(slug, followsSchedule ? original.id : said.id, followsSchedule ? originalWords! : text, followsSchedule ? text : undefined);
+          if (schedule || followUp) scheduled = opts.source.captureSchedule?.(slug, followUp ? `${original.id}${followUp.index ? `:${followUp.index}` : ""}` : said.id, followUp ? followUp.words : text, followUp?.clarification);
         } catch (error) {
           // The reply has already started, so a failed save is answered in it. The model isn't asked: it could say the job was saved.
           unsaved = `the schedule wasn't saved (${error instanceof Error ? error.message : String(error)})`;
@@ -553,7 +574,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         if (began.length > 1) await fanOut(slug, said, turnThread, began);
         if (abort.signal.aborted && !final.trim()) {
           // What the turn saved still gets its mark, so the operator can see it and undo it.
-          await opts.log.append({ id: id(), project: slug, at: now().toISOString(), from: { kind: "system" }, parts: [{ kind: "text", text: "The operator left before the coordinator answered." }, ...(marks.length ? [{ kind: "learned" as const, marks }] : []), ...(began.length > 1 ? [{ kind: "started" as const, tasks: [...began] }] : [])], about: turnAbout });
+          await opts.log.append({ id: id(), project: slug, at: now().toISOString(), from: { kind: "system" }, parts: [{ kind: "text", text: `${savedInside.length ? `${savedInside.join("\n")}\n\n` : ""}The operator left before the coordinator answered.` }, ...(marks.length ? [{ kind: "learned" as const, marks }] : []), ...(began.length > 1 ? [{ kind: "started" as const, tasks: [...began] }] : [])], about: turnAbout });
           return;
         }
 
@@ -561,6 +582,8 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         const answered = !failed && !!final.trim();
         const replyId = id();
         const cited = answered ? applied(final.trim(), slug, replyId) : { text: "", marks: [] };
+        // What was saved from inside the message leads the reply, failed turn or not.
+        const savedLead = savedInside.length ? `${savedInside.join("\n")}\n\n` : "";
         // Moving messages by hand again and again may only propose a Learned note; the operator keeps it or not.
         if (routed) {
           const mark = await proposeRouting(slug, said.id);
@@ -574,7 +597,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           project: slug,
           at: now().toISOString(),
           from: answered ? { kind: "persona", persona } : { kind: "system" },
-          parts: [{ kind: "text", text: answered ? said_.text : `The coordinator couldn't answer: ${failed ?? "no reply"}. Try again.` }, ...(allMarks.length ? [{ kind: "learned" as const, marks: allMarks }] : []), ...outputsPart(answered ? ownOutputs(slug, said_.text) : []), ...(began.length > 1 ? [{ kind: "started" as const, tasks: [...began] }] : [])],
+          parts: [{ kind: "text", text: savedLead + (answered ? said_.text : `The coordinator couldn't answer: ${failed ?? "no reply"}. Try again.`) }, ...(allMarks.length ? [{ kind: "learned" as const, marks: allMarks }] : []), ...outputsPart(answered ? ownOutputs(slug, said_.text) : []), ...(began.length > 1 ? [{ kind: "started" as const, tasks: [...began] }] : [])],
           about: turnAbout
         };
         await opts.log.append(reply);

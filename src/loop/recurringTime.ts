@@ -3,6 +3,10 @@ import { localDay } from "./rails.js";
 export const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const DAY = 86_400_000;
 export const SCHEDULE_QUESTION = "When should it run? Give a weekday, a date, or a time with AM or PM. For repeating work, you can say daily or every Monday.";
+/** Asked instead of saving a reminder called just "Reminder" ("remind me Friday"). */
+export const REMINDER_SUBJECT_QUESTION = "What should I remind you about? Say it in a few words, like “review the release notes”.";
+/** The questions a schedule ask may get back; the operator's next message answers it. */
+export const SCHEDULE_QUESTIONS = [SCHEDULE_QUESTION, REMINDER_SUBJECT_QUESTION] as const;
 
 export interface ScheduleTime {
   cadence: "once" | "daily" | "weekly";
@@ -92,10 +96,10 @@ export function readSchedule(words: string, now: Date, timeZone: string, clarifi
   if (answer) title = title.replace(/^at\s+\d{1,2}(?:\s*,\s*|$)/i, "");
   if (/^(?:at\b|\d|later\b|sometime\b|next\b|this\b)/i.test(title)) {
     if (!answer) return { question: SCHEDULE_QUESTION };
-    if (reminder && !said) title = "";
+    // "Remind me later to call Sam", answered "Friday at 4 pm": keep "call Sam".
+    if (reminder && !said) title = /\bto\s+(.+)$/i.exec(title)?.[1] ?? "";
   }
-  if (!title && !reminder) return { question: "What should I do on that schedule? Say the schedule and the work together." };
-  title ||= "Reminder";
+  if (!title) return { question: reminder ? REMINDER_SUBJECT_QUESTION : "What should I do on that schedule? Say the schedule and the work together." };
   const today = Date.parse(localDay(now, timeZone));
   let first = today;
   if (weekday >= 0) first += ((weekday - new Date(today).getUTCDay() + 7) % 7) * DAY;
@@ -111,4 +115,68 @@ export function readSchedule(words: string, now: Date, timeZone: string, clarifi
   // Keep the resolved day for a one-off moved to tomorrow or next week.
   if (next && cadence === "once") time.day = localDay(new Date(next), timeZone);
   return next ? { reminder, title, time, nextAt: next } : { question: SCHEDULE_QUESTION };
+}
+
+export type ScheduleRead = NonNullable<ReturnType<typeof readSchedule>>;
+
+/** Words that may lead a request inside a sentence: "and", "also", "can you", "please". */
+const LEAD = /^(?:(?:and|also|then|plus|oh|ok(?:ay)?|so|lastly|finally|last)\b[\s,:]*|(?:(?:can|could|would|will) you|i(?:'d| would) like you to|i need you to|please)\b\s*)+/i;
+/** "remind me" where a request starts: after a comma, "and", "can you" or "please"; never "that will remind me". */
+const REMIND_INSIDE = /(?:[,;:]\s*|\s(?:and|also|then|plus)\s+|\b(?:can|could|would|will) you\s+(?:please\s+)?|\bplease\s+)(?=remind me\b)/i;
+
+/** One message's clauses: its lines, numbered or bulleted items and sentences, each without its leading "and" or "can you". */
+export function scheduleClauses(text: string): string[] {
+  return text
+    .split(/\n+|(?:^|\s)\(?\d{1,2}[.)]\s+|(?:^|\s)[-*•]\s+|(?<=[.!?;])\s+/)
+    .map((piece) => (piece ?? "").trim().replace(LEAD, "").trim())
+    .filter(Boolean)
+    .map((piece) => {
+      const inside = REMIND_INSIDE.exec(piece);
+      return inside && !/^remind me\b/i.test(piece) ? piece.slice(inside.index + inside[0].length) : piece;
+    });
+}
+
+/**
+ * Every reminder or repeating job the operator asked for in one message, each
+ * with the words that ask for it. The whole message first, as when it is said
+ * alone; otherwise each clause, so "1) fix X 2) remind me Friday at 3 pm to Y"
+ * saves Y and leaves "fix X" for Rowan. Ordinary words ("every Monday we
+ * meet") ask for nothing.
+ */
+export function scheduleAsks(text: string, now: Date, timeZone: string): { words: string; read: ScheduleRead }[] {
+  const whole = readSchedule(text, now, timeZone);
+  if (whole) return [{ words: text, read: whole }];
+  const asks: { words: string; read: ScheduleRead }[] = [];
+  for (const words of scheduleClauses(text)) {
+    if (words === text.trim()) continue;
+    const read = readSchedule(words, now, timeZone);
+    if (read && !asks.some((ask) => ask.words === words)) asks.push({ words, read });
+  }
+  return asks;
+}
+
+/**
+ * The operator's answer to the one question a schedule ask got, read with the
+ * ask it answers: a time for SCHEDULE_QUESTION, or what a reminder is about for
+ * REMINDER_SUBJECT_QUESTION. Null when the answer isn't one, so it reaches Rowan.
+ * index is the ask's place in its message, which keeps its request id.
+ */
+export function scheduleFollowUp(question: string, originalWords: string, answer: string, now: Date, timeZone: string):
+  { words: string; clarification?: string; index: number } | null {
+  const asks = scheduleAsks(originalWords, now, timeZone);
+  const index = asks.findIndex(({ read }) => "question" in read && read.question === question);
+  if (question === SCHEDULE_QUESTION) {
+    if (index < 0) return null;
+    const read = readSchedule(asks[index].words, now, timeZone, answer);
+    // A time that leaves the reminder without a subject still counts: the reply asks what about.
+    return read && ("time" in read || read.question === REMINDER_SUBJECT_QUESTION) ? { words: asks[index].words, clarification: answer, index } : null;
+  }
+  if (question !== REMINDER_SUBJECT_QUESTION) return null;
+  const subject = answer.trim().replace(/[.!]+$/, "").replace(/^(?:to|about)\s+/i, "").trim();
+  if (!subject || /\?$/.test(subject) || subject.split(/\s+/).length > 15 || /^(?:no|nope|never\s*mind|cancel|forget it|stop|don't)\b/i.test(subject)) return null;
+  // Asked after a time was clarified ("remind me later", then "Friday at 4 pm"), the original words are that time.
+  const base = index >= 0 ? asks[index].words : `remind me ${originalWords}`;
+  const words = `${base.trim().replace(/[.!?,\s]+$/, "")} to ${subject}`;
+  const read = readSchedule(words, now, timeZone);
+  return read && "time" in read ? { words, index: Math.max(index, 0) } : null;
 }
