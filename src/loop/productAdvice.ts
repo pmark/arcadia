@@ -103,7 +103,7 @@ export function queueTrial(store: LoopStore, card: DecisionCard, now: Date) {
 
 function compare(before?: Sample, after?: Sample): string {
   const enough = before && after && before.source === after.source && before.report === after.report && Math.min(before.value, after.value) >= 20;
-  const verdict = !enough ? "Too few to tell" : before.value === after.value ? "Didn't move" : "Moved";
+  const verdict = !enough ? "Too few to tell" : before.value === after.value ? "Didn't move" : after.value > before.value ? "Moved up" : "Moved down";
   const describe = (sample?: Sample) => sample ? sample.value + " (" + sample.start + " through " + shift(sample.end, -1) + ", " + sample.source + ", reported " + sample.asOf + ")" : "unknown";
   return verdict + ". Site visits in seven full days before and after went from " + describe(before) + " to " + describe(after) + ". This comparison can't tell us what caused any change.";
 }
@@ -113,7 +113,9 @@ async function follow(store: LoopStore, card: Offer, visits: Sample[], now: Date
   if (!trial.task) return queueTrial(store, card, now);
   const task = store.requireProject(card.project).tasks.find((item) => item.id === trial.task);
   const next = { ...trial };
-  if (!task || task.withdrawn || task.status === "skipped") {
+  if (store.requireProject(card.project).settings.customerPages?.[0]?.url !== trial.url) {
+    next.result = "Too few to tell. The public page changed address.";
+  } else if (!task || task.withdrawn || task.status === "skipped") {
     next.result = "The task was set aside.";
   } else if (!trial.live) {
     // A merge or another release on this site isn't proof. Observe exactly
@@ -122,17 +124,14 @@ async function follow(store: LoopStore, card: Offer, visits: Sample[], now: Date
       const page = await read(trial.url);
       if (page.status === 200 && (!page.url || page.url === trial.url) && page.body.includes('data-page-revision="' + trial.marker + '"')) next.live = day(now);
     }
-    const before = visits.filter((week) => week.end <= day(now)).at(-1);
-    if (before && (!trial.before || trial.before.end < before.end)) next.before = before;
   } else {
     // Skip the mixed release day. Reports can be rolling or calendar weeks.
     const after = visits.find((week) => week.start > trial.live! && week.start <= shift(trial.live!, 7));
     if (after || day(now) >= shift(trial.live, 16)) {
-      const before = trial.before && trial.before.end >= shift(trial.live, -6) ? trial.before : undefined;
-      next.result = compare(before, after);
+      next.result = compare(trial.before, after);
     }
   }
-  if (next.live === trial.live && next.before === trial.before && !next.result) return;
+  if (next.live === trial.live && !next.result) return;
   store.updateCards((file) => {
     const saved = file.cards.find((item) => item.id === card.id);
     if (saved?.trial && !saved.trial.result && saved.trial.live === trial.live) saved.trial = next;
@@ -152,7 +151,7 @@ export async function checkAdvice(store: LoopStore, usage: (slug: string) => Pro
   if (!config || store.readProject("ppn")?.repoPath !== config.checkout) return;
   const week = ratingWeek(now);
   const errors: string[] = [];
-  const candidates: (Property & Idea)[] = [];
+  const candidates: (Property & Idea & { before?: Sample })[] = [];
   const cards = store.readCards().cards.filter(offer);
   for (const property of config.properties) {
     const { slug, url } = property;
@@ -170,8 +169,11 @@ export async function checkAdvice(store: LoopStore, usage: (slug: string) => Pro
       const run = await audit(root, config.checkout, property, now, read);
       if (active.length) continue;
       const idea = bestIdea(run, visits, slug);
-      if (!idea || history.some(({ trial, answer }) => answer?.by === "operator" && trial.change === idea.change && trial.evidence === idea.evidence)) continue;
-      candidates.push({ slug, url, ...idea });
+      if (!idea || history.some(({ trial, answer }) => answer?.by === "operator" && trial.url === url && trial.change === idea.change && trial.evidence === idea.evidence)) continue;
+      // Freeze the baseline before the operator can start the work. A late
+      // public check must never move the baseline past the actual release.
+      const before = visits.at(-1);
+      candidates.push({ slug, url, ...idea, before: before && before.end >= shift(day(now), -7) ? before : undefined });
     } catch {
       errors.push(slug);
     }
@@ -196,7 +198,8 @@ export async function checkAdvice(store: LoopStore, usage: (slug: string) => Pro
       const raised = raiseCard(file, {
         project: slug, taskId: null, kind: "needs-you", questionKey: "product-advice:" + slug + ":" + week,
         title: idea.change + "?", links: [idea.url], recommended: "yes",
-        body: idea.reason + " My guess is that this will bring more site visits. Check seven full days after it goes live against seven before.",
+        body: idea.reason + " My guess is that this will bring more site visits. Check seven full days after it goes live. " +
+          (idea.before ? "Compare with the week starting " + idea.before.start + " (" + idea.before.source + ")." : "The week before is unknown."),
         options: [
           { id: "yes", label: "Yes, queue it", consequence: "Queue one task for this Project. " + gates },
           { id: "no", label: "No", consequence: "Leave it out until there is new evidence." }

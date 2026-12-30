@@ -69,8 +69,13 @@ describe("weekly advice from host records", () => {
         fs.mkdirSync(path.dirname(file), { recursive: true });
         fs.writeFileSync(file, JSON.stringify(value));
       };
-      write('indexes/ppn/trend.json', { runs: [{ runId }] });
-      write('runs/ppn/' + runId + '.json', { runId, auditedOrigin: arg('--origin'), completedAt: '2027-01-04', measurements: { routeMeasurements: [{ route: '/' }] } });
+      const site = arg('--site');
+      const completedAt = next ? '2027-01-11' : '2027-01-04';
+      write('indexes/' + site + '/trend.json', { runs: [
+        { runId: 'old', status: 'completed', completedAt: '2026-12-28' },
+        { runId, completedAt, status: 'completed' }
+      ] });
+      write('runs/' + site + '/' + runId + '.json', { runId, auditedOrigin: arg('--origin'), completedAt, measurements: { routeMeasurements: [{ route: '/' }] } });
     `);
     const read = vi.fn(async () => ({ status: 200, body: "sample" }));
     const run = (date: string) => auditPage(auditRoot(store), root, property, new Date(date), read);
@@ -78,6 +83,19 @@ describe("weekly advice from host records", () => {
     expect((await run("2027-01-05")).runId).toBe("first");
     expect(read).toHaveBeenCalledTimes(1);
     expect((await run("2027-01-11")).runId).toBe("second");
+    store.updateProject("ppn", (p) => { p.settings.customerPages![0].url = "https://moved.example.org/"; });
+    const moved = enable().properties[0];
+    expect(moved.url).toBe("https://moved.example.org/");
+    expect((await auditPage(auditRoot(store), root, moved, new Date("2027-01-11"), read)).runId).toBe("first");
+    expect((await run("2027-01-11")).runId).toBe("second");
+  });
+
+  it("preserves a damaged site list and explains the recovery", async () => {
+    const h = setup();
+    h.save(join(auditRoot(h.store), "properties.json"), "{");
+    expect(() => h.enable()).toThrow("Restore the host's saved site list");
+    await expect(h.check()).rejects.toThrow("properties.json");
+    expect(h.audit).not.toHaveBeenCalled();
   });
 
   it("leaves held launches, unselected clients and healthy pages alone", async () => {
@@ -144,10 +162,11 @@ describe("weekly advice from host records", () => {
     expect(h.cards()[0].answer?.expired).toBe(true);
   });
 
-  it.each([[45, "Moved"], [30, "Didn't move"], [3, "Too few to tell"], [null, "Too few to tell"]] as const)(
+  it.each([[45, "Moved up"], [23, "Moved down"], [30, "Didn't move"], [3, "Too few to tell"], [null, "Too few to tell"]] as const)(
     "queues once through Operator and checks the exact public change with %s visits", async (value, verdict) => {
       const h = setup();
       h.enable();
+      h.visits("2026-12-28", "2027-01-04", 30);
       await h.check();
       const [card] = h.cards();
       const answer = await h.source.answerCard(card.id, { optionId: "yes" });
@@ -164,7 +183,9 @@ describe("weekly advice from host records", () => {
       await h.check();
       expect(h.cards()[0].trial?.live).toBeUndefined();
       h.read.mockResolvedValue({ status: 200, body: '<h1 data-page-revision="' + card.trial!.marker + '">Title</h1>' });
-      h.visits("2026-12-29", "2027-01-05", 30);
+      // A later report, potentially already counting the change, must
+      // never become the baseline while waiting for a public observation.
+      h.visits("2026-12-29", "2027-01-05", 900);
       await h.check("2027-01-05");
       h.visits("2027-01-05", "2027-01-12", 100);
       await h.check("2027-01-12");
@@ -175,7 +196,8 @@ describe("weekly advice from host records", () => {
       const changes = (await h.source.usage!("ppn")).changes!;
       expect(changes[0]).toContain(verdict);
       expect(changes[0]).toContain("can't tell us what caused");
-      expect(changes[0]).toContain("2026-12-29 through 2027-01-04");
+      expect(changes[0]).toContain("2026-12-28 through 2027-01-03");
+      expect(changes[0]).not.toContain("900");
       expect(changes[0]).toContain(value === null ? "unknown" : "2027-01-06 through 2027-01-12");
     }
   );
