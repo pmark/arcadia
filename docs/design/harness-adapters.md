@@ -42,7 +42,8 @@ interface HarnessAdapter {
   launch(ctx): { argv; sessionId; capabilities in effect };
   sessionIdOf?(runDir): string | null;      // harnesses that name their own session
   outcomeText(runDir): string;              // where the outcome line is
-  transcriptOf?(sessionId, env): string | null; // stall check
+  transcriptOf?(sessionId, env): string | null; // stall check and session reading
+  session?: { entries(text); checklist(text) };  // the session view, the same entry kinds for every harness
 }
 ```
 
@@ -96,6 +97,34 @@ Claude's), the asks folder and its cards (`permit.ts`), the outcome line.
   worker at once, without a retry.
 - Commit author: Cody Atlas (`agentIdentity`, codex/heavy).
 
+## Reading a session
+
+The operator app's task session (conversation, live checklist, "last wrote"
+and the Stuck sign) is read by `src/loop/session.ts` through the adapter of
+the harness the attempt ran on (`meta.json`'s `harness` in its run folder;
+Claude Code when unknown, as before adapters). `transcriptOf` finds the file
+and `session` reads it as the shared entry kinds in
+`src/loop/harness/transcript.ts`: brief, the operator's words, the worker's
+words, folded tool runs, outcome, and the checklist. Every tool output goes
+through the same cleaning (`shownOutput`: secrets masked, `.env` reads hidden,
+long outputs trimmed).
+
+- **Claude Code** (`claudeTranscript.ts`): `<config>/projects/*/<id>.jsonl`;
+  checklist from TodoWrite or TaskCreate/TaskUpdate.
+- **Codex** (`codexTranscript.ts`): the rollout's `response_item` lines.
+  Context Codex adds as user turns (AGENTS.md, `<environment_context>` and the
+  like) is not the brief. In code mode a step is one `exec` script, named by
+  the tools it calls and its first command; a long script's later output
+  arrives through `wait` calls on its cell and lands on the same step. A
+  non-zero `exit_code` marks the step failed. Checklist from `update_plan`,
+  called directly or as `tools.update_plan({ plan: [...] })` in a script.
+  Most Codex workers keep no plan; the row then says how long it has run.
+
+Both readers take an outcome line one closing bracket short, as the loop
+does when the run ends (`sessionOutcome`, `src/loop/outcome.ts`). Fixtures
+are recorded sessions cleaned with `scripts/clean-session-fixture.mjs`
+(`tests/fixtures/harness-sessions/`).
+
 ## Choosing the harness
 
 `--harness claude|codex` on `loop tick`, `loop run` and `loop launch`, or
@@ -111,7 +140,9 @@ comes later, on top of the same registry.
 One file implementing `HarnessAdapter`, one line in the registry, and the
 shared conformance suite (`tests/loop-harness-conformance.test.ts`) run
 against it: guard in effect, deny and ask rules enforced, asks wired, notes
-wired, resume argv, session id, outcome parsing, preflight refusal.
+wired, resume argv, session id, outcome parsing, preflight refusal, and
+session reading (a recorded, cleaned session fixture, where its files live,
+and one secrets seed in its own format).
 
 ## Steps
 

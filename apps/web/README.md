@@ -238,7 +238,7 @@ Try it: say "merge https://github.com/<owner>/<repo>/pull/<n>" in the Project's 
 
 ## Read and resume a task's session (off by default)
 
-A worker's session is its own Claude Code transcript (`~/.claude/projects/<folder>/<session>.jsonl`, or under `CLAUDE_CONFIG_DIR`). Workers launched after this change are pinned to a session id, so the app can find it; workers started before it have none.
+A worker's session is its coding agent's own transcript, read by that agent's harness adapter (`docs/design/harness-adapters.md`, "Reading a session"): Claude Code's `~/.claude/projects/<folder>/<session>.jsonl` (or under `CLAUDE_CONFIG_DIR`), Codex's `~/.codex/sessions/YYYY/MM/DD/rollout-*-<thread>.jsonl` (or under `CODEX_HOME`). Both read as the same kinds of entry. A Codex worker that keeps no plan shows how long it has run instead of a checklist. Workers started before session ids were saved have none.
 
 1. Start the app with sessions and launching on:
    ```sh
