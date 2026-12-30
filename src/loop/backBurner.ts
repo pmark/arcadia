@@ -28,6 +28,8 @@ export interface BoardParked {
   why?: string;
   /** Set when the operator sent this step's message: who it waits for, and the part (0-based) that sent it. Not a postponement. */
   waitingOn?: ParkWaiting;
+  /** Set aside with its group (setAside.ts): a launch or project handled elsewhere, or a plan set aside or replaced. Not a postponement. */
+  aside?: import("./setAside.js").BoardAside;
 }
 
 /** Whose reply a step waits for, and the part (0-based) whose message was sent. */
