@@ -231,9 +231,11 @@ const ENV_NAME = "[A-Za-z_][A-Za-z0-9_]*";
 const WHOLE_ENV = new RegExp(`^\\$\\{(${ENV_NAME})\\}$`);
 const BEARER_ENV = new RegExp(`^Bearer \\$\\{(${ENV_NAME})\\}$`);
 
+/** Starts with one of the plugin's own folders, so it is a path and not an environment variable. */
+const PLUGIN_FOLDER = /^\$\{PLUGIN_(?:ROOT|DATA)\}/;
 /** A value that should never sit in a plugin's files, told by its name. A number, or a path in the plugin's own folders, isn't one. */
 const SECRET_NAME = /(?:^|[-_])token$|secret|passw|credential|cookie|api[-_]?key|private[-_]?key|access[-_]?key/i;
-const looksSecret = (key: string, value: unknown): boolean => SECRET_NAME.test(key) && typeof value === "string" && !/^\d*$/.test(value) && !/^\$\{PLUGIN_(?:ROOT|DATA)\}/.test(value);
+const looksSecret = (key: string, value: unknown): boolean => SECRET_NAME.test(key) && typeof value === "string" && !/^\d*$/.test(value) && !PLUGIN_FOLDER.test(value);
 
 function connectionsOf(id: string, dir: string, data: string, raw: Raw, allowed: unknown): PluginConnection[] {
   const servers = Object.entries(object(raw.mcpServers, "mcp.json's mcpServers"));
@@ -268,7 +270,7 @@ function connectionsOf(id: string, dir: string, data: string, raw: Raw, allowed:
       for (const [header, item] of Object.entries(spec.headers === undefined ? {} : object(spec.headers, `${what} headers`))) {
         if (!/^[A-Za-z0-9-]{1,80}$/.test(header) || typeof item !== "string" || /[\r\n]/.test(item)) throw new Error(`${what} header ${header.slice(0, 80)} isn't valid.`);
         const bearer = header.toLowerCase() === "authorization" ? BEARER_ENV.exec(item) : null;
-        const whole = WHOLE_ENV.exec(item);
+        const whole = PLUGIN_FOLDER.test(item) ? null : WHOLE_ENV.exec(item);
         if (!bearer && !whole && (looksSecret(header, item) || header.toLowerCase() === "authorization")) throw new Error(`${what} header ${header} looks like a secret. Name an environment variable instead, as "${header.toLowerCase() === "authorization" ? "Bearer " : ""}\${NAME}".`);
         if (bearer) bearerEnv = bearer[1];
         else if (whole) envHeaders[header] = whole[1];
@@ -284,8 +286,8 @@ function connectionsOf(id: string, dir: string, data: string, raw: Raw, allowed:
     const envNames: string[] = [];
     for (const [key, item] of Object.entries(spec.env === undefined ? {} : object(spec.env, `${what} env`))) {
       if (!new RegExp(`^${ENV_NAME}$`).test(key)) throw new Error(`${what} env ${key.slice(0, 80)} isn't a valid name.`);
-      const whole = typeof item === "string" ? WHOLE_ENV.exec(item) : null;
-      if (whole && !["PLUGIN_ROOT", "PLUGIN_DATA"].includes(whole[1])) {
+      const whole = typeof item === "string" && !PLUGIN_FOLDER.test(item) ? WHOLE_ENV.exec(item) : null;
+      if (whole) {
         // Codex passes a variable on under its own name only, so both sides must agree.
         if (whole[1] !== key) throw new Error(`${what} env ${key} must read \${${key}}, the same name.`);
         envNames.push(key);
@@ -313,7 +315,7 @@ function settingsOf({ transport: t }: PluginConnection): string[] {
 
 function readState(stateDir: string): PluginState {
   const file = stateFile(stateDir);
-  if (!existsSync(file)) return { version: 1, on: {} };
+  if (!existsSync(file)) return { version: 1, on: Object.create(null) as PluginState["on"] };
   let value: PluginState | null = null;
   try {
     value = JSON.parse(readFileSync(file, "utf8")) as PluginState | null;
@@ -321,7 +323,8 @@ function readState(stateDir: string): PluginState {
     // Said below, with what to do about it.
   }
   if (!value || typeof value !== "object" || !value.on || typeof value.on !== "object") throw new Error(`The record of which plugins are on can't be read, so none are used. Move ${file} aside, then turn your plugins on again.`);
-  return value;
+  // No inherited names, so a plugin called "constructor" isn't found on.
+  return { version: 1, on: Object.assign(Object.create(null) as PluginState["on"], value.on) };
 }
 
 function changeState(stateDir: string, change: (state: PluginState) => void): void {
@@ -340,11 +343,11 @@ interface Found {
 }
 
 /** Every plugin folder on this host, built-in first. One that can't be read is listed with why, and never stops the others. */
-function findPlugins(stateDir: string, builtIn: string | null): Found[] {
+function findPlugins(stateDir: string, builtIn: string | null, wanted: (id: string) => boolean = () => true): Found[] {
   const found: Found[] = [];
   for (const [root, source] of [[builtIn, "built-in"], [pluginsDir(stateDir), "added"]] as const) {
     if (!root || !existsSync(root)) continue;
-    for (const id of readdirSync(root).filter((entry) => PLUGIN_ID.test(entry)).sort()) {
+    for (const id of readdirSync(root).filter((entry) => PLUGIN_ID.test(entry) && wanted(entry)).sort()) {
       if (found.some((item) => item.id === id)) continue; // an added one never stands in for a built-in
       const dir = path.join(root, id);
       if (!lstatSync(dir).isDirectory()) continue;
@@ -406,10 +409,9 @@ export function activePlugins(host: PluginHost, project: string): LoadedPlugin[]
   try {
     const state = readState(host.stateDir);
     if (Object.keys(state.on).length === 0) return [];
-    return findPlugins(host.stateDir, builtInOf(host)).flatMap(({ id, plugin }) => {
-      const choice = state.on[id];
-      return plugin && inUse(plugin, choice) && (choice.projects === null || choice.projects.includes(project)) ? [plugin] : [];
-    });
+    // Only the ones on here are read: this runs for every brief, launch and coordinator turn.
+    const here = (id: string): boolean => !!state.on[id] && (state.on[id].projects === null || state.on[id].projects.includes(project));
+    return findPlugins(host.stateDir, builtInOf(host), here).flatMap(({ id, plugin }) => (plugin && inUse(plugin, state.on[id]) ? [plugin] : []));
   } catch (error) {
     console.warn(`[arcadia] plugins left out for ${project}: ${error instanceof Error ? error.message : String(error)}`);
     return [];
@@ -437,9 +439,11 @@ export function addPlugin(host: PluginHost, folder: string): string {
       chmodSync(to, lstatSync(path.join(from, file)).mode & 0o111 ? 0o755 : 0o644);
     }
     // The copy is what will run, so the copy is what decides the name.
-    const { id } = loadPlugin(incoming, "added", host.stateDir);
+    const { id, fingerprint } = loadPlugin(incoming, "added", host.stateDir);
     const builtIn = builtInOf(host);
     if (builtIn && existsSync(path.join(builtIn, id))) throw new Error(`Arcadia already comes with a plugin named ${id}. Give yours another name.`);
+    const current = findPlugins(host.stateDir, null, (entry) => entry === id)[0]?.plugin;
+    if (current?.fingerprint === fingerprint) throw new Error(`${current.title} is already here with exactly these files, so nothing changed.`);
     withFileLock(stateFile(host.stateDir), () => {
       changeState(host.stateDir, (state) => void delete state.on[id]);
       setAside(host.stateDir, id);
@@ -483,8 +487,9 @@ export function removePlugin(host: PluginHost, id: string): void {
   const builtIn = builtInOf(host);
   if (builtIn && existsSync(path.join(builtIn, id))) throw new Error(`${id} comes with Arcadia, so it can be turned off but not removed.`);
   withFileLock(stateFile(host.stateDir), () => {
-    if (!setAside(host.stateDir, id)) throw new Error(`There is no added plugin named ${id}.`);
-    changeState(host.stateDir, (state) => void delete state.on[id]);
+    if (!existsSync(path.join(pluginsDir(host.stateDir), id))) throw new Error(`There is no added plugin named ${id}.`);
+    changeState(host.stateDir, (state) => void delete state.on[id]); // first, so a record that can't be read leaves the folder in place
+    setAside(host.stateDir, id);
   });
 }
 

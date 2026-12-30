@@ -302,6 +302,35 @@ describe("connections reach workers through each harness, and ask", () => {
 });
 
 describe("when this host's files are in trouble", () => {
+  it("adding the same files again says so and leaves the plugin on", () => {
+    const h = host();
+    const folder = pluginFolder();
+    turnedOn(h, folder);
+    expect(() => addPlugin(h, folder)).toThrow(/already here with exactly these files/);
+    expect(view(h).state).toBe("on");
+  });
+
+  it("a plugin named like one of JavaScript's own properties is just a plugin", () => {
+    const h = host();
+    turnedOn(h);
+    addPlugin(h, pluginFolder({ name: "constructor" }));
+    expect(view(h, "constructor").state).toBe("off");
+    expect(activePlugins(h, "atlas").map((item) => item.id)).toEqual(["client-ways"]);
+  });
+
+  it("removing one while the record can't be read leaves its folder", () => {
+    const h = host();
+    turnedOn(h);
+    writeFileSync(path.join(h.stateDir, "plugins.json"), "{");
+    expect(() => removePlugin(h, "client-ways")).toThrow(/aside/);
+    expect(existsSync(path.join(pluginsDir(h.stateDir), "client-ways", "plugin.json"))).toBe(true);
+  });
+
+  it("a header can hold the plugin's own folder", () => {
+    const plugin = loadPlugin(pluginFolder({ mcp: { mcpServers: { a: { type: "http", url: "https://a.example", headers: { "X-Root": "${PLUGIN_ROOT}" } } } } }), "added", tempDir());
+    expect(plugin.connections[0].transport).toMatchObject({ headers: { "X-Root": plugin.dir }, envHeaders: {} });
+  });
+
   it("settings that only sound secret are fine", () => {
     const env = { MAX_TOKENS: "4096", TOKENIZER: "x", API_KEY_FILE: "${PLUGIN_DATA}/key", CREDENTIALS_FILE: "${PLUGIN_DATA}/c.json" };
     expect(() => loadPlugin(pluginFolder({ mcp: { mcpServers: { a: { command: "node", env } } } }), "added", tempDir())).not.toThrow();
