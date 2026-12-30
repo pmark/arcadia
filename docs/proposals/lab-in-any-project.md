@@ -47,7 +47,7 @@ Checked in the code on 2026-12-30.
 
 ## The arcade goes public first
 
-It doesn't wait for anything below. Its repository holds the games, the site, its builder and its own Cloudflare settings, so it can be published from the operator's Mac on the operator's word for one exact version, the way MartianRover.com is today.
+It doesn't wait for anything below. Its repository holds the games, the site, its builder and its own Cloudflare settings, so it can be published from the operator's Mac on the operator's word for one exact version.
 
 - **Use an address that doesn't need the arcade's name** and can last, such as `arcade.` on a domain the operator already owns. A player's saves belong to the address they played at, so changing it later loses saves and breaks shared links.
 - **When the name is chosen**, change one line in the site's settings and publish again.
