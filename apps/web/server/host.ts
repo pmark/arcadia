@@ -24,6 +24,8 @@ import { SITE_PREVIEW_PREFIX } from "../src/contract/projectSite.ts";
 import { createOperatorHandler, hostAllowed, type OperatorHandlerOptions } from "./handler.ts";
 import { createCoordinatorChat, createEchoRuntime, type CoordinatorChat, type ConversationLog } from "./coordinator.ts";
 import { createAgentSdkRuntime } from "./agentSdkRuntime.ts";
+import { createCodexRuntime } from "./codexRuntime.ts";
+import type { AgentRest, CoordinatorAgent } from "./coordinatorAgents.ts";
 export { sessionFromEnv } from "./session.ts";
 import { createCoordinatorActions, ghPullRequests, projectCheckout, projectOfRepo, projectRepos, type CoordinatorDrafts, type PullRequests } from "./coordinatorActions.ts";
 import { preferencesPath } from "./preferences.ts";
@@ -121,8 +123,11 @@ async function serveStatic(dist: string, req: IncomingMessage, res: ServerRespon
 
 /**
  * The live coordinator, or undefined when the flag is off (the default).
- * ARCADIA_COORDINATOR_CHAT: "agent-sdk" or "echo". ARCADIA_COORDINATOR_MODEL picks the model,
- * default sonnet (the standard tier); Rowan's model and effort in Settings (rowanChoice) come first.
+ * ARCADIA_COORDINATOR_CHAT: "agent-sdk" or "echo". With "agent-sdk" Rowan can run on Claude Code (the
+ * Agent SDK) and on Codex (codexRuntime.ts): `agentOrder` is the operator's Coding agents setting, the
+ * chosen agent first, and the next one answers when it is out of usage, signed out or refused; without
+ * it, Claude Code alone. ARCADIA_COORDINATOR_MODEL picks Claude's model, default sonnet (the standard
+ * tier); Rowan's model and effort in Settings (rowanChoice, codexChoice) come first.
  * ARCADIA_COORDINATOR_ACTIONS=1 adds its operator verbs, each gated on the
  * operator's words and logged to <stateDir>/coordinator-actions.jsonl;
  * ARCADIA_COORDINATOR_REPOS (owner/name, comma-separated) adds repositories
@@ -133,17 +138,20 @@ async function serveStatic(dist: string, req: IncomingMessage, res: ServerRespon
  * also published as the head's GitHub commit status "arcadia/independent-review"
  * (ARCADIA_REVIEW_STATUS=0 turns that off), so branch protection can require it.
  */
-export function coordinatorFromEnv(opts: { source: OperatorSource; log: ConversationLog; stateDir?: string; env?: NodeJS.ProcessEnv; pulls?: PullRequests; reviewRunner?: ReviewRunner; reviews?: ReviewGate; pictures?: PictureStore; learned?: LearnedStore; outputs?: OutputLedger; drafts?: CoordinatorDrafts; approvals?: () => ApprovalsRead; pluginLines?: (slug: string) => string[]; rowanChoice?: () => { model: string | null; effort: string | null } }): CoordinatorChat | undefined {
+export function coordinatorFromEnv(opts: { source: OperatorSource; log: ConversationLog; stateDir?: string; env?: NodeJS.ProcessEnv; pulls?: PullRequests; reviewRunner?: ReviewRunner; reviews?: ReviewGate; pictures?: PictureStore; learned?: LearnedStore; outputs?: OutputLedger; drafts?: CoordinatorDrafts; approvals?: () => ApprovalsRead; pluginLines?: (slug: string) => string[]; rowanChoice?: () => { model: string | null; effort: string | null }; codexChoice?: () => { model: string | null; effort: string | null }; agentOrder?: () => string[]; rest?: AgentRest }): CoordinatorChat | undefined {
   const env = opts.env ?? process.env;
   const mode = (env.ARCADIA_COORDINATOR_CHAT ?? "").trim().toLowerCase();
   if (!mode || mode === "0" || mode === "off" || mode === "false") return undefined;
-  const runtime =
-    mode === "echo"
-      ? createEchoRuntime()
-      : mode === "agent-sdk" || mode === "1" || mode === "on" || mode === "true"
-        ? createAgentSdkRuntime({ model: env.ARCADIA_COORDINATOR_MODEL || COORDINATOR_DEFAULT_MODEL, choice: opts.rowanChoice })
-        : null;
-  if (!runtime) throw new Error(`ARCADIA_COORDINATOR_CHAT must be agent-sdk, echo or off, not "${mode}"`);
+  const live = mode === "agent-sdk" || mode === "1" || mode === "on" || mode === "true";
+  if (mode !== "echo" && !live) throw new Error(`ARCADIA_COORDINATOR_CHAT must be agent-sdk, echo or off, not "${mode}"`);
+  const runtime = mode === "echo" ? createEchoRuntime() : undefined;
+  // Session files keep their names: Claude's stay in coordinator-sessions.agent-sdk.json.
+  const agents: CoordinatorAgent[] | undefined = live
+    ? [
+        { id: "claude", label: "Claude Code", runtime: createAgentSdkRuntime({ model: env.ARCADIA_COORDINATOR_MODEL || COORDINATOR_DEFAULT_MODEL, choice: opts.rowanChoice }), sessionName: "agent-sdk" },
+        { id: "codex", label: "Codex", runtime: createCodexRuntime({ choice: opts.codexChoice, env }), sessionName: "codex" }
+      ]
+    : undefined;
   const learned = opts.learned ?? learnedFromEnv(opts.stateDir, env);
   const selfSlug = selfProject(env);
   const actions =
@@ -162,7 +170,7 @@ export function coordinatorFromEnv(opts: { source: OperatorSource; log: Conversa
           preparedSteps: env.ARCADIA_PREPARED_STEPS === "1"
         })
       : undefined;
-  return createCoordinatorChat({ source: opts.source, log: opts.log, runtime, stateDir: opts.stateDir, runtimeName: mode === "echo" ? "echo" : "agent-sdk", actions, pictures: opts.pictures, learned, selfSlug, outputs: opts.outputs, approvals: opts.approvals, pluginLines: opts.pluginLines, router: threadRouterFromEnv({ source: opts.source, env, echo: mode === "echo" }) });
+  return createCoordinatorChat({ source: opts.source, log: opts.log, runtime, agents, order: live ? (opts.agentOrder ?? (() => ["claude"])) : undefined, rest: opts.rest, stateDir: opts.stateDir, runtimeName: mode === "echo" ? "echo" : "agent-sdk", actions, pictures: opts.pictures, learned, selfSlug, outputs: opts.outputs, approvals: opts.approvals, pluginLines: opts.pluginLines, router: threadRouterFromEnv({ source: opts.source, env, echo: mode === "echo" }) });
 }
 
 /**

@@ -295,6 +295,15 @@ test failures and their file locations (verified on #3901).
 
 Five Go-parity cases in `tests/session-launch.test.ts` refuse an inherited `CODEX_SANDBOX` marker before fixture assertions; ordinary host escalation still inherited it on 2026-10-14. Do not unset the marker or weaken tests. `vitest run tests/session-launch.test.ts -t '^launchGuardedHostSession'` covers the launch path; preserve the broader refusal and require clean-environment CI for the full file. Evidence: `docs/reports/launch-failure-keeps-cause-2026-10-14.md`.
 
+## Check Codex `-c` overrides without a model turn
+
+`codex -c <key>=<value> ... mcp list --json` parses every override and prints
+the resolved MCP servers, with no model call. An unknown key (a feature this
+Codex doesn't have, say) fails with `unknown configuration field`. Rowan's
+Codex runtime (`apps/web/server/codexRuntime.ts`) passes only features that
+`codex features list` names for that reason. `--ignore-user-config` belongs to
+`codex exec`, not top-level `codex`.
+
 ## Run one Vitest file without launching the whole suite
 
 keys: vitest, focused test, pnpm test, double dash, whole suite
