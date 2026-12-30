@@ -73,3 +73,38 @@ export function readText(file: string | null): string {
     return "";
   }
 }
+
+/** The model a Claude Code session's last reply came from (its transcript's assistant messages), or null. */
+export function claudeTranscriptModel(text: string): string | null {
+  let model: string | null = null;
+  for (const line of text.split("\n")) {
+    if (!line.includes('"assistant"') || !line.includes('"model"')) continue;
+    try {
+      const entry = JSON.parse(line) as { type?: string; message?: { model?: unknown } };
+      const seen = entry.message?.model;
+      // "<synthetic>" marks a message Claude Code wrote itself (an error, a limit), not a model's.
+      if (entry.type === "assistant" && typeof seen === "string" && seen && !seen.startsWith("<")) model = seen;
+    } catch {
+      // Not an entry line.
+    }
+  }
+  return model;
+}
+
+/** The model and effort of a Codex session's last turn (its rollout's turn_context), or null when none is recorded. */
+export function codexRolloutModel(text: string): { model: string | null; effort: string | null } | null {
+  let found: { model: string | null; effort: string | null } | null = null;
+  for (const line of text.split("\n")) {
+    if (!line.includes("turn_context")) continue;
+    try {
+      const entry = JSON.parse(line) as { type?: string; payload?: { model?: unknown; effort?: unknown } };
+      if (entry.type !== "turn_context") continue;
+      const model = typeof entry.payload?.model === "string" && entry.payload.model ? entry.payload.model : null;
+      const effort = typeof entry.payload?.effort === "string" && entry.payload.effort ? entry.payload.effort : null;
+      if (model || effort) found = { model, effort };
+    } catch {
+      // Not an entry line.
+    }
+  }
+  return found;
+}

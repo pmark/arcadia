@@ -27,6 +27,7 @@ import { claudeHarness, claudeWorkerCommand } from "./harness/claude.js";
 import { BROWSER_FILE } from "./harness/codex.js";
 import { harnessById } from "./harness/index.js";
 import { usageResetAt } from "./harness/limits.js";
+import { resolveChoice, type ResolvedChoice } from "./harness/models.js";
 import { cleanAllowTools } from "./harness/policy.js";
 import type { HarnessAdapter } from "./harness/types.js";
 import type { AgentRouter } from "./agents.js";
@@ -35,7 +36,7 @@ import { activePlugins, connectionsFor, type PluginHost, WORKER_RUN_ENV } from "
 import { asksDirOf, readAsks, workerAutoMode } from "./permit.js";
 import { processAlive } from "./store.js";
 import { freshBase } from "./syncMain.js";
-import type { AttemptUsage, WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
+import type { AttemptRanOn, AttemptUsage, WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
 
 export { cleanAllowTools, DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY } from "./harness/policy.js";
 export { AUTO_MODE_MIN_CLAUDE, claudeKnowsAutoMode, claudeVersionAtLeast, defaultWorkerCommand } from "./harness/claude.js";
@@ -204,6 +205,13 @@ export class CliWorkerLauncher implements WorkerLauncher {
         if (why) throw new Error(why);
       }
     }
+    // The model and effort: the task's own over the agent's default in Settings. One the agent doesn't offer is refused, not dropped.
+    let choice: ResolvedChoice | undefined;
+    if (!this.options.command) {
+      const resolved = this.agents ? this.agents.choiceFor(harness.id, request.task.modelChoice) : resolveChoice(harness, request.task.modelChoice);
+      if (!resolved.ok) throw new Error(resolved.reason);
+      choice = resolved.choice;
+    }
     // Resuming runs where the session ran: harnesses keep sessions per working folder.
     let resumeCwd: string | null = null;
     if (resume && this.options.worktree !== false) {
@@ -218,7 +226,7 @@ export class CliWorkerLauncher implements WorkerLauncher {
     writeFileSync(path.join(dir, "brief.md"), request.brief, "utf8");
     writeFileSync(
       path.join(dir, "meta.json"),
-      JSON.stringify({ project: request.project.slug, task: request.task.id, attempt: request.attemptId, sessionId, startedAt: new Date().toISOString(), ...(this.options.command ? {} : { harness: harness.id }), ...(resume ? { resumes: resume.workerId } : {}) }, null, 2),
+      JSON.stringify({ project: request.project.slug, task: request.task.id, attempt: request.attemptId, sessionId, startedAt: new Date().toISOString(), ...(this.options.command ? {} : { harness: harness.id, asked: choice }), ...(resume ? { resumes: resume.workerId } : {}) }, null, 2),
       "utf8"
     );
 
@@ -263,7 +271,8 @@ export class CliWorkerLauncher implements WorkerLauncher {
         autoMode: workerAutoMode(request.project.settings, base),
         deadline,
         env: base,
-        nodePath: process.execPath
+        nodePath: process.execPath,
+        choice
       });
       // Every harness runs under the worker policy, or not at all.
       if (!launch.guard) throw new Error(`${harness.label} couldn't set up Arcadia's worker guard on this host, so the worker wasn't started.`);
@@ -376,7 +385,8 @@ export class CliWorkerLauncher implements WorkerLauncher {
     const output = existsSync(logFile) ? readFileSync(logFile, "utf8") : "";
     // Measured from the agent's own record, never from the worker's outcome line (which can't set it).
     const usage = this.measuredUsage(dir, handle);
-    const measured = usage ? { usage } : {};
+    const ranOnRecord = this.ranOn(handle);
+    const measured = { ...(usage ? { usage } : {}), ...(ranOnRecord ? { ranOn: ranOnRecord } : {}) };
     const answer = this.options.command ? output : this.harnessOf(dir).outcomeText(dir);
     let outcome = parseWorkerOutcome(answer);
     if (!outcome && code === 0) {
@@ -420,6 +430,26 @@ export class CliWorkerLauncher implements WorkerLauncher {
       // An unreadable record leaves the attempt unmeasured; it never costs the outcome.
       return null;
     }
+  }
+
+  /**
+   * The agent, model and effort a worker ran on: the agent's own record where it keeps one (Claude Code's transcript,
+   * Codex's rollout), else what the launch asked for; null fields mean the agent's own default. Null for a custom command.
+   */
+  ranOn(handle: WorkerHandle): AttemptRanOn | null {
+    if (this.options.command || !/^[A-Za-z0-9_-]+$/.test(handle.id)) return null;
+    const dir = path.join(this.options.runsDir, handle.id);
+    if (!existsSync(dir)) return null;
+    const harness = this.harnessOf(dir);
+    const asked = readMeta(dir)?.asked as { model?: unknown; effort?: unknown } | undefined;
+    const text = (value: unknown) => (typeof value === "string" && value ? value : null);
+    let seen: { model: string | null; effort: string | null } | null = null;
+    try {
+      seen = harness.ranOnOf?.(dir, this.sessionOf(handle), this.options.env ?? process.env) ?? null;
+    } catch {
+      // An unreadable record leaves what was asked.
+    }
+    return { agent: harness.id, model: seen?.model ?? text(asked?.model), effort: seen?.effort ?? text(asked?.effort), seen: !!seen?.model };
   }
 
   /** The harness a run folder's worker ran on (meta.json), so a host that switched harness still reads earlier runs right. */
@@ -540,7 +570,7 @@ function neverStarted(dir: string): boolean {
   }
 }
 
-function readMeta(dir: string): { attempt?: unknown; sessionId?: unknown; resumes?: unknown; harness?: unknown; startedAt?: unknown } | null {
+function readMeta(dir: string): { attempt?: unknown; sessionId?: unknown; resumes?: unknown; harness?: unknown; startedAt?: unknown; asked?: unknown } | null {
   try {
     return JSON.parse(readFileSync(path.join(dir, "meta.json"), "utf8")) as { attempt?: unknown; sessionId?: unknown; resumes?: unknown; harness?: unknown; startedAt?: unknown };
   } catch {

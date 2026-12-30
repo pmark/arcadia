@@ -66,6 +66,7 @@ export type UsageKey = "visitors" | "installs" | "enquiries" | "sales" | "rating
 export interface UsageLine { key: UsageKey; label: string; metric: UsageMetric }
 export interface ProductUsage {
   slug: string; title: string; live: boolean; lines: UsageLine[];
+  changes?: string[];
   /** Absent on a product that isn't live. */
   counting?: CountingView;
   /** The site's own named events, from its daily report; null when no daily report is set up for it. */

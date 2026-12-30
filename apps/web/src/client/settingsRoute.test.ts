@@ -65,7 +65,7 @@ describe("the portfolio's Settings links", () => {
   });
 
   it("row ids are fixed, and an unknown one resolves to nothing", () => {
-    expect(PORTFOLIO_ROWS).toEqual(["autopilot", "triage", "agents", "names", "push", "digest", "app-link"]);
+    expect(PORTFOLIO_ROWS).toEqual(["autopilot", "triage", "agents", "models", "names", "push", "digest", "app-link"]);
     for (const [from, to] of Object.entries(PORTFOLIO_MOVED)) {
       expect(PORTFOLIO_ROWS).toContain(to);
       expect(PORTFOLIO_ROWS).not.toContain(from);

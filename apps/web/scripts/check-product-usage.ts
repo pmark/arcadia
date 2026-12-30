@@ -10,6 +10,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { LoopApi } from "../../../src/loop/api.ts";
+import { checkAdvice } from "../../../src/loop/productAdvice.ts";
+import { auditRoot, BASELINE, enroll } from "../../../src/loop/productAudit.ts";
 import { createLoopSource } from "../server/loopSource.ts";
 import { OPERATOR_API_PREFIX, USAGE_REPORT_PATH } from "../src/contract/operator.ts";
 import { matchRoute, ROUTES } from "../src/contract/routes.ts";
@@ -36,6 +38,7 @@ try {
   writeFileSync(reader, "export const readWeekly = () => { throw new Error('made-up reader fails'); };");
   writeFileSync(join(reports, "weekly.txt"), "made-up weekly report");
   api.updateSettings("meadow", {
+    customerPages: [{ label: "Home", url: "https://meadow.example.com/", text: "Meadow" }],
     releases: [{ kind: "site", url: "https://meadow.example.com/" }, { kind: "app-store", bundleId: "com.example.meadow" }],
     usage: [
       { kind: "site-analytics", report: daily, site: "meadow", enquiries: ["contact_sent"], sales: ["paid"] },
@@ -55,7 +58,17 @@ try {
     app: async () => ({ version: "1.0", releasedAt: null, notes: null, url: null, rating: { average: 4.7, count: 31 } }),
     site: async () => ({ status: 200, body: "<title>Meadow</title>" })
   });
+  api.registerProject({ slug: "ppn", title: "Example", repoPath: root });
+  mkdirSync(join(root, "docs/research/discoverability"), { recursive: true });
+  writeFileSync(join(root, BASELINE), "2026-12-26");
+  enroll(api.store, auditRoot(api.store), "meadow");
+  await checkAdvice(api.store, (slug) => api.productUsage(slug), now, undefined, async () => ({
+    auditedOrigin: "https://meadow.example.com", runId: "sample", completedAt: now.toISOString(),
+    measurements: { routeMeasurements: [{ route: "/" }] }
+  }));
   const source = createLoopSource(api, { conversationsDir: join(root, "conversations") });
+  const advice = api.listCards({ open: true }).find((card) => card.trial)!;
+  await source.answerCard(advice.id, { optionId: "yes" });
   for (const width of [390, 1440]) {
     const context = await browser.newContext({ viewport: { width, height: 900 }, isMobile: width === 390, hasTouch: width === 390 });
     try {
@@ -85,6 +98,8 @@ try {
       await page.goto(`${SAMPLE_ORIGIN}/#/p/meadow/velocity`);
       const section = page.locator("section.usage");
       await expect(section.getByRole("heading", { name: "Customers" })).toBeVisible({ timeout: 30_000 });
+      await expect(section.getByRole("heading", { name: "Changes you chose" })).toBeVisible();
+      await expect(section.getByText(/Waiting to see this change on the public page/)).toBeVisible();
       await section.scrollIntoViewIfNeeded();
       await expect(section.getByRole("cell", { name: "61" })).toBeVisible();
       await expect(section.getByRole("cell", { name: "unknown" }).first()).toBeVisible();

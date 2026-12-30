@@ -10,9 +10,10 @@
  */
 import { refreshCodexUsage, readClaudeStatusLineTelemetry, type ProviderTelemetry } from "../codingAgents/availability.js";
 import { HARNESSES, harnessById, resolveHarness } from "./harness/index.js";
+import { cleanChoice, mergeChoice, resolveChoice, type ResolvedChoice } from "./harness/models.js";
 import type { SpendCheck } from "./rails.js";
 import type { LoopStore } from "./store.js";
-import { AGENT_SPLITS, type AgentSettings, type AgentSettingsView } from "./types.js";
+import { AGENT_SPLITS, type AgentModelDefaults, type AgentSettings, type AgentSettingsView, type ModelChoice } from "./types.js";
 
 export type AgentChoice = { ok: true; agent: string } | { ok: false; reason: string };
 
@@ -25,9 +26,48 @@ const PREFLIGHT_REMEMBER_MS = 60_000;
 /** What is saved, without agents this Arcadia doesn't know; the host's default when nothing usable is saved. */
 export function agentSettings(store: LoopStore, env: NodeJS.ProcessEnv = process.env): AgentSettings {
   const saved = store.readConfig().agents;
+  const models = savedModels(saved?.models);
   const order = (saved?.order ?? []).filter((id) => HARNESSES.some((harness) => harness.id === id));
-  if (!saved || order.length === 0) return { order: [resolveHarness(undefined, env).id], split: "in-order" };
-  return { order, split: saved.split };
+  if (!saved || order.length === 0) return { order: [resolveHarness(undefined, env).id], split: "in-order", ...(models ? { models } : {}) };
+  return { order, split: saved.split, ...(models ? { models } : {}) };
+}
+
+/** The saved defaults for agents this Arcadia knows, each still one its agent offers; a stale one is left out, never guessed. */
+function savedModels(value: AgentSettings["models"]): AgentSettings["models"] | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const out: Record<string, AgentModelDefaults> = {};
+  for (const harness of HARNESSES) {
+    const entry = value[harness.id];
+    if (!entry) continue;
+    const kept: AgentModelDefaults = {};
+    for (const use of ["tasks", "rowan"] as const) {
+      try {
+        const choice = cleanChoice(entry[use]);
+        if (choice && resolveChoice(harness, choice).ok) kept[use] = choice;
+      } catch {
+        // Not a choice any more: the agent's own default.
+      }
+    }
+    if (kept.tasks || kept.rowan) out[harness.id] = kept;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** The model and effort a new worker on this agent runs with: the task's own over Settings' default; refused in plain words. */
+export function taskChoice(store: LoopStore, agent: string, own: ModelChoice | undefined, env: NodeJS.ProcessEnv = process.env): { ok: true; choice: ResolvedChoice } | { ok: false; reason: string } {
+  try {
+    const harness = harnessById(agent);
+    return resolveChoice(harness, mergeChoice(own, agentSettings(store, env).models?.[harness.id]?.tasks));
+  } catch (error) {
+    return { ok: false, reason: (error as Error).message };
+  }
+}
+
+/** The model and effort Rowan runs with on this agent (Settings), null fields for its own default. */
+export function rowanChoice(store: LoopStore, agent: string, env: NodeJS.ProcessEnv = process.env): ResolvedChoice {
+  const harness = harnessById(agent);
+  const resolved = resolveChoice(harness, agentSettings(store, env).models?.[harness.id]?.rowan);
+  return resolved.ok ? resolved.choice : { model: null, effort: null };
 }
 
 /** A save's value, checked; throws in plain words. */
@@ -36,7 +76,29 @@ export function checkAgentSettings(value: AgentSettings): AgentSettings {
   if (order.length === 0) throw new Error("Keep at least one coding agent on.");
   if (new Set(order).size !== order.length) throw new Error("Each coding agent goes in the order once.");
   if (!AGENT_SPLITS.includes(value.split)) throw new Error(`The split is one of: ${AGENT_SPLITS.join(", ")}.`);
-  return { order, split: value.split };
+  const models = checkModels(value.models);
+  return { order, split: value.split, ...(models ? { models } : {}) };
+}
+
+/** Each agent's defaults, checked against what that agent offers; throws the refusal in plain words. */
+function checkModels(value: unknown): AgentSettings["models"] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "object" || Array.isArray(value)) throw new Error("The model defaults go by coding agent.");
+  const out: Record<string, AgentModelDefaults> = {};
+  for (const [id, entry] of Object.entries(value as Record<string, unknown>)) {
+    const harness = harnessById(id);
+    if (!entry || typeof entry !== "object") continue;
+    const kept: AgentModelDefaults = {};
+    for (const use of ["tasks", "rowan"] as const) {
+      const choice = cleanChoice((entry as Record<string, unknown>)[use]);
+      if (!choice) continue;
+      const resolved = resolveChoice(harness, choice);
+      if (!resolved.ok) throw new Error(resolved.reason);
+      kept[use] = choice;
+    }
+    if (kept.tasks || kept.rowan) out[harness.id] = kept;
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 /** "8:00 PM", or "Dec 17, 8:00 PM" when it isn't today. */
@@ -74,7 +136,8 @@ export function agentSettingsView(store: LoopStore, env: NodeJS.ProcessEnv, at: 
     ...settings,
     available: HARNESSES.map((harness) => {
       const until = limits[harness.id];
-      return { id: harness.id, label: harness.label, problem: (harness.id === "claude" ? unset : null) ?? agentProblem(harness.id, env), limitedUntil: until && Date.parse(until) > at.getTime() ? until : null };
+      const models = harness.models ? { offered: [...harness.models.offered], efforts: [...harness.models.efforts], sizes: { ...harness.models.sizes } } : undefined;
+      return { id: harness.id, label: harness.label, problem: (harness.id === "claude" ? unset : null) ?? agentProblem(harness.id, env), limitedUntil: until && Date.parse(until) > at.getTime() ? until : null, ...(models ? { models } : {}) };
     })
   };
 }
@@ -96,9 +159,10 @@ export class AgentRouter {
 
   /**
    * The agent the next worker runs on, or why none can start. `only` asks about one agent (a session resumes where it
-   * ran); `avoid` goes last, so a task stuck on one agent tries another when it can.
+   * ran); `avoid` goes last, so a task stuck on one agent tries another when it can. `choice` is the task's own model
+   * and effort: an agent that doesn't offer it is passed over with the reason, and the spend guard checks the model it resolves to.
    */
-  choose(spendCheck: SpendCheck, at: Date, only?: string, avoid?: string): AgentChoice {
+  choose(spendCheck: SpendCheck, at: Date, only?: string, avoid?: string, choice?: ModelChoice): AgentChoice {
     const reasons: string[] = [];
     let candidates: string[];
     try {
@@ -108,11 +172,16 @@ export class AgentRouter {
       return { ok: false, reason: (error as Error).message };
     }
     for (const id of candidates) {
-      const reason = this.refusal(id, spendCheck, at);
+      const reason = this.refusal(id, spendCheck, at, choice);
       if (reason === null) return { ok: true, agent: id };
       reasons.push(reason);
     }
     return { ok: false, reason: reasons.join(" ") };
+  }
+
+  /** The model and effort a new worker on this agent runs with (taskChoice), or why it can't. */
+  choiceFor(agent: string, own: ModelChoice | undefined): ReturnType<typeof taskChoice> {
+    return taskChoice(this.store, agent, own, this.options.env);
   }
 
   /** Remembers who went last, for taking turns. */
@@ -132,8 +201,10 @@ export class AgentRouter {
     return [...order.slice(next), ...order.slice(0, next)];
   }
 
-  private refusal(id: string, spendCheck: SpendCheck, at: Date): string | null {
+  private refusal(id: string, spendCheck: SpendCheck, at: Date, own?: ModelChoice): string | null {
     const harness = harnessById(id);
+    const chosen = taskChoice(this.store, id, own, this.options.env);
+    if (!chosen.ok) return chosen.reason;
     const resting = () => {
       const until = Date.parse(this.store.readAgentState().limits[id] ?? "");
       return until > at.getTime() ? `${harness.label} is out of usage until ${untilWords(new Date(until), at)}.` : null;
@@ -145,7 +216,8 @@ export class AgentRouter {
     this.noteUsage(id, at);
     const nowLimited = resting();
     if (nowLimited) return nowLimited;
-    const spend = spendCheck(harness.spendProvider);
+    // The model it would run on goes to the spend guard too; the agent's own default is checked as before.
+    const spend = chosen.choice.model ? spendCheck(harness.spendProvider, chosen.choice.model) : spendCheck(harness.spendProvider);
     return spend.ok ? null : spend.reason;
   }
 

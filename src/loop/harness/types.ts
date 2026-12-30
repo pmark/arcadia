@@ -7,6 +7,7 @@
  */
 import type { PluginConnection } from "../plugins.js";
 import type { AttemptUsage } from "../types.js";
+import type { HarnessModels, ResolvedChoice } from "./models.js";
 import type { SessionReader } from "./transcript.js";
 
 /** What a harness can do for a worker. `guard` is required: the launcher refuses a run whose guard isn't in effect. */
@@ -42,6 +43,8 @@ export interface HarnessLaunchContext {
   env: NodeJS.ProcessEnv;
   /** The node binary that runs Arcadia's hook and server scripts. */
   nodePath: string;
+  /** The model and effort to run on, already checked against `models` (null fields: the agent's own default). */
+  choice?: ResolvedChoice;
 }
 
 export interface HarnessLaunch {
@@ -68,6 +71,10 @@ export interface HarnessAdapter {
    * it back with sessionIdOf.
    */
   readonly pinsSessionId: boolean;
+  /** The models and efforts it offers (models.ts); absent: it takes no choice and runs on its own default. */
+  readonly models?: HarnessModels;
+  /** The model and effort the session really ran on, from the agent's own record (null fields: not recorded), or null. */
+  ranOnOf?(runDir: string, sessionId: string | null, env: NodeJS.ProcessEnv): { model: string | null; effort: string | null } | null;
   /** Why this host can't run the harness (missing, too old), or null. */
   preflight(env: NodeJS.ProcessEnv): string | null;
   /** Writes whatever the run needs into runDir and returns its command. */

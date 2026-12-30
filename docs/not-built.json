@@ -2,6 +2,23 @@
   "schema": "arcadia-not-built-v1",
   "items": [
     {
+      "id": "NB-weekly-audit-host",
+      "asked": "pmark's own sites have no saved run, so make a first one of each.",
+      "askedSource": "Once a week, suggest the one change most worth making, acceptance criterion 1",
+      "built": "PPN's own checkout saved and read back four first runs from the real public landing pages in the worker's isolated audit store.",
+      "missing": "The sandbox refused the live host directory. Run node --import tsx scripts/product-audits.ts from the installed Arcadia checkout to save the four runs there and enable weekly checks.",
+      "share": "4 of 4 isolated, 0 of 4 in live state",
+      "status": "open"
+    },
+    {
+      "id": "NB-weekly-advice-installed",
+      "asked": "Works in the installed app from host records.",
+      "askedSource": "Once a week, suggest the one change most worth making, acceptance criterion 5",
+      "built": "Host card and task tests plus the built app reading an accepted suggestion at 390 and 1440 pixels on isolated host records.",
+      "missing": "Observe the installed app after the reviewed version and live audit setup reach the operator's Mac.",
+      "status": "open"
+    },
+    {
       "id": "NB-recurring-installed-device-proof",
       "asked": "It works in the installed app from host records, at phone and laptop sizes. A sample rehearsal doesn't count.",
       "askedSource": "Let a request repeat, or come back later, acceptance criterion 4",
@@ -155,6 +172,23 @@
       "askedSource": "Plan live-products, task \"Show whether people find it, use it and buy it\", criterion 4",
       "built": "martianrover's site-analytics job has one prepared step (page, read-only access, Keychain item, 5 minutes, one command); Private Practice Now reads its own weekly report.",
       "missing": "Number Trek's and MIDI Opener's sites aren't in the site-analytics report, so they say No report is set up, with no prepared step: adding a site needs its Cloudflare site tag and a beacon on the site, more than one step.",
+      "status": "open"
+    },
+    {
+      "id": "NB-model-choice-installed-device-proof",
+      "asked": "It works in the installed app from host records, at phone and laptop sizes. A sample rehearsal doesn't count.",
+      "askedSource": "Plan any-agent, task \"Choose the model and effort for a kind of work or one task\", criterion 4",
+      "built": "Settings' Models and effort row saves through the host's loop records and is checked against each agent's offer; tests drive the real LoopApi, the real worker launcher (a stand-in claude binary) and the coordinator verb, and the built app's browser tour renders #/settings/models and #/activity at phone and laptop sizes on sample data.",
+      "missing": "An observed walk on the operator's installed app and real host records: a saved default, a task asked for with a smaller model, and its Activity row showing what it ran on, on a phone and a laptop.",
+      "status": "open"
+    },
+    {
+      "id": "NB-rowan-codex-model-choice",
+      "asked": "In Settings each agent has a default model and effort for new tasks, and one for Rowan.",
+      "askedSource": "Plan any-agent, task \"Choose the model and effort for a kind of work or one task\", criterion 1",
+      "built": "Each agent has both defaults in Settings. Rowan's Claude Code choice is read at every turn and passed to the Agent SDK (model, and --effort).",
+      "missing": "Rowan runs only on Claude Code, so the saved Codex choice for Rowan is kept but has no effect until Rowan can run on Codex (the plan's \"Rowan answers and acts under the same rules on more than one coding agent\").",
+      "share": "1 of 2 agents",
       "status": "open"
     }
   ],

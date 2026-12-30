@@ -389,16 +389,19 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
           title: { type: "string", description: "What will be true when it's done, in a few plain words, e.g. \"Use the practice's name in the confirmation email\"." },
           acceptance: { type: "string", description: "One to eight observable acceptance criteria, one per line." },
           persona: { type: "string", description: "Who does it: ellis, mira, iris, nadia, clara or quinn. Omit to let the loop choose.", optional: true },
+          model: { type: "string", description: "Only when the operator's words ask for a model: light (\"a smaller model\"), standard, heavy (\"a bigger model\"), or a model's own name such as sonnet or gpt-6-luna. Omit otherwise: the agent's default in Settings applies.", optional: true },
+          effort: { type: "string", description: "Only when the operator's words ask for an effort: low, medium, high, xhigh, max or minimal. Omit otherwise.", optional: true },
           quote: QUOTE
         },
-        run: gated("start_task", async ({ title, acceptance, persona, quote }) => {
+        run: gated("start_task", async ({ title, acceptance, persona, model, effort, quote }) => {
           if (typeof title !== "string" || !title.trim()) throw new Error("title is required.");
           if (typeof acceptance !== "string" || !acceptance.trim()) throw new Error("acceptance is required: one observable criterion per line.");
           const who = typeof persona === "string" && persona.trim() ? (persona.trim().toLowerCase() as PersonaId) : null;
           if (who && !TASK_WORKERS.includes(who)) throw new Error(`${String(persona)} isn't a worker; use ellis, mira, iris, nadia, clara or quinn.`);
           const criteria = acceptance.split(/\n/).map((line) => unbullet(line)).filter(Boolean);
           // The worker gets the operator's whole message as the ask, not only the quoted words.
-          const task = await opts.source.startTask(turn.slug, { title: title.trim(), acceptance: criteria, persona: who, ask: turn.operatorWords || String(quote ?? "") });
+          const asked = { ...(typeof model === "string" && model.trim() ? { model: model.trim() } : {}), ...(typeof effort === "string" && effort.trim() ? { effort: effort.trim() } : {}) };
+          const task = await opts.source.startTask(turn.slug, { title: title.trim(), acceptance: criteria, persona: who, ask: turn.operatorWords || String(quote ?? ""), ...(asked.model || asked.effort ? { modelChoice: asked } : {}) });
           const name = personaName(task.persona);
           // The turn moves into the new task's thread, started or waiting on its card.
           turn.onStarted?.(task.id);

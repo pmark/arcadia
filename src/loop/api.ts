@@ -103,6 +103,7 @@ import { appStoreLookup, channelOf, checkReleases, publicSiteReader, readRelease
 import { checkProductHealth, customerPageViews, readProductHealth, releaseHealthFailures } from "./productHealth.js";
 import { customerPagesProblem } from "./customerPages.js";
 import { countingProblem, fullReportFile, productUsage, siteCounting, usageSourcesProblem, type ProductUsage } from "./productUsage.js";
+import { checkAdvice, checkOffer, queueTrial, trialUpdates } from "./productAdvice.js";
 import { checkProductRenewals, publicRenewalReader } from "./productRenewal.js";
 import { productRecoveries } from "./productRecovery.js";
 import { changeTradeOffs, tradeOffViews, type TradeOffChange } from "./tradeOffs.js";
@@ -130,6 +131,7 @@ import { CliWorkerLauncher } from "./workers.js";
 import { readTaskSession, recordedWorkerSteps, taskActiveAt, taskLastOutput, taskProgress, type SessionSource, type TaskProgress, type TaskSession } from "./session.js";
 import { harnessById, type HarnessAdapter } from "./harness/index.js";
 import { agentSettingsView, checkAgentSettings } from "./agents.js";
+import { choiceWords } from "./harness/models.js";
 import { endHold, holdChoice } from "./hold.js";
 import { recoveryFor, recoveryOn } from "./recovery.js";
 import { HANDLED_SHOWN, handledSince, readTriageRecord, triage, triageFacts, triageOn, type Triage, type TriageView } from "./triage.js";
@@ -1248,7 +1250,9 @@ export class LoopApi {
   productUsage(slug: string): ProductUsage {
     const project = this.store.requireProject(slug);
     const { releases, customerPages, usage, counting } = project.settings;
-    return productUsage([{ slug, title: project.title, releases, customerPages, usage, counting }], readProductHealth(this.store.stateDir).ratings ?? {}, this.clock())[0];
+    const result = productUsage([{ slug, title: project.title, releases, customerPages, usage, counting }], readProductHealth(this.store.stateDir).ratings ?? {}, this.clock())[0];
+    const changes = trialUpdates(this.store, slug);
+    return changes.length ? { ...result, changes } : result;
   }
 
   /** Each live product and whether its visits are counted, checked against the daily report. Reads files only. */
@@ -1277,6 +1281,10 @@ export class LoopApi {
       }
     }
     return null;
+  }
+
+  checkProductAdvice() {
+    return checkAdvice(this.store, (slug) => this.productUsage(slug), this.clock());
   }
 
   productRecoveries(project?: string) {
@@ -1730,9 +1738,11 @@ export class LoopApi {
     const at = this.clock();
     let card = this.store.updateCards((file) => {
       const answered = answerCardInFile(file, cardId, input, at);
+      if (answered.answer?.optionId === "yes") checkOffer(this.store, answered);
       if (answered.standingCandidate) recordStandingAnswer(file, answered, this.store.stateDir, triageOn(this.store), at);
       return answered;
     });
+    queueTrial(this.store, card, at);
     reopenStrandedPlan(this.store, card, at);
     if (card.questionKey.startsWith("schedule:")) reconcileScheduleQuestions(this.store, this.store.requireProject(card.project), at);
     // The momentum keeper's card: the operator's answer approves the drafted plans it named.
@@ -1974,7 +1984,8 @@ export class LoopApi {
       }
       if (patch.discord.enabled !== undefined) next.discord.enabled = patch.discord.enabled === true;
     }
-    if (patch.agents) next.agents = checkAgentSettings(patch.agents);
+    // A save that names no model defaults keeps the saved ones; models: null clears them.
+    if (patch.agents) next.agents = checkAgentSettings({ ...patch.agents, models: "models" in patch.agents ? patch.agents.models ?? undefined : next.agents?.models });
     // Saving the agents is a fresh start: one set aside for being out of usage is tried again.
     // Cleared first, so a save that fails part way never keeps a new order with old limits.
     if (patch.agents) this.store.updateAgentState((state) => { state.limits = {}; });
@@ -2123,6 +2134,22 @@ export class LoopApi {
    */
   taskAgent(task: LoopTask, attempt = task.attempts.at(-1)): string | null {
     return this.attemptHarness(attempt)?.label ?? null;
+  }
+
+  /**
+   * The model and effort the task's attempt really ran on, in words ("gpt-6-luna, high effort"): from the
+   * finished attempt's record, or read live from a running worker's; null when unknown. Read-only.
+   */
+  taskRanOn(task: LoopTask, attempt = task.attempts.at(-1)): string | null {
+    let ranOn = attempt?.ranOn ?? null;
+    if (!ranOn && attempt?.workerId && /^[A-Za-z0-9_-]+$/.test(attempt.workerId)) {
+      try {
+        ranOn = new CliWorkerLauncher({ runsDir: path.join(this.store.stateDir, "runs"), identity: null, env: this.env }).ranOn({ id: attempt.workerId });
+      } catch {
+        ranOn = null;
+      }
+    }
+    return ranOn ? choiceWords(ranOn) : null;
   }
 
   taskProgressHistory(attempt: TaskAttempt): ReturnType<typeof recordedWorkerSteps> {

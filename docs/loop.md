@@ -210,6 +210,14 @@ Customers also lists the site's own named events (any lower snake case name the 
 
 Any source can carry a `setup`: `{"page":"https://…","access":"…","keyPlace":"…","minutes":5,"command":"…"}`. While its report is missing, the line shows that one step: the exact page, the read-only access to choose, where the key goes, how long it takes and the one command to run. Workers prepare the step; they never look for, create or test a key. App Store ratings come from the public listing the health check already reads, one saved per week, four weeks. Installs and App Store sales stay not connected until an App Store Connect reader is built.
 
+#### One weekly suggestion
+
+On the host, from the installed Arcadia checkout, run `node --import tsx scripts/product-audits.ts` once. This trusts the registered PPN checkout to run its own audit, checks for its December 26, 2026 marketing baseline, and saves the first runs under `<state>/search-audits`. It uses the first configured customer page of each of the four owner Projects. Check those pages before setup. A client needs a separate Project and explicit `--include <slug>`. Number Trek can have a baseline but stays excluded from advice while launch is held. Lifting that exclusion requires revisiting the guard with its Project's launch decision. Use `--proof` to run against the public pages with output confined to ignored `test-results/product-audits`.
+
+The installed app's health timer reuses the saved run through Sunday UTC and refreshes it from the same checkout and page each week. The [playbook](ppn-discoverability/README.md) and [Decision 0073](decisions/0073-adopt-seo-audit-and-copywriting-capability-modules.md) apply. PPN's unchanged HTML ingest owns measurements, raw artifacts and predecessor links. An HTML check can't establish search rank. A public indexing block or missing title comes first, then a fall of at least 30% from at least 20 weekly visits, then a missing description or heading. No finding means no question. The strongest eligible idea across Projects gets one ordinary Yes or No card. Dates alone never revive a declined idea.
+
+Yes queues one approved plan with one task. The usual rails still apply. Each publish, purchase, store action and message needs its own permission. Once the task lands, the host checks for its unique, static page revision attribute on the public page. This sends no visitor data. A merge or a different release cannot start the comparison. Customers shows the first day observed and compares the last complete week available when the card was raised with the first complete week available after the observation day, from the same report. The host allows for calendar weeks and report lag. A missing window after 16 days, a different source or fewer than 20 visits in either window means too few to tell. This is a descriptive comparison of site visits, never attribution.
+
 ### Every board project has a coordinator
 
 A board project the loop doesn't know yet (one a board import brought in) is set up on its own: Arcadia looks for a checkout of the project's `repo` inside the projects root (home, or `ARCADIA_PROJECTS_ROOT`; at most 5 levels, never inside `node_modules`, hidden folders or another repository, and never a worktree) and registers the Project on it when exactly one is found. This happens after every `board import`, when the app reads the board (at most every ten minutes), and when a step of that project is launched. Nothing inside the checkout is written.
@@ -391,6 +399,16 @@ Shared Settings → Coding agents (`config.json` `agents`, `src/loop/agents.ts`)
 - Saving the setting tries every agent afresh. `--harness`, `--provider` or `--worker` on a command turns the picker off for that command.
 
 This covers workers only: the coordinator chat, plan drafting and the pull request reviewer still run on Claude.
+
+### Model and effort (`src/loop/harness/models.ts`)
+
+Shared Settings → **Models and effort** (`config.json` `agents.models`) gives each agent a default model and effort for new tasks and one for Rowan. Unset means the agent's own default, as before. A task can carry its own (`LoopTask.modelChoice`): Rowan's `start_task` passes what the operator's words ask for, and a conversation task's words are also read deterministically (`choiceFromWords`: "with a smaller model", "use opus", "high effort"). A task's own fields win over Settings', field by field.
+
+- **Sizes or names.** A choice is `light`, `standard` or `heavy` (resolved per agent through the tier registry, `src/codingAgents/modelTiers.ts`) or an agent's own model name. Each adapter declares what it offers (`HarnessAdapter.models`): Claude Code takes haiku, sonnet, opus, fable or a `claude-` id and efforts low to max; Codex takes a `gpt-` id and efforts minimal to xhigh. Anything else is refused in plain words, at save and at start; the picker passes over an agent that doesn't offer a task's own model (so `gpt-…` goes to Codex). Bracketed names such as Claude Code's `[1m]` models, and anything shaped like a flag, are never accepted.
+- **On the command line.** Claude Code gets `--model` and `--effort`; Codex gets `--model` and `-c model_reasoning_effort=…`. Nothing is added when unset.
+- **What it really ran on.** `meta.json` keeps what was asked (`asked`); the finished attempt keeps `ranOn`, the model read from the agent's own record (Claude Code's transcript, Codex's rollout `turn_context`, which also names the effort), else what was asked. Activity shows it beside the agent.
+- **No paid route.** The model a start resolves to goes to the spend guard with the provider, and the billing scrub runs on every worker as before.
+- **Rowan.** The coordinator reads Rowan's Claude Code choice from Settings at every turn (model, and effort through the SDK's `--effort`), over `ARCADIA_COORDINATOR_MODEL`. Rowan runs only on Claude Code today, so Rowan's Codex choice is kept for when Rowan runs there.
 
 ## Auto mode (fewer cards)
 

@@ -896,6 +896,7 @@ export function registerLoopCommands(program: Command): void {
               store: loopApi.store, notify: digestNotifier(loopApi), notifyOn: () => digestDeliverable(loopApi),
               quietNow: (now) => quietNow(loopApi.store.readConfig(), now)
             }, new Date());
+            await loopApi.checkProductAdvice();
           }
         },
         prFlow: process.env[PR_FLOW_ENV] === "1"
