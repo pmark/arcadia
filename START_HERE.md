@@ -101,8 +101,9 @@ up when you need it.
   your choice.
 - **When a live product stops answering.** Focus puts a confirmed outage
   first with triage on. Open the request to see what customers encountered
-  and when Arcadia first saw it. It includes the last recorded change when
-  available, says the cause is unknown and recommends investigating now.
+  and when Arcadia first saw it. Arcadia compares saved health and release
+  records once when the loop allows it. The request shows what it found and
+  a next step, or why the investigation could not start.
   Any deploy or rollback requires your approval. The request closes when a
   health check confirms recovery or you remove the watch. Open **Follow
   customer recovery** for the timeline in Vision. If the watch was removed,

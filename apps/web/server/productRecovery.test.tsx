@@ -23,7 +23,7 @@ const nodeFetch = vi.hoisted(() => globalThis.fetch);
 async function host(run: (api: LoopApi, source: ReturnType<typeof createHttpSource>, clock: (minute: number) => void) => Promise<void>) {
   const stateDir = mkdtempSync(join(tmpdir(), "operator-recovery-"));
   let now = day(0);
-  const load = () => new LoopApi(stateDir, {}, () => now);
+  const load = () => new LoopApi(stateDir, { ARCADIA_LOOP: "1" }, () => now);
   const api = load();
   try {
     api.registerProject({ slug: "studio", title: "Studio", repoPath: stateDir });
@@ -44,11 +44,13 @@ async function host(run: (api: LoopApi, source: ReturnType<typeof createHttpSour
 
 it("follows a host-recorded outage in the installed Vision route, keeping green tests and a release open until customers are verified", async () => {
   await host(async (api, source, clock) => {
+    api.store.updateConfig((config) => ({ ...config, enabled: true }));
     const watch = (url: string) => ({ kind: "site" as const, url, version: "version (\\d+)" });
     api.updateSettings("studio", { releases: [watch(site), watch(other)] });
     const app = async () => null;
     const readVersion = (n: number) => async () => version(n);
     await api.checkReleases({ app, site: readVersion(1) });
+    await api.checkProductHealth({ app, site: readVersion(1) });
     const outage = async (url: string) => url === site || url === other ? { status: 503, body: "" } : { status: 200, body: "<title>Example Domain</title>" };
     for (const minute of [5, 10, 15]) {
       clock(minute);
@@ -56,6 +58,9 @@ it("follows a host-recorded outage in the installed Vision route, keeping green 
     }
     const alert = api.listCards({ project: "studio", open: true }).find((c) => c.links.includes(site))!;
     expect(alert.kind).toBe("product-outage");
+    const result = alert.outageInvestigation!;
+    expect(result.finding).toContain("between 2026-12-21 14:00 UTC and 2026-12-21 14:05 UTC");
+    expect(alert.body).toContain(`${result.finding} ${result.next}`);
     const byChannel = async () => (await source.vision!("studio")).productRecoveries!.find((r) => r.channel === `site:${site}`)!;
     expect(await byChannel()).toMatchObject({ status: "open", harm: { at: at(5) }, reproduction: { at: at(15) }, tests: [], approvals: [], release: null, customers: [] });
     expect((await source.vision!("other")).productRecoveries).toEqual([]);
@@ -88,7 +93,7 @@ it("follows a host-recorded outage in the installed Vision route, keeping green 
     expect(await byChannel()).toMatchObject({
       status: "open", tests: [{ record: "Attempt att_16", at: at(16) }], approvals: [{ card: approval.id, at: at(18), detail: expect.stringContaining("Operator allowed") }],
       release: { record: "Release record · release 2", at: at(20) }, releaseCheck: { at: at(21) }, customers: [],
-      next: { investigation: expect.stringContaining("continuing failure") }
+      investigation: result.finding, next: { investigation: result.next }
     });
     const unrelated = (await source.vision!()).productRecoveries!.find((r) => r.channel === `site:${other}`)!;
     expect(unrelated).toMatchObject({ status: "open", tests: [], approvals: [], release: null });
@@ -120,12 +125,51 @@ it("follows a host-recorded outage in the installed Vision route, keeping green 
       expect([...timeline.querySelectorAll("h4")].map((entry) => entry.textContent)).toEqual(["Customer harm", "Reproduction", "Tests", "Approval", "Release", "After release"]);
       expect(timeline.querySelector(`time[datetime='${at(27)}']`)).not.toBeNull();
       expect(timeline.textContent).toContain("Completed checkout from a phone on the public site.");
+      expect(timeline.textContent).toContain(result.finding);
+      expect(rows.textContent).toContain(result.next);
       expect(rows.textContent).toContain("No linked test results recorded.");
     } finally {
       await act(async () => root.unmount());
       node.remove();
     }
   });
+});
+
+it("runs the investigation on the app's startup health check and keeps the same receipt on restart", async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "operator-investigation-restart-"));
+  let now = day(0);
+  const env = { ARCADIA_OPERATOR_APP: "1", ARCADIA_LOOP: "1" };
+  const load = () => new LoopApi(stateDir, env, () => now);
+  const api = load();
+  const readers = { app: async () => null, site: async (url: string) => url === site
+    ? { status: 503, body: "" } : { status: 200, body: "<title>Example Domain</title>" } };
+  try {
+    api.registerProject({ slug: "studio", title: "Studio", repoPath: stateDir });
+    api.store.updateConfig((config) => ({ ...config, enabled: true }));
+    api.updateSettings("studio", { releases: [{ kind: "site", url: site }] });
+    await api.checkProductHealth(readers);
+    now = day(5);
+    await api.checkProductHealth(readers);
+    expect(api.listCards()).toEqual([]);
+    for (const minute of [10, 15]) {
+      now = day(minute);
+      const app = load();
+      const check = vi.fn(() => app.checkProductHealth(readers));
+      const served = await serveOperatorApp({ api: app, stateDir, port: 0, env, productHealth: { check, everyMs: 300_000 } });
+      try {
+        await check.mock.results[0]?.value;
+        expect(check).toHaveBeenCalledTimes(1);
+        const [request] = app.listCards();
+        expect(app.listCards()).toHaveLength(1);
+        expect(request.outageInvestigation).toMatchObject({ startedAt: at(10), finding: expect.stringContaining("found no clue") });
+        expect(app.store.requireProject("studio").startsByDay).toEqual({ "2026-12-21": 1 });
+      } finally {
+        await new Promise((resolve) => served.server.close(resolve));
+      }
+    }
+  } finally {
+    rmSync(stateDir, { recursive: true, force: true });
+  }
 });
 
 it("keeps an outage open when its watch is removed and recognizes a false alarm that closed itself", async () => {

@@ -617,6 +617,13 @@ export function reviewSkillProblem(value: string): string | null {
   return 'reviewSkill must be "auto", a skill name like code-review, or a repo-relative path to a .md procedure.';
 }
 
+export interface OutageInvestigation {
+  /** Null while the loop cannot start the investigation. */
+  startedAt: string | null;
+  finding: string;
+  next: string;
+}
+
 export interface LoopProject {
   schema: typeof LOOP_SCHEMA;
   slug: string;
@@ -630,8 +637,10 @@ export interface LoopProject {
   proposals: LoopProposal[];
   plans: LoopPlan[];
   tasks: LoopTask[];
-  /** ISO dates (YYYY-MM-DD) → worker starts that day. */
+  /** ISO dates (YYYY-MM-DD) → worker and investigation starts that day. */
   startsByDay: Record<string, number>;
+  /** Completed read-only investigations, keyed by outage, saved with the daily start count. */
+  outageInvestigations?: Record<string, OutageInvestigation>;
   createdAt: string;
   updatedAt: string;
 }
@@ -733,6 +742,8 @@ export interface DecisionCard {
   plain?: PlainAsk;
   /** A fix-it card's broken setup, its one action and its check. Only on kind "fix-it". */
   fixIt?: FixIt;
+  /** The investigation shown on a product outage request. */
+  outageInvestigation?: OutageInvestigation;
   /** First failed sample of a confirmed customer-facing outage. */
   outageSince?: string;
   /** Requests raised with host wait observation available. Older cards have no such proof. */

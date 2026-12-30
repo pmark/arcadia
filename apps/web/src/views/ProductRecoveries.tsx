@@ -28,6 +28,7 @@ export function ProductRecoveries({ rows }: { rows?: ProductRecovery[] | null })
       : rows.map((row) => <article key={row.id} className="vision-inset">
         <h3>{row.title} · {statusText[row.status]}</h3>
         {row.channel && <p>{row.channel.replace(/^site:/, "").replace(/^app-store:/, "App Store · ")}</p>}
+        {row.investigation && <p>{row.investigation}</p>}
         {row.next && <p><strong>{row.next.owner}</strong> · {row.next.investigation}</p>}
         <details>
           <summary>Recovery records · <DateOfRecord at={row.harm.at} /></summary>

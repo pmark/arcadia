@@ -1159,7 +1159,7 @@ export class LoopApi {
   }
 
   checkProductHealth(readers: ReleaseReaders = { app: appStoreLookup, site: publicSiteReader }) {
-    return checkProductHealth(this.store, this.releaseProjects(), readers, this.clock());
+    return checkProductHealth(this.store, this.releaseProjects(), readers, this.clock(), this.env);
   }
 
   productHealth() {

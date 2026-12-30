@@ -1,7 +1,7 @@
 import { isReleaseAsk } from "./plain.js";
 import { personaName } from "./personas.js";
-import { outageKey, readProductHealth, type ProductProblem } from "./productHealth.js";
-import { readReleaseChecks, readReleaseRecord } from "./releases.js";
+import { outageKey, readOutageReleases, readProductHealth, type ProductProblem } from "./productHealth.js";
+import { readReleaseChecks } from "./releases.js";
 import type { LoopStore } from "./store.js";
 import type { DecisionCard, LoopTask } from "./types.js";
 
@@ -26,6 +26,7 @@ export interface ProductRecovery {
   release: RecoveryEvidence | null;
   releaseCheck: RecoveryEvidence | null;
   customers: RecoveryEvidence[];
+  investigation?: string;
   next: { owner: string; investigation: string } | null;
   workReference: string | null;
 }
@@ -42,7 +43,7 @@ export function productRecoveries(store: LoopStore, scope?: string): ProductReco
   let problems: ProductProblem[];
   try { problems = readProductHealth(store.stateDir).problems.filter(({ project }) => inScope(project)); }
   catch { return null; }
-  const releases = readReleaseRecord(store.stateDir);
+  const releases = readOutageReleases(store.stateDir) ?? [];
   const releaseChecks = readReleaseChecks(store.stateDir);
   const names = store.readConfig().personaNames ?? {};
   const projectRecords = new Map<string, ReturnType<LoopStore["readProject"]>>();
@@ -105,16 +106,18 @@ export function productRecoveries(store: LoopStore, scope?: string): ProductReco
     const explicitlyVerified = problem?.endedReason === "watch-removed" && customerRows.length > 0;
     const recovered = !!data && (watchedAgain || explicitlyVerified) && !unproven;
     const status = falseAlarm ? "false-alarm" : recovered ? "recovered" : "open";
+    const investigation = data?.outageInvestigations?.[problem ? outageKey(problem) : alert!.questionKey] ?? alert?.outageInvestigation;
     const next = status !== "open" ? null : {
       owner: unproven && data ? (unproven.task.owner === "operator" ? "Operator" : personaName(unproven.task.persona, names)) : personaName("rowan", names),
       investigation: !problem ? "Recover the missing product health record and verify the affected customer path."
         : !data ? "Read the Project record and verify the affected customer path."
         : problem.endedReason === "watch-removed" ? "Verify the affected customer path after the watch was removed."
-        : !problem.endedAt ? "Recheck the affected customer path and investigate the continuing failure."
+        : !problem.endedAt ? investigation?.next ?? "Recheck the affected customer path and investigate the continuing failure."
         : `Check the customer evidence for “${unproven?.criterion.slice("Customers:".length).trim() ?? "the affected path"}” and record what works now.`
     };
     return {
       id, project, title: data?.title ?? project, channel, status, next, workReference: status === "open" ? workReference : null,
+      ...(investigation ? { investigation: investigation.finding } : {}),
       harm: { record: alert ? `Outage card ${alert.id}` : "Product health", card: alert?.id, at: since, detail: problem?.reason ?? alert!.body },
       reproduction: problem ? { record: "Product health", at: problem.confirmedAt, detail: "Repeated failed checks confirmed the outage while a separate site answered." } : null,
       tests, approvals, customers,
