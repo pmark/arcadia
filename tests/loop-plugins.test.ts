@@ -360,9 +360,15 @@ describe("the guard's reading of names", () => {
 
   it("reads a patch's file lines after any white space, and asks about one it can't read", () => {
     const patch = (...lines: string[]) => judge(policy, "apply_patch", { command: ["*** Begin Patch", "*** Add File: a.ts", "+a", ...lines, "*** End Patch"].join("\n") }, "/work");
-    for (const space of ["", " ", "\t", "\v", "\f", "\r", "\u0085", "\u00a0", "\u2003", "\u2028", "\u3000"]) expect(patch(`${space}*** Update File: /s/plugins-on.json`), JSON.stringify(space)).toBe("deny");
+    for (const space of ["", " ", "\t", "\v", "\f", "\r", "\u0085", "\u00a0", "\u2003", "\u2028", "\u3000"]) {
+      expect(patch(`${space}*** Update File: /s/plugins-on.json`), JSON.stringify(space)).toBe("deny");
+      expect(patch(`*** Move to: /s/plugins-on.json${space}`), JSON.stringify(space)).toBe("deny");
+      expect(patch(`*** Update File: b.ts${space}`), JSON.stringify(space)).toBe("allow");
+    }
     expect(patch("\u200b*** Update File: /s/plugins-on.json")).toBe("ask");
-    expect(patch("+*** Update File: /s/plugins-on.json", "*** Update File: b.ts")).toBe("allow");
+    expect(patch("+*** Update File: /s/plugins-on.json", "*** Update File: b.ts", " A line about `*** Add File: x`")).toBe("allow");
+    // No file it can read, or a patch run from another folder: the operator decides.
+    for (const input of [{ cmd: "*** Begin Patch\n*** Add File: /s/plugins-on.json\n+{}\n*** End Patch" }, { command: "garbage" }, {}, { command: "cd /s && apply_patch <<'E'\n*** Begin Patch\n*** Add File: x\n+a\n*** End Patch\nE" }]) expect(judge(policy, "apply_patch", input, "/work")).toBe("ask");
   });
 });
 

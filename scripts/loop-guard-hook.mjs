@@ -218,16 +218,24 @@ function leadsTo(file) {
   return at;
 }
 
-/** A patch's file lines: Codex drops any white space before them, so this does too. */
-const PATCH_FILE = /^[\s\p{White_Space}]*\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/u;
-const patchLines = (input) => [input?.input, input?.patch, input?.command].flat().filter((item) => typeof item === "string").join("\n").split("\n");
+/** A patch's lines without the white space around them, which Codex drops too (a wider set than trim() knows). */
+const patchText = (input) => [input?.input, input?.patch, input?.command].flat().filter((item) => typeof item === "string").join("\n");
+const patchLines = (input) => patchText(input).split("\n").map((line) => line.replace(/^[\s\p{White_Space}]+|[\s\p{White_Space}]+$/gu, ""));
+const PATCH_FILE = /^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/su;
+const patchFiles = (input) => patchLines(input).flatMap((line) => PATCH_FILE.exec(line)?.[1].replace(/^[\s\p{White_Space}]+/u, "") ?? []);
 
-/** True when a patch line looks like a file line but isn't read as one here, so another reader might. Added and removed lines are content. */
-const unreadFileLine = (input) => patchLines(input).some((line) => !/^[+-]/.test(line) && /\*\*\* *(?:(?:Add|Update|Delete) File|Move to) *:/i.test(line) && !PATCH_FILE.test(line));
+/**
+ * True when this guard can't be sure which files a patch names: none was read, a line is nearly a file line (only
+ * marks no one sees, or odd spacing, set it apart), or the patch runs from another folder.
+ */
+function unsurePatch(input) {
+  const nearly = (line) => /^[^\p{L}\p{N}\p{P}\p{S}]*\*\*\* *(?:(?:Add|Update|Delete) +File|Move +to) *:/iu.test(line) && !PATCH_FILE.test(line);
+  return patchFiles(input).length === 0 || patchLines(input).some(nearly) || /(?:^|[\s;&|(])(?:cd|pushd)\s/.test(patchText(input).split("*** Begin Patch")[0]);
+}
 
 /** The files an edit names, as given and where links lead: Claude Code's file_path, or the file lines of a Codex patch. */
 function editedPaths(input, cwd) {
-  const named = [input?.file_path, input?.notebook_path, input?.path, ...patchLines(input).map((line) => PATCH_FILE.exec(line)?.[1].trim())];
+  const named = [input?.file_path, input?.notebook_path, input?.path, ...patchFiles(input)];
   return named
     .filter((item) => typeof item === "string" && item)
     .flatMap((item) => [path.resolve(cwd, item), leadsTo(path.isAbsolute(item) ? item : `${path.resolve(cwd)}${path.sep}${item}`), leadsTo(path.resolve(cwd, item))]);
@@ -281,7 +289,7 @@ export function judge(policy, toolName, input, cwd = process.cwd()) {
   const tool = FILE_TOOLS[toolName] ?? toolName;
   if (matchesAny(policy.deny ?? [], tool, input, cwd)) return "deny";
   if (matchesAny(policy.ask ?? [], tool, input, cwd)) return "ask";
-  if (toolName === "apply_patch" && unreadFileLine(input)) return "ask";
+  if (toolName === "apply_patch" && unsurePatch(input)) return "ask";
   // Code the allow list can't see (a substitution, eval, a subshell) is never allowed on its own.
   if (tool === "Bash" && hidesCommands(commandOf(input))) return "ask";
   if (HARMLESS_TOOLS.has(tool)) return "allow";
