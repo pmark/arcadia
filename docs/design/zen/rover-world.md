@@ -67,6 +67,29 @@ link to the session, the task or the project. While it is open nothing moves on.
 - The scene has room for twelve robots at one site, always with the one you are
   looking at; the list has them all.
 
+## Why it matters, and how long it takes
+
+The plan "Every request says what it holds up and how long it takes" asked
+that the rover world's reports, too, give a true reason to act and the minutes
+it takes. So a rover that needs the operator says, after its request, what
+waits on it by name and its minutes: "“Run the release test” waits on it. It
+takes about 10 minutes." The question over the scene says it under its own
+line, the rover's report in the tour and a visit's stop say it after the
+request, and the list says it under each request (`whyOf` and `whyFor` in
+`views/world.ts`).
+
+- These are the facts Project, Focus and Zen read: the shared order's
+  `waitsOn` and `effort` for that request (`src/loop/workSnapshot.ts`), named
+  by the same words (`src/loop/requestWords.ts`). Nothing new is worked out
+  here.
+- With no record it says nothing: no "unknown", no "nothing waits". Where the
+  plans behind it disagree it says nothing too.
+- Three names at most; a name too technical to show is only counted ("and 1
+  more"). A shared cause names what waits on any of its requests, and gives
+  minutes only when it holds one.
+- It adds no panel, no button and no ranking: the same words go where the
+  request's own words already are.
+
 ## Three things
 
 The operator, 2026-12-27: "reduce the actions that I need to perform down to 2,
@@ -437,5 +460,7 @@ frame times on real devices; battery use on a phone; and Safari.
 Tests: `apps/web/src/views/world.test.ts` (the facts and the weather),
 `apps/web/src/views/tour.test.ts` (the reports),
 `apps/web/src/world/ground.test.ts` (the land),
-`apps/web/src/a11y/world.test.tsx` (the whole app, without WebGL) and
-`apps/web/src/bundle3d.test.ts` (3D stays in its own chunk).
+`apps/web/src/a11y/world.test.tsx` (the whole app, without WebGL),
+`apps/web/src/bundle3d.test.ts` (3D stays in its own chunk) and
+`apps/web/scripts/check-world-facts.ts` (why a request matters and its
+minutes, in Chromium at 390 and 1440 pixels on scratch host records).

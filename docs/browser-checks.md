@@ -31,6 +31,7 @@ anything. `test-results/` is kept out of Git.
 | `protected-focus` | `apps/web/scripts/check-protected-focus.mjs`: **Protect this focus** is one solid view with nothing of the app in or around it. It is checked for four Project rooms, light and dark, at phone and laptop sizes, and it holds through a reload until **End focus**. |
 | `card-patterns` | `apps/web/scripts/check-card-patterns.mjs`: card loading, reduced motion and tile masks, light and dark, phone to desktop. |
 | `phone-controls` | `apps/web/scripts/check-phone-controls.mjs`, asked for by name (about 90 s): nothing hidden under the floating controls, tap targets, contrast on the sky. |
+| `check-world-facts` | `apps/web/scripts/check-world-facts.ts`, run by hand (`node --import tsx apps/web/scripts/check-world-facts.ts` after building arcadia-web): the rover world's question, rover report and list say what waits on a request and its minutes, at 390 and 1440 pixels, against the real host code on scratch records with no port. `ARCADIA_PROOF_DIR` keeps the pictures. |
 | `lab-site` | `apps/web/scripts/check-lab-site.mjs`, asked for by name: two made-up Lab sites, private preview, play counts, embeds and takedown at 320, 390 and 1440 pixels in both looks. |
 
 With no names it runs the tour and the default checks.

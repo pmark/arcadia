@@ -22,7 +22,7 @@ const HOUR = 3_600_000;
  * a store wording choice is due in three days. Both operator steps hold one
  * later step each, so the consequence time decides their order.
  */
-export async function sharedNextHost(root: string, distDir: string) {
+export function sharedNextState(root: string) {
   mkdirSync(root);
   const state = join(root, "loop");
   let now = AT - 2 * HOUR;
@@ -66,6 +66,12 @@ export async function sharedNextHost(root: string, distDir: string) {
   now = AT;
 
   const source = createLoopSource(api, { now: () => new Date(now), conversationsDir: join(root, "conversations") });
+  return { api, source, phoneCode: stepFor(phone.id).code, wordingCode: stepFor(wording.id).code, wordingTask: wording.id };
+}
+
+/** The same records served on a loopback port. */
+export async function sharedNextHost(root: string, distDir: string) {
+  const { api, source, phoneCode, wordingCode, wordingTask } = sharedNextState(root);
   const handle = operatorAppHandler({ source, distDir });
   const writes: string[] = [];
   const server = createServer((req, res) => {
@@ -80,9 +86,7 @@ export async function sharedNextHost(root: string, distDir: string) {
   if (!address || typeof address === "string") throw new Error("Shared-next fixture has no HTTP port");
   return {
     api, writes,
-    phoneCode: stepFor(phone.id).code,
-    wordingCode: stepFor(wording.id).code,
-    wordingTask: wording.id,
+    phoneCode, wordingCode, wordingTask,
     url: `http://127.0.0.1:${address.port}/`,
     close: () => new Promise<void>((resolve) => {
       server.close(() => resolve());

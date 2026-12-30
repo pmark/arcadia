@@ -10,7 +10,7 @@ import { sinceClock } from "../design/digest.ts";
 import { handledLine, handledUnlisted, type Handled } from "../design/handled.ts";
 import { inPlainWords } from "./one.ts";
 import { BASE, botWords, isBot, ROVER, spotWords } from "./spots.ts";
-import { and, worldWords, type Rover, type World } from "./world.ts";
+import { and, saidWithWhy, worldWords, type Rover, type World } from "./world.ts";
 
 export interface Stop {
   key: string;
@@ -129,7 +129,7 @@ export function tourOf({ world, projects, drawn, handled, releases, now, timeZon
     // Its base first, all of it; then the rover; then each robot.
     const base = spotWords(rover, BASE, now, timeZone);
     stops.push({ key: `base:${rover.slug}`, look: rover.slug, part: BASE, title: base.title, said: base.said });
-    stops.push({ key: `project:${rover.slug}`, look: rover.slug, part: ROVER, title: rover.name, said: `${rover.said}${goal}`, ...(note ? { note: note[0].toUpperCase() + note.slice(1) } : {}) }, ...honorOf(rover, now, timeZone));
+    stops.push({ key: `project:${rover.slug}`, look: rover.slug, part: ROVER, title: rover.name, said: `${saidWithWhy(rover)}${goal}`, ...(note ? { note: note[0].toUpperCase() + note.slice(1) } : {}) }, ...honorOf(rover, now, timeZone));
     for (const bot of rover.crew) {
       const { title, said } = botWords(bot, rover.slug, now.getTime());
       stops.push({ key: `bot:${rover.slug}:${bot.id}`, look: rover.slug, part: bot.id, title, said });

@@ -20,6 +20,13 @@ describe("the tour's reports", () => {
     expect(stops[6]).toMatchObject({ title: "Project c", said: "Which photo?" });
   });
 
+  it("says why a request matters and how long it takes, and nothing more when no record says", () => {
+    const why = "“Ship the garden” waits on it. It takes about 5 minutes.";
+    expect(tour(world(rover("a", { state: "crevasse", you: true, front: "card:1", said: "Which photo?", why })))[2]).toMatchObject({ part: "rover", said: `Which photo? ${why}` });
+    expect(tour(world(rover("a", { state: "crevasse", you: true, front: "card:1", said: "Which photo?" })))[2].said).toBe("Which photo?");
+    expect(tour(world(rover("a", { state: "crevasse", you: true, front: "card:1", said: "Check playback on the phone", why })))[2].said).toBe(`Check playback on the phone. ${why}`);
+  });
+
   it("says how far along a project is, who works on it and where it is going", () => {
     const [, , stop] = tour(world(rover("a", { state: "drive", said: "Moving.", bots: 2, goal: "Open the garden", done: 2, total: 5, lastDoneAt: "2026-12-27T16:30:00Z" })));
     expect(stop).toMatchObject({ said: "Moving. On the way to: Open the garden", note: "2 of 5 steps · 2 agents working · last finished something 4:30 PM" });

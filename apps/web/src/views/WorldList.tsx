@@ -170,9 +170,10 @@ function Now({ rover, names, ...moves }: { rover: Rover; names: ReadonlyMap<stri
 function Asks({ asks, onOpen, onLater }: { asks: readonly Ask[] } & Moves) {
   return asks.length > 0 && (
     <ul className="world-asks">
-      {asks.map(({ key, title, exact, later }) => (
+      {asks.map(({ key, title, exact, later, why }) => (
         <li key={key}>
           <span>{title}{later && <span className="t-small world-note"> You put it off.</span>}</span>
+          {why && <span className="t-small world-note">{why}</span>}
           {exact && (
             <details className="record">
               <summary className="t-small">Exact words</summary>
