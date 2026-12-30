@@ -63,7 +63,8 @@ bakery-client/
 }
 ```
 
-- `name`: lowercase letters, numbers and single hyphens. `description` and
+- `name`: lowercase letters, numbers and single hyphens. Keep it and each
+  connection's name under 30 characters together, so agents can call its tools. `description` and
   `name` are required; the rest is optional.
 - `persona`: a crew id from `src/loop/types.ts`. Only personas that build may
   change files; the others report in words.
@@ -108,7 +109,8 @@ A folder may hold no links, and at most 500 files and 10 MB.
    plugin**. Arcadia checks it and keeps its own copy, off. In a terminal:
    `arcadia loop plugin add ~/plugins/bakery-client`.
 2. Open its row, read what it adds, pick every Project or only some, and press
-   **Turn on**. In a terminal: `arcadia loop plugin on bakery-client --project bakery`.
+   **Turn on**. In a terminal: `arcadia loop plugin on bakery-client --project bakery`
+   shows what it adds and gives the command, with a code, that turns it on.
 3. To update it, add the folder again. The new copy starts off, and the old one
    is kept in `<loop state>/plugins/.removed/`.
 

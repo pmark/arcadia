@@ -224,7 +224,7 @@ function Detail({ plugin, projects, change }: { plugin: PluginView; projects: Pr
         {on && moved && (
           <button type="button" className="btn btn-primary" disabled={busy || (some && chosen.length === 0)} onClick={() => void turnOn()}>Save projects</button>
         )}
-        {(on || plugin.state === "changed") && (
+        {plugin.recorded && (
           <button type="button" className="btn" disabled={busy} onClick={() => void press(() => change({ op: "off", id: plugin.id }))}>Turn off</button>
         )}
         {removable && !removing && (
@@ -262,6 +262,10 @@ function Adds({ plugin }: { plugin: PluginView }) {
             <dd key={skill.name}>
               <span className="plugin-name">{skill.name}</span>
               {skill.description && <span className="t-small plugin-quiet plugin-about">{skill.description}</span>}
+              <details className="plugin-skill">
+                <summary className="t-small">Read {skill.name}</summary>
+                <p className="t-small plugin-rules">{skill.text}</p>
+              </details>
             </dd>
           ))}
         </>

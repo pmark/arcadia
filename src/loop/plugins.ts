@@ -37,6 +37,12 @@ const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_RULES = 4000;
 const MAX_STARTS = 8;
 const MAX_CONNECTIONS = 8;
+/** A model's tool name may hold 64 characters, and a connection's is mcp__<server>__<tool>. */
+const MAX_TOOL_NAME = 64;
+/** So a server name leaves its tools 17 or more. */
+const MAX_SERVER_NAME = 40;
+/** How much of a skill the operator is shown; the rest is in its file. */
+const MAX_SKILL_SHOWN = 20_000;
 /** Leftovers of the system and of Git, never part of a plugin. */
 const SKIPPED = new Set([".git", ".DS_Store"]);
 /** The tools a start may be given without asking. Commands stay with the worker policy and its cards. */
@@ -258,7 +264,12 @@ function connectionsOf(id: string, dir: string, data: string, raw: Raw, allowed:
       return tool;
     });
     // Codex shows its hooks every other character as "_", so a hyphen here would never match an allow rule there.
-    const base = { server: `plugin_${id}_TO_${server}`.replaceAll("-", "_"), name: server, allow: tools };
+    const known = `plugin_${id}_TO_${server}`.replaceAll("-", "_");
+    const over = known.length - MAX_SERVER_NAME;
+    if (over > 0) throw new Error(`The plugin's name and the connection ${server}'s are too long together. Shorten them by ${over} characters.`);
+    const long = tools.find((tool) => `mcp__${known}__${tool}`.length > MAX_TOOL_NAME);
+    if (long) throw new Error(`${what} tool ${long} has too long a name for an agent to call. Shorten the plugin's or the connection's name.`);
+    const base = { server: known, name: server, allow: tools };
     if (typeof spec.url === "string") {
       if (spec.type !== undefined && spec.type !== "http" && spec.type !== "streamable-http") throw new Error(`${what} type must be http.`);
       const at = URL.canParse(spec.url) ? new URL(spec.url) : null;
@@ -374,11 +385,16 @@ export interface PluginHost {
 }
 const builtInOf = (host: PluginHost): string | null => (host.builtIn === undefined ? builtInPluginsDir() : host.builtIn);
 
+function shown(file: string): string {
+  const all = readFileSync(file, "utf8");
+  return all.length > MAX_SKILL_SHOWN ? `${all.slice(0, MAX_SKILL_SHOWN)}\n\n(The rest is in ${file}.)` : all;
+}
+
 export function listPlugins(host: PluginHost): PluginView[] {
   const state = readState(host.stateDir);
   return findPlugins(host.stateDir, builtInOf(host)).map(({ id, source, plugin, problem }) => {
     const choice = state.on[id]?.source === source ? state.on[id] : undefined;
-    if (!plugin) return { id, title: id, summary: "", version: null, source, state: "broken", problem, projects: choice?.projects ?? null, fingerprint: "", rules: null, skills: [], starts: [], connections: [] };
+    if (!plugin) return { id, title: id, summary: "", version: null, source, state: "broken", problem, recorded: !!choice, projects: choice?.projects ?? null, fingerprint: "", rules: null, skills: [], starts: [], connections: [] };
     return {
       id,
       title: plugin.title,
@@ -387,10 +403,11 @@ export function listPlugins(host: PluginHost): PluginView[] {
       source,
       state: !choice ? "off" : inUse(plugin, choice) ? "on" : "changed",
       problem: null,
+      recorded: !!choice,
       projects: choice?.projects ?? null,
       fingerprint: plugin.fingerprint,
       rules: plugin.rules,
-      skills: plugin.skills.map(({ name, description }) => ({ name, description })),
+      skills: plugin.skills.map(({ name, description, file }) => ({ name, description, text: shown(file) })),
       starts: plugin.starts.map(({ id, label, prompt, persona, allowTools }) => ({ id, label, prompt, persona, allowTools })),
       connections: plugin.connections.map((connection): PluginConnectionView => ({
         name: connection.name,

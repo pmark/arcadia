@@ -11,12 +11,13 @@ const seed = (): PluginView[] => [
     source: "built-in",
     state: "on",
     problem: null,
+    recorded: true,
     projects: null,
     fingerprint: "a".repeat(64),
     rules: "- A new product idea gets its bar first: what evidence would end it, written before any research.",
     skills: [
-      { name: "arcadia-idea-to-mvp", description: "Take a raw product idea through a bar set in advance, validation, a rough market size and a go, change or drop page." },
-      { name: "arcadia-product-name", description: "Find a name for a product that has already passed validation." }
+      { name: "arcadia-idea-to-mvp", description: "Take a raw product idea through a bar set in advance, validation, a rough market size and a go, change or drop page.", text: "Set the bar before the research starts." },
+      { name: "arcadia-product-name", description: "Find a name for a product that has already passed validation.", text: "Generate widely, then check the finalists." }
     ],
     starts: [
       { id: "check-idea", label: "Check an idea", prompt: "What's the idea, and who is it for?", persona: "mira", allowTools: ["WebSearch", "WebFetch"] },
@@ -33,10 +34,11 @@ const seed = (): PluginView[] => [
     source: "added",
     state: "off",
     problem: null,
+    recorded: false,
     projects: null,
     fingerprint: "b".repeat(64),
     rules: "Write amounts in euros.\nReports are one page, sent on Fridays.",
-    skills: [],
+    skills: [{ name: "weekly-note", description: "Writes the Friday note the way the bakery likes it.", text: "Start with what sold best." }],
     starts: [],
     connections: [{ name: "task-board", kind: "program", runs: "node server.mjs", settings: ["BOARD_TOKEN from this computer"], allow: ["list_tasks"], missing: ["BOARD_TOKEN"] }]
   }
@@ -55,8 +57,8 @@ export function createFixturePlugins(): PluginsClient {
     async change(change) {
       if (change.op === "add") throw new Error("This sample app has no folders to add from.");
       const plugin = find(change.id);
-      if (change.op === "on") Object.assign(plugin, { state: "on", projects: change.projects });
-      else if (change.op === "off") Object.assign(plugin, { state: "off", projects: null });
+      if (change.op === "on") Object.assign(plugin, { state: "on", recorded: true, projects: change.projects });
+      else if (change.op === "off") Object.assign(plugin, { state: "off", recorded: false, projects: null });
       else plugins = plugins.filter((item) => item !== plugin);
       return view();
     },

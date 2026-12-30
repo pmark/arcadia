@@ -44,13 +44,16 @@ export interface PluginView {
   state: "on" | "off" | "changed" | "broken";
   /** Why it is broken, in one line. */
   problem: string | null;
+  /** The operator's "on" is still on record, also when it is changed or broken: turning it off clears that. */
+  recorded: boolean;
   /** The Projects it is on for; null means every Project. */
   projects: string[] | null;
   /** Names exactly the files shown here; turning on sends it back, so what runs is what was read. */
   fingerprint: string;
   /** Standing rules it gives workers and the coordinator, as written. */
   rules: string | null;
-  skills: { name: string; description: string }[];
+  /** text is the skill as its workers read it, cut when very long. */
+  skills: { name: string; description: string; text: string }[];
   starts: PluginStartView[];
   connections: PluginConnectionView[];
 }

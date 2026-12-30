@@ -6,7 +6,8 @@ import { parse as parseToml } from "smol-toml";
 import { LoopApi } from "../src/loop/api.js";
 import { claudeHarness } from "../src/loop/harness/claude.js";
 import { codexHarness } from "../src/loop/harness/codex.js";
-import { activePlugins, addPlugin, builtInPluginsDir, connectionsFor, listPlugins, loadPlugin, PLUGIN_NAMESPACE, pluginsDir, removePlugin, turnOnPlugin, type PluginHost } from "../src/loop/plugins.js";
+import { activePlugins, addPlugin, builtInPluginsDir, connectionsFor, listPlugins, loadPlugin, PLUGIN_NAMESPACE, pluginsDir, removePlugin, turnOffPlugin, turnOnPlugin, type PluginHost } from "../src/loop/plugins.js";
+import { CliWorkerLauncher } from "../src/loop/workers.js";
 import { checkPluginChange, checkPluginStart } from "../src/loop/pluginShape.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
 // @ts-expect-error plain-node script without type declarations
@@ -169,6 +170,8 @@ describe("plugins on one host", () => {
     ["allowing a connection it lacks", () => pluginFolder({ ours: { allow: { a: ["b"] } } }), /isn't a connection/],
     ["a secret written in a header", () => pluginFolder({ mcp: { mcpServers: { a: { type: "http", url: "https://a.example", headers: { Authorization: "Bearer sk-live" } } } } }), /looks like a secret/],
     ["a secret written in env", () => pluginFolder({ mcp: { mcpServers: { a: { command: "node", env: { CRM_TOKEN: "abc" } } } } }), /looks like a secret/],
+    ["names too long together for an agent to call", () => pluginFolder({ name: "a-rather-long-client-name", mcp: { mcpServers: { "task-board": { command: "node" } } } }), /too long together\. Shorten them by 6 characters/],
+    ["allowing a tool whose whole name is too long", () => pluginFolder({ mcp: MCP, ours: { allow: { crm: ["x".repeat(40)] } } }), /too long a name/],
     ["allowing every tool", () => pluginFolder({ mcp: MCP, ours: { allow: { crm: ["*"] } } }), /plain tool names/]
   ])("refuses %s, leaving nothing behind", (_what, folder, why) => {
     const h = host();
@@ -316,6 +319,31 @@ describe("when this host's files are in trouble", () => {
     addPlugin(h, pluginFolder({ name: "constructor" }));
     expect(view(h, "constructor").state).toBe("off");
     expect(activePlugins(h, "atlas").map((item) => item.id)).toEqual(["client-ways"]);
+  });
+
+  it("a retry after its plugin was turned off no longer has the tools the plugin gave it", async () => {
+    const h = host();
+    turnedOn(h);
+    const given: string[][] = [];
+    const harness = { ...claudeHarness, preflight: () => null, launch: (context: { allowTools: string[] }) => { given.push(context.allowTools); throw new Error("far enough"); } } as unknown as typeof claudeHarness;
+    const start = async () => {
+      const launcher = new CliWorkerLauncher({ runsDir: tempDir(), harness, worktree: false, identity: null, env: { PATH: process.env.PATH }, plugins: h });
+      const request = { project: { slug: "atlas", path: tempDir() }, task: { id: "task_1", allowTools: ["WebSearch"], plugin: { id: "client-ways", skill: null } }, attemptId: "attempt_1", persona: "mira", brief: "x" };
+      await expect((async () => launcher.start(request as unknown as WorkerStartRequest))()).rejects.toThrow("far enough");
+    };
+    await start();
+    turnOffPlugin(h, "client-ways");
+    await start();
+    expect(given).toEqual([["WebSearch"], []]);
+  });
+
+  it("one that is on and then breaks can still be turned off", () => {
+    const h = host();
+    turnedOn(h);
+    writeFileSync(path.join(pluginsDir(h.stateDir), "client-ways", "plugin.json"), "{");
+    expect(view(h)).toMatchObject({ state: "broken", recorded: true });
+    turnOffPlugin(h, "client-ways");
+    expect(view(h)).toMatchObject({ state: "broken", recorded: false });
   });
 
   it("removing one while the record can't be read leaves its folder", () => {
