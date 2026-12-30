@@ -1,3 +1,4 @@
+import { withoutCode } from "./one.ts";
 import { useId, useMemo, useRef, useState } from "react";
 import type { Persona, PersonaId } from "../contract/operator.ts";
 import { STATUS_WORD, taskStatus } from "../design/status.ts";
@@ -71,7 +72,7 @@ function PersonaRow({ persona: p, people, project, idle = false }: { persona: Pe
           <div className="row-tight" role="group" aria-label={`${holding.length} open ${holding.length === 1 ? "task" : "tasks"}`}>
             {holding.map((t) => (
               <a key={t.id} className="crew-task" href={href({ name: "project", slug: project.slug, tab: "map", sheet: { kind: "task", id: t.id } })} title={t.title}>
-                <StatusGlyph status={taskStatus(t.status)} size="sm" label={t.title} />
+                <StatusGlyph status={taskStatus(t.status)} size="sm" label={withoutCode(t.title)} />
               </a>
             ))}
           </div>
@@ -163,7 +164,7 @@ function CrewGraphView({ project, people }: { project: FullProject; people: Pers
             <li key={t.id}>
               <a className="crew-held-row" href={href({ name: "project", slug: project.slug, tab: "map", sheet: { kind: "task", id: t.id } })}>
                 <StatusGlyph status={taskStatus(t.status)} size="sm" />
-                <span className="clip-line">{t.title}</span>
+                <span className="clip-line">{withoutCode(t.title)}</span>
               </a>
             </li>
           ))}

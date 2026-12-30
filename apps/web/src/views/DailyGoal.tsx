@@ -6,9 +6,12 @@ import { Scope } from "../components/Scope.tsx";
 import { DecisionBreak } from "./DecisionBreak.tsx";
 import { plainTitle } from "./one.ts";
 
-/** A piece of work's title as a goal the operator would say: no "Blocked:", no generated code. */
-export function goalWords(title: string | undefined): string | undefined {
-  return title && plainTitle(title).replace(/^Deploy:\s*(?=\S)/i, "Put live: ");
+/**
+ * A piece of work's title as a goal the operator would say: no "Blocked:", no generated code. For the eye only: the goal
+ * is saved with the title as recorded, because the host matches it against its steps (src/loop/dayFit.ts).
+ */
+export function goalWords(title: string): string {
+  return plainTitle(title).replace(/^Deploy:\s*(?=\S)/i, "Put live: ");
 }
 
 function useGoalChange() {
@@ -36,12 +39,12 @@ export function DailyGoalPanel({ goal, suggestion }: { goal: DailyGoal; suggesti
       {goal.state === "unset" && <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => change({ day, action: "skip" })}>Skip today</button>}
     </div>
     {goal.state === "set" ? <>
-      <p>{goal.title}</p>
+      <p>{goalWords(goal.title)}</p>
       {goal.stopTime && <p>Stop by <time dateTime={goal.stopTime}>{goal.stopTime}</time> (host time).</p>}
       <button type="button" className="btn" disabled={busy} onClick={() => change({ day, action: "meet" })}>Mark goal met</button>
     </> : <>
       {suggestion && <div className="panel-sunken stack">
-        <p><span className="t-label field-label">Suggested</span> <strong>{suggestion}</strong></p>
+        <p><span className="t-label field-label">Suggested</span> <strong>{goalWords(suggestion)}</strong></p>
         <button type="button" className="btn" disabled={busy} onClick={() => save(suggestion)}>Use this goal</button>
       </div>}
       <form className="field-with-button" onSubmit={(event) => {
@@ -67,7 +70,7 @@ export function DailyGoalRest({ goal, passive, onOffDuty }: { goal: DailyGoal & 
       <h1 id="goal-met">Today's goal is met</h1>
       {passive && outages.length > 0 && <p>Check Operator. Something needs you now.</p>}
       {!passive && <>
-        <p>{goal.title}</p>
+        <p>{goalWords(goal.title)}</p>
         {outages.map((card) => <section key={card.id} role="alert" className="stack" aria-label="Urgent">
           <h2>Needs you now</h2>
           <p><strong>{card.title}</strong></p>

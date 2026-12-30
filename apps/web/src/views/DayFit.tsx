@@ -1,9 +1,10 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { DayFitView, FitDevice, FitEnergy } from "../../../../src/loop/dayFit.ts";
 import { MAX_FIT_MINUTES } from "../../../../src/loop/dayFit.ts";
 import { useRead, useWrite } from "../client/data.tsx";
 import { href } from "../client/router.ts";
 import { usePhone } from "../client/ui.ts";
+import { goalWords } from "./DailyGoal.tsx";
 
 const CHOICES = [5, 15, 60] as const;
 
@@ -28,7 +29,13 @@ export function DayFitPanel() {
   const fit = useRead(`day-fit:${asked ? `${asked.minutes}:${asked.device}:${energy}` : ""}`, (s) => s.dayFit ? s.dayFit(asked) : Promise.resolve(null));
   const { run, busy, error } = useWrite();
   const heading = useId();
-  const view = fit.data;
+  // Each choice asks the host again. The last answer keeps the panel standing (and open) meanwhile; only its offer waits.
+  const last = useRef<DayFitView | null>(null);
+  if (fit.data) last.current = fit.data;
+  const view = fit.data ?? last.current;
+  const [open, setOpen] = useState(false);
+  const shortened = !!view?.shortened;
+  useEffect(() => { if (shortened) setOpen(true); }, [shortened]);
   if (!view) return null;
   const change = (input: Parameters<NonNullable<import("../contract/operator.ts").OperatorSource["changeDayFit"]>>[0]) => {
     setUndone(null);
@@ -53,7 +60,7 @@ export function DayFitPanel() {
     others.needsDesk && `${others.needsDesk} need the Mac`,
     others.unknownMinutes && `${others.unknownMinutes} with minutes unknown`,
   ].filter(Boolean);
-  return <section aria-labelledby={heading}><details className="panel tool-fold" open={!!view.shortened || !!undone}>
+  return <section aria-labelledby={heading}><details className="panel tool-fold" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary><h2 id={heading}>How long do you have?</h2><span className="chevron" aria-hidden="true" /></summary>
     <div className="stack">
     <fieldset className="choice-row">
@@ -77,7 +84,7 @@ export function DayFitPanel() {
         <button type="submit" className="btn">Fit</button>
       </form>
     </div>
-    {view.asked && <div className="stack" aria-live="polite">
+    {fit.data && view.asked && <div className="stack" aria-live="polite">
       {step ? <>
         <p>{step.known ? `Fits ${minutesWords(view.asked.minutes)} ${deviceWords(view.asked.device)}` : `Nothing of yours is known to fit ${minutesWords(view.asked.minutes)}. This one's minutes are unknown`} ·{" "}
           <a href={href({ name: "board", step: null, focus: { kind: "step", id: step.code } })}><strong>{step.title}</strong></a></p>
@@ -90,7 +97,7 @@ export function DayFitPanel() {
       <p className="t-small">Shortening moves your other open steps to the back burner until tomorrow. Agents keep working.</p>
       <div className="row row-wrap">
         <button type="button" className="btn btn-wrap" disabled={busy} onClick={() => shorten("keep")}>
-          {goalTitle ? `Shorten today and keep my goal: ${goalTitle}` : "Shorten today"}</button>
+          {goalTitle ? `Shorten today and keep my goal: ${goalWords(goalTitle)}` : "Shorten today"}</button>
         {view.smallerGoal && (view.goal.state === "set" || view.goal.state === "unset") &&
           <button type="button" className="btn btn-wrap" disabled={busy} onClick={() => shorten("smaller")}>
             {backToFirst ? `Shorten today with your first goal: ${view.smallerGoal}` : goalTitle ? `Shorten today with a smaller goal: ${view.smallerGoal}` : `Shorten today with the goal: ${view.smallerGoal}`}</button>}

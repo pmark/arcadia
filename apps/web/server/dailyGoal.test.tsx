@@ -260,5 +260,4 @@ it("keeps a skip across clients for the host day and accepts the operator's own 
 it("offers a stopped deploy as a goal in plain words", () => {
   expect(goalWords("Blocked: DEPLOY-D691B90DE9: Deploy: Build the directory experiment")).toBe("Put live: Build the directory experiment");
   expect(goalWords("Reply to the two new clients")).toBe("Reply to the two new clients");
-  expect(goalWords(undefined)).toBeUndefined();
 });

@@ -95,7 +95,11 @@ it("uses the installed app path to fit five minutes on a phone, shorten the day 
   const focus = await openFocus(h);
   expect(focus.node.textContent).toContain("How long do you have?");
   await act(async () => radio(focus.node, "A phone").click());
+  const fold = () => focus.node.querySelector<HTMLDetailsElement>("details.tool-fold:has(h2)")!;
+  await act(async () => { fold().open = true; fold().dispatchEvent(new Event("toggle")); });
   await focus.click("5 minutes");
+  // Asking again keeps the panel, open, with the answer in view.
+  expect(fold().open).toBe(true);
   const panel = () => focus.node.querySelector<HTMLElement>("summary + .stack > fieldset")!.parentElement!.textContent;
   expect(panel()).toContain("Fits 5 minutes on a phone · Approve the store listing");
   expect(panel()).toContain("About 4 minutes");

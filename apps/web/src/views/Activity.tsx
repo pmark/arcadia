@@ -22,7 +22,7 @@
  * full phrases, each row an article with its own heading and links that say
  * where they go. One column on a phone; nothing depends on hover or colour.
  */
-import { plainTitle } from "./one.ts";
+import { plainTitle, withoutCode } from "./one.ts";
 import { useEffect, useState } from "react";
 import type { ActiveTask, ActivityEvent, ActivityHistory, ActivityQuery, Persona, ProjectSummary, RecentTask, Status } from "../contract/operator.ts";
 import { useRead, type Read } from "../client/data.tsx";
@@ -153,7 +153,7 @@ export function ActivityPage() {
                     <a className="step-main" href={taskLink(project.slug, task.id)}>
                       <span className="step-line">
                         <ProjectMark project={project} />
-                        <span className="step-title">{task.title}</span>
+                        <span className="step-title">{withoutCode(task.title)}</span>
                         <span className="sr-only"> is stalled, {project.title}</span>{" "}
                         <span className="t-small step-latest" aria-hidden="true">Stalled · {project.title}</span>
                       </span>
@@ -499,7 +499,7 @@ function NowRow({ project, task, people, now }: { project: ProjectSummary; task:
     ? "To merge"
     : p && p.total > 0 ? `${p.done}/${p.total}` : glanceSpan(task.startedAt, now);
   return (
-    <ActivityItem group="activity-now" state={task.state} status={WORK_STATUS[task.state]} statusWord={WORK_HEADING[task.state]} project={project} projectTitle={project.title} title={task.title} glance={glance}>
+    <ActivityItem group="activity-now" state={task.state} status={WORK_STATUS[task.state]} statusWord={WORK_HEADING[task.state]} project={project} projectTitle={project.title} title={withoutCode(task.title)} glance={glance}>
       <p>
         {who(people, task.persona)} · {task.agent ?? "Coding agent unknown"}
         {task.launchedBy === "operator" && " · Launched by you"}
@@ -522,7 +522,7 @@ function RecentRow({ project, task, people, now }: { project: ProjectSummary; ta
   const short = glanceSpan(task.endedAt, now);
   const glance = short ? (short === "now" ? "just now" : `${short} ago`) : null;
   return (
-    <ActivityItem group="activity-recent" state={task.outcome} status={OUTCOME_STATUS[task.outcome]} statusWord={OUTCOME_WORDS[task.outcome]} project={project} projectTitle={project.title} title={task.title} glance={glance}>
+    <ActivityItem group="activity-recent" state={task.outcome} status={OUTCOME_STATUS[task.outcome]} statusWord={OUTCOME_WORDS[task.outcome]} project={project} projectTitle={project.title} title={withoutCode(task.title)} glance={glance}>
       <p>
         {who(people, task.persona)} · {task.agent ?? "Coding agent unknown"}
         {task.launchedBy === "operator" && " · Launched by you"}

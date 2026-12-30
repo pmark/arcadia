@@ -42,7 +42,7 @@ export function useUi(): Ui {
 export const usePhone = (): boolean => useMedia(PHONE_QUERY);
 
 /** Too narrow for the header's places and every tool side by side: the tools fold into the More menu, as on a phone. */
-export const useNarrowHeader = (): boolean => useMedia("(max-width: 1199px)");
+export const useNarrowHeader = (): boolean => useMedia("(max-width: 1359px)");
 
 function useMedia(media: string): boolean {
   const query = () => window.matchMedia?.(media);

@@ -147,7 +147,7 @@
 }
 /* What a view forgot to dress still belongs to the app (DESIGN.md §5a): a bare field, group or heading never falls back to
    the browser's look. Zero specificity, so any class or later rule wins. The field keeps the body size, so a phone doesn't zoom. */
-:where(label > :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select):not([class])) {
+:where(label:not(.park-chip) > :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea):not([class])) {
   appearance: none;
   -webkit-appearance: none;
   display: block;

@@ -39,7 +39,7 @@ import { coordinatorName, withNames } from "../contract/personaNames.ts";
 import { FocusPeriod } from "./FocusPeriod.tsx";
 import { ProtectFocusButton } from "../components/ProtectFocusButton.tsx";
 import { WalkAway } from "./WalkAway.tsx";
-import { DailyGoalPanel, goalWords } from "./DailyGoal.tsx";
+import { DailyGoalPanel } from "./DailyGoal.tsx";
 import { plainTitle, withoutCode } from "./one.ts";
 import { DayFitPanel } from "./DayFit.tsx";
 import { BackAsYouAsked } from "./SideWork.tsx";
@@ -170,7 +170,7 @@ export function Focus({ step, focus = null, goal = null, reservation }: { step: 
         </a>
       </header>
 
-      {goal && <DailyGoalPanel key={goal.day} goal={goal} suggestion={goalWords(recommended?.title ?? pick?.title)} />}
+      {goal && <DailyGoalPanel key={goal.day} goal={goal} suggestion={recommended?.title ?? pick?.title} />}
       {goal && !samples && <DayFitPanel key={`fit:${goal.day}`} />}
       {!samples && (reservation || portfolio.data) && <CreativeBlock projects={portfolio.data?.projects ?? []} reservation={reservation} />}
       {!samples && <BackAsYouAsked />}
