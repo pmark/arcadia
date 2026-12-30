@@ -123,7 +123,22 @@ long outputs trimmed).
 Both readers take an outcome line one closing bracket short, as the loop
 does when the run ends (`sessionOutcome`, `src/loop/outcome.ts`). Fixtures
 are recorded sessions cleaned with `scripts/clean-session-fixture.mjs`
-(`tests/fixtures/harness-sessions/`).
+(`tests/fixtures/harness-sessions/`); check a new fixture by eye for names
+and keys.
+
+Traps when changing the readers:
+
+- Codex rollouts live in `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*-<thread>.jsonl`.
+  Older days are compressed `.jsonl.zst` and are not read (`zstdcat` one to
+  look).
+- Rollouts are large with few messages, so "last wrote" reads further back
+  than the last 256 KB when the tail holds no message.
+- The session readers must not import `src/loop/workers.ts`: the cycle through
+  `src/loop/harness/claude.ts` fails with "Cannot access 'claudeHarness' before
+  initialization". The outcome parser lives in `src/loop/outcome.ts` for that
+  reason.
+- No Codex or Claude worker on this host kept a plan in 2026-12, so the
+  checklist row usually shows run time.
 
 ## Choosing the harness
 
