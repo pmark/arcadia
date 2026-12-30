@@ -236,6 +236,9 @@ const patchFiles = (input) => patchLines(input).flatMap((line) => {
 function unsurePatch(input) {
   const [before, ...more] = patchText(input).split("*** Begin Patch");
   const nearly = (line) => /^[^\p{L}\p{N}\p{P}\p{S}]*\*\*\* *(?:(?:Add|Update|Delete) +File|Move +to) *:/iu.test(line) && !PATCH_FILE.test(line);
+  // Only the heredoc's closing word may follow the first end line: anything more is a command of its own.
+  const [, ...after] = patchText(input).split(/^\s*\*\*\* End Patch\s*$/mu);
+  if (after.length !== 1 || !/^\s*\w*\s*$/.test(after[0])) return true;
   return patchFiles(input).length === 0 || patchLines(input).some(nearly) || !/^\s*(?:(?:apply_patch|applypatch)\s*(?:<<-?\s*['"]?\w+['"]?\s*)?)?$/.test(before) || more.length > 1;
 }
 

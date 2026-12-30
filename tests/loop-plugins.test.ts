@@ -175,6 +175,11 @@ describe("plugins on one host", () => {
     ["a secret written after an argument's =", () => pluginFolder({ mcp: { mcpServers: { a: { command: "x", args: ["--token=abc"] } } } }), /args have --token/],
     ["a secret written as the next argument", () => pluginFolder({ mcp: { mcpServers: { a: { command: "x", args: ["--api-key", "abc"] } } } }), /args have --api-key/],
     ["a secret in an address among the arguments", () => pluginFolder({ mcp: { mcpServers: { a: { command: "x", args: ["https://a.example/?token=abc"] } } } }), /args have token/],
+    ["a secret in a header among the arguments", () => pluginFolder({ mcp: { mcpServers: { a: { command: "x", args: ["--header", "Authorization: Bearer abc"] } } } }), /args have Authorization/],
+    ["a secret in a header after an argument's =", () => pluginFolder({ mcp: { mcpServers: { a: { command: "x", args: ["--header=X-API-Key: abc"] } } } }), /args have X-API-Key/],
+    ["a password in an address among the arguments", () => pluginFolder({ mcp: { mcpServers: { a: { command: "x", args: ["postgresql://u:abc@h/db"] } } } }), /args have a password/],
+    ["a password in an address in env", () => pluginFolder({ mcp: { mcpServers: { a: { command: "x", env: { DATABASE_URL: "postgresql://u:abc@h/db" } } } } }), /env DATABASE_URL looks like a secret/],
+    ["a secret in an address after an argument's =", () => pluginFolder({ mcp: { mcpServers: { a: { command: "x", args: ["--url=https://a.example/?accessToken=abc"] } } } }), /args have accessToken/],
     ["a billing setting written out", () => pluginFolder({ mcp: { mcpServers: { a: { command: "x", env: { ANTHROPIC_BASE_URL: "https://a.example" } } } } }), /never passes ANTHROPIC_BASE_URL/],
     ["names too long together for an agent to call", () => pluginFolder({ name: "a-rather-long-client-name", mcp: { mcpServers: { "task-board": { command: "node" } } } }), /too long together\. Shorten them by 6 characters/],
     ["allowing a tool whose whole name is too long", () => pluginFolder({ mcp: MCP, ours: { allow: { crm: ["x".repeat(40)] } } }), /too long a name/],
@@ -380,6 +385,7 @@ describe("the guard's reading of names", () => {
       expect(judge(policy, "apply_patch", { command: `*** Begin Patch\n*** Add File: ${name}\n+{}\n*** End Patch` }, dir), JSON.stringify(name)).toBe("deny");
     }
     // No file it can read, or a patch run from another folder: the operator decides.
+    for (const tail of ["E\ngit push --force", "\n; git push", "E\nx\n*** End Patch"]) expect(judge(policy, "apply_patch", { command: `apply_patch <<'E'\n*** Begin Patch\n*** Add File: x\n+a\n*** End Patch\n${tail}` }, "/work"), tail).toBe("ask");
     for (const input of [{ cmd: "*** Begin Patch\n*** Add File: /s/plugins-on.json\n+{}\n*** End Patch" }, { command: "garbage" }, {}, { command: "env -C /s apply_patch <<'E'\n*** Begin Patch\n*** Add File: x\n+a\n*** End Patch\nE" }, { command: "cd /s && apply_patch <<'E'\n*** Begin Patch\n*** Add File: x\n+a\n*** End Patch\nE" }]) expect(judge(policy, "apply_patch", input, "/work")).toBe("ask");
   });
 });
@@ -467,7 +473,7 @@ describe("when this host's files are in trouble", () => {
 
   it("settings that only sound secret are fine", () => {
     const env = { MAX_TOKENS: "4096", TOKENIZER: "x", API_KEY_FILE: "${PLUGIN_DATA}/key", CREDENTIALS_FILE: "${PLUGIN_DATA}/c.json" };
-    const args = ["--max-tokens=4096", "--credentials", "${PLUGIN_DATA}/c.json", "--token", "--quiet", "https://a.example/secret?page=two"];
+    const args = ["--max-tokens=4096", "--credentials", "${PLUGIN_DATA}/c.json", "--token", "--quiet", "--api-key-env=CRM_KEY", "--cookies=false", "--no-secrets", "./dir", "--allow-cookies", "server.js", "C:/tools/x", "localhost:8080", "https://me@a.example/", "--url=https://a.example/?page=two", "https://a.example/secret?page=two"];
     expect(() => loadPlugin(pluginFolder({ mcp: { mcpServers: { a: { command: "node", args, env } } } }), "added", tempDir())).not.toThrow();
   });
 

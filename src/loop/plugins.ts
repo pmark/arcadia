@@ -273,17 +273,27 @@ const BEARER_ENV = new RegExp(`^Bearer \\$\\{(${ENV_NAME})\\}$`);
 const PLUGIN_FOLDER = /^\$\{PLUGIN_(?:ROOT|DATA)\}/;
 /** A value that should never sit in a plugin's files, told by its name. A number, or a path in the plugin's own folders, isn't one. */
 const SECRET_NAME = /(?:^|[-_])token$|secret|passw|credential|cookie|api[-_]?key|private[-_]?key|access[-_]?key/i;
-const looksSecret = (key: string, value: unknown): boolean => SECRET_NAME.test(key) && typeof value === "string" && !/^\d*$/.test(value) && !PLUGIN_FOLDER.test(value);
-/** The name of a secret written in an address after its "?", or null. */
-const secretInAddress = (address: string): string | null => (URL.canParse(address) ? [...new URL(address).searchParams].find(([key, value]) => looksSecret(key, value))?.[0] ?? null : null);
-/** The name of a secret written in a program's arguments, as --token=x, TOKEN=x, "--token x" or an address, or null. */
+const looksSecret = (key: string, value: unknown): boolean => (SECRET_NAME.test(key) || /[a-z]Token$/.test(key)) && typeof value === "string" && !/^(?:\d*|true|false)$/i.test(value) && !PLUGIN_FOLDER.test(value);
+/** What names a secret written inside a longer value, an address or a "Name: value" header, or null. */
+function secretWithin(value: string): string | null {
+  const [, header, words] = /^\s*([A-Za-z0-9-]{1,80}):(?!\/\/)\s*(\S.*)$/.exec(value) ?? [];
+  if (header && (header.toLowerCase() === "authorization" || looksSecret(header, words))) return header;
+  if (!URL.canParse(value)) return null;
+  const at = new URL(value);
+  if (at.password) return "a password";
+  return [...at.searchParams, ...new URLSearchParams(at.hash.slice(1))].find(([key, item]) => looksSecret(key, item))?.[0] ?? null;
+}
+/** Flags that only sound secret: they switch something, or say where to look. */
+const PLAIN_FLAG = /^-*(?:no|allow|disable|enable)-|-(?:env|env-var|file|path|dir)$/i;
+/** What names a secret written in a program's arguments, as --token=x, TOKEN=x, "--token x" or inside a longer value, or null. */
 function secretInArgs(args: string[]): string | null {
   for (const [i, arg] of args.entries()) {
-    const at = secretInAddress(arg);
-    if (at) return at;
     const [, key, value] = /^(-{0,2}[A-Za-z0-9_.-]+)=(.*)$/.exec(arg) ?? [];
-    if (key && looksSecret(key, value)) return key;
-    if (/^--?[A-Za-z0-9_.-]+$/.test(arg) && args[i + 1] !== undefined && !args[i + 1].startsWith("-") && looksSecret(arg, args[i + 1])) return arg;
+    const within = secretWithin(arg) ?? (key ? secretWithin(value) : null);
+    if (within) return within;
+    if (key && !PLAIN_FLAG.test(key) && looksSecret(key, value)) return key;
+    const next = args[i + 1];
+    if (/^--?[A-Za-z0-9_.-]+$/.test(arg) && !PLAIN_FLAG.test(arg) && next !== undefined && !next.startsWith("-") && looksSecret(arg, next)) return arg;
   }
   return null;
 }
@@ -322,7 +332,7 @@ function connectionsOf(id: string, dir: string, data: string, raw: Raw, allowed:
       const at = URL.canParse(spec.url) ? new URL(spec.url) : null;
       const local = at?.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(at.hostname);
       if (!at || /\$\{/.test(spec.url) || at.username || at.password || !(at.protocol === "https:" || local)) throw new Error(`${what} address must be a plain https address.`);
-      const inAddress = secretInAddress(spec.url);
+      const inAddress = secretWithin(at.href);
       if (inAddress) throw new Error(`${what} address has ${inAddress.slice(0, 80)}, which looks like a secret. Send it as a header that names an environment variable.`);
       const headers: Record<string, string> = {};
       const envHeaders: Record<string, string> = {};
@@ -351,7 +361,7 @@ function connectionsOf(id: string, dir: string, data: string, raw: Raw, allowed:
         // Codex passes a variable on under its own name only, so both sides must agree.
         if (whole[1] !== key) throw new Error(`${what} env ${key} must read \${${key}}, the same name.`);
         envNames.push(key);
-      } else if (looksSecret(key, item)) throw new Error(`${what} env ${key} looks like a secret. Write "\${${key}}" and set it where Arcadia runs.`);
+      } else if (looksSecret(key, item) || (typeof item === "string" && secretWithin(item))) throw new Error(`${what} env ${key} looks like a secret. Write "\${${key}}" and set it where Arcadia runs.`);
       else env[key] = filled(item, `${what} env ${key}`);
     }
     const written = list(spec.args, `${what} args`, 60);
