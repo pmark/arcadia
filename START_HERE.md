@@ -99,9 +99,10 @@ up when you need it.
 - **Scheduling work.** In any Project's conversation, say “Every Monday,
   check the App Store listing” or “Remind me Friday.” Rowan reads back the
   first time in the Project's time zone. Add “at 4 PM” for a different time
-  from the 9 AM default. For a daily job, say “Daily, check the builds” or
-  “Daily at noon, check the builds.” “Daily builds are failing” goes to
-  Rowan as a regular message. Projects › Scheduled work lists the next time and
+  from the 9 AM default. Without a time, put a comma after the schedule,
+  as in “Daily, check the builds.” Messages like “Every Monday we meet”
+  and “Remind me what we decided” go to Rowan as regular conversation.
+  Projects › Scheduled work lists the next time and
   last result for every Project. Stop cancels future runs. The loop must be
   enabled for a due job to run.
 - **Changing triage.** In the Operator app, open Projects › Settings ›

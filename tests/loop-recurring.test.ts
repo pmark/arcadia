@@ -51,11 +51,14 @@ it("recognizes explicit cadences and still clarifies incomplete schedules", () =
   for (const words of ["Daily, check builds", "Daily at 9 AM check builds", "Repeat every day, check builds"]) {
     expect(readSchedule(words, now, zone)).toMatchObject({ title: "check builds", time: { cadence: "daily", hour: 9 } });
   }
-  for (const words of ["Weekly, check builds", "Every week, check builds", "Daily at 9, check builds"]) {
+  for (const words of ["Weekly, check builds", "Every week, check builds", "Daily at 9, check builds", "Remind me to check builds"]) {
     expect(readSchedule(words, now, zone)).toEqual({ question: SCHEDULE_QUESTION });
   }
   expect(readSchedule("Weekly, check builds", now, zone, "Friday at 4 pm")).toMatchObject({
     title: "check builds", time: { cadence: "weekly", hour: 16 }
+  });
+  expect(readSchedule("Remind me to check builds", now, zone, "Friday at 4 pm")).toMatchObject({
+    reminder: true, title: "check builds", time: { cadence: "once", hour: 16 }
   });
 });
 

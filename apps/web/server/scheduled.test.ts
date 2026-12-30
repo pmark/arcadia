@@ -42,7 +42,11 @@ it("schedules from the actual conversation turn, clarifies once, and lists and s
       expect(res.writableEnded).toBe(true);
       return wire;
     };
-    const ordinary = ["Every test in CI fails", "Daily builds are failing", "Weekly reports are missing", "Repeat the last answer"];
+    const ordinary = [
+      "Every test in CI fails", "Daily builds are failing", "Weekly reports are missing", "Repeat the last answer",
+      "Every Monday we meet", "Every day the build fails", "Every week this happens",
+      "Remind me what we decided", "Please remind me of the plan", "Remind me, why did we switch?"
+    ];
     for (const words of ordinary) {
       expect(await turn("shop", words), words).toContain("Model reply");
     }

@@ -52,11 +52,10 @@ export function readSchedule(words: string, now: Date, timeZone: string, clarifi
   const weekdays = DAYS.join("|");
   const clock = "(?:at\\s+)?(noon|midnight|\\d{1,2}(?::\\d{2})?\\s*(?:am|pm)|\\d{1,2}:\\d{2})";
   const body = text.replace(/^(?:remind me|repeat)\b\s*/i, "");
-  // A leading adjective like "Daily" in "Daily builds failed" isn't a schedule.
-  const repeat = !reminder && (
-    new RegExp(`^every\\s+(?:${weekdays}|day|week)(?=,|\\s|$)`, "i").test(body) ||
-    new RegExp(`^(?:daily|weekly)(?:,|$|\\s+(?:at\\s+\\d|${clock}(?=,|\\s|$)))`, "i").test(body)
-  );
+  // Without a clock, require a comma before the task. "Every Monday we meet"
+  // and "Daily builds failed" should reach Rowan.
+  const cadencePrefix = `(?:every\\s+(?:${weekdays}|day|week)|daily|weekly)`;
+  const repeat = !reminder && new RegExp(`^${cadencePrefix}(?:,|$|\\s+(?:at\\s+\\d|${clock}(?=,|\\s|$)))`, "i").test(body);
   if (!reminder && !repeat) return null;
   const date = `(${weekdays}|today|tomorrow|\\d{4}-\\d{2}-\\d{2})`;
   const repeating = new RegExp(`^(?:every\\s+(${weekdays}|day)|daily)(?:\\s+${clock})?(?=,|\\s|$)`, "i");
@@ -64,6 +63,8 @@ export function readSchedule(words: string, now: Date, timeZone: string, clarifi
   const ending = reminder ? new RegExp(`^to\\s+(.+?)\\s+(?:on\\s+)?${date}(?:\\s+${clock})?$`, "i").exec(body) : null;
   const request = ending ? `${ending[2]}${ending[3] ? ` at ${ending[3]}` : ""}, ${ending[1]}` : body;
   const said = repeating.exec(request) ?? (reminder ? single.exec(request) : null);
+  // "Remind me what we decided" asks Rowan for information now.
+  if (reminder && !said && !/^(?:to\s+|later\b|sometime\b|tonight\b|next\b|at\s+\d|in\s+(?:\d|an?\s+))/i.test(body)) return null;
   const fallback = clarification?.trim().replace(/[.!?]+$/, "");
   const supplied = fallback ? repeating.exec(fallback) ?? single.exec(fallback) : null;
   const answer = supplied?.[0].length === fallback?.length ? supplied : null;
