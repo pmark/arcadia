@@ -123,6 +123,44 @@ describe("the portfolio's Settings view", () => {
     expect(row("agents").textContent).toContain("Claude Code is out of usage until");
   });
 
+  it("sets each agent's model and effort for new tasks and for Rowan, unset being its own default", async () => {
+    const source = createFixtureSource();
+    const update = vi.spyOn(source, "updatePortfolioSettings");
+    await draw(source, "#/settings");
+    expect(line("models").textContent).toContain("Each agent's own default");
+
+    await draw(source, portfolioSettingsHref("models"));
+    const select = (label: string) => row("models").querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
+    const choose = (label: string, value: string) =>
+      act(() => {
+        const el = select(label);
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(el, value);
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    // Each agent offers only its own models and efforts.
+    expect([...select("Codex model for New tasks").options].map((o) => o.value)).toEqual(["", "gpt-6-luna", "gpt-5.6-terra", "gpt-6.1-sol"]);
+    expect([...select("Claude Code effort for Rowan").options].map((o) => o.value)).toEqual(["", "low", "medium", "high", "xhigh", "max"]);
+    expect(select("Claude Code model for New tasks").options[1].textContent).toBe("haiku (light)");
+    choose("Claude Code model for New tasks", "sonnet");
+    choose("Claude Code effort for New tasks", "high");
+    choose("Claude Code model for Rowan", "opus");
+    choose("Codex effort for New tasks", "low");
+    expect(await saveRow("models")).toEqual([
+      "Claude Code, new tasks: its own default → sonnet, high effort",
+      "Claude Code, Rowan: its own default → opus",
+      "Codex, new tasks: its own default → its own default model, low effort"
+    ]);
+    expect(line("models").textContent).toContain("Claude Code: sonnet, high effort; Rowan on opus · Codex: low effort");
+    expect(update).toHaveBeenLastCalledWith({ agents: { order: ["claude"], split: "in-order", models: { claude: { tasks: { model: "sonnet", effort: "high" }, rowan: { model: "opus" } }, codex: { tasks: { effort: "low" } } } } });
+
+    // Back to the agent's own default.
+    await draw(source, portfolioSettingsHref("models"));
+    for (const label of ["Claude Code model for New tasks", "Claude Code effort for New tasks", "Claude Code model for Rowan", "Codex effort for New tasks"]) choose(label, "");
+    await saveRow("models");
+    expect(update).toHaveBeenLastCalledWith({ agents: { order: ["claude"], split: "in-order", models: null } });
+    expect(line("models").textContent).toContain("Each agent's own default");
+  });
+
   it("turns triage off from shared Settings and restores it with Undo", async () => {
     const source = createFixtureSource();
     const update = vi.spyOn(source, "updatePortfolioSettings");

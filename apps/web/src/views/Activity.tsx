@@ -503,6 +503,7 @@ function NowRow({ project, task, people, now }: { project: ProjectSummary; task:
     <ActivityItem group="activity-now" state={task.state} status={WORK_STATUS[task.state]} statusWord={WORK_HEADING[task.state]} project={project} projectTitle={project.title} title={withoutCode(task.title)} glance={glance}>
       <p>
         {who(people, task.persona)} · {task.agent ?? "Coding agent unknown"}
+        {task.ranOn && ` · ${task.ranOn}`}
         {task.launchedBy === "operator" && " · Launched by you"}
       </p>
       <p>
@@ -526,6 +527,7 @@ function RecentRow({ project, task, people, now }: { project: ProjectSummary; ta
     <ActivityItem group="activity-recent" state={task.outcome} status={OUTCOME_STATUS[task.outcome]} statusWord={OUTCOME_WORDS[task.outcome]} project={project} projectTitle={project.title} title={withoutCode(task.title)} glance={glance}>
       <p>
         {who(people, task.persona)} · {task.agent ?? "Coding agent unknown"}
+        {task.ranOn && ` · ${task.ranOn}`}
         {task.launchedBy === "operator" && " · Launched by you"}
       </p>
       <p>

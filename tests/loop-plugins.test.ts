@@ -275,7 +275,10 @@ describe("connections reach workers through each harness, and ask", () => {
   it("Claude Code: servers beside the permit server, secrets by name only, and no classifier to approve their tools unasked", () => {
     const h = host(SET);
     const context = launchContext(h);
-    const { argv } = claudeHarness.launch({ ...context, env: { ...context.env, CRM_TOKEN: "s3cret" } });
+    const choice = { model: "sonnet", effort: "high" };
+    const { argv } = claudeHarness.launch({ ...context, choice, env: { ...context.env, CRM_TOKEN: "s3cret" } });
+    expect(argv[argv.indexOf("--model") + 1]).toBe(choice.model);
+    expect(argv[argv.indexOf("--effort") + 1]).toBe(choice.effort);
     const { mcpServers } = JSON.parse(readFileSync(path.join(context.runDir, "mcp.json"), "utf8"));
     expect(Object.keys(mcpServers)).toEqual(["arcadia", "plugin_client_ways_TO_crm", "plugin_client_ways_TO_tracker"]);
     expect(mcpServers["plugin_client_ways_TO_crm"].env).toEqual({ PYTHONDONTWRITEBYTECODE: "1", MODE: "read", CRM_TOKEN: "${CRM_TOKEN}" });

@@ -192,10 +192,30 @@ export type AgentSplit = (typeof AGENT_SPLITS)[number];
 export interface AgentSettings {
   order: string[];
   split: AgentSplit;
+  /** Each agent's default model and effort, for new tasks and for Rowan; absent: its own default. null clears them. */
+  models?: Record<string, AgentModelDefaults> | null;
+}
+
+/** A model (light, standard, heavy, or the agent's own model name) and an effort; unset fields: the agent's default (mirror src/loop/types.ts). */
+export interface ModelChoice {
+  model?: string;
+  effort?: string;
+}
+
+export interface AgentModelDefaults {
+  tasks?: ModelChoice;
+  rowan?: ModelChoice;
 }
 
 export interface AgentSettingsView extends AgentSettings {
-  available: { id: string; label: string; problem: string | null; limitedUntil: string | null }[];
+  available: {
+    id: string;
+    label: string;
+    problem: string | null;
+    limitedUntil: string | null;
+    /** What it offers, for the model and effort pickers; absent when it takes no choice. */
+    models?: { offered: string[]; efforts: string[]; sizes: Record<"light" | "standard" | "heavy", string> };
+  }[];
 }
 
 /** One portfolio Settings row's save (LoopApi.updatePortfolioSettings). Keys never travel here. */
@@ -1133,6 +1153,8 @@ export interface ActiveTask {
   activeAt?: string;
   /** The coding agent it runs on ("Claude Code", "Codex"); absent or null when unknown. */
   agent?: string | null;
+  /** The model and effort it really runs on, in words ("gpt-6-luna, high effort"); absent or null when unknown. */
+  ranOn?: string | null;
   /** The worker's session can be opened in the app (its attempt kept a session id). */
   session?: boolean;
   /** The worker's last written words, one line (a host fact); absent when unknown. */
@@ -1194,6 +1216,8 @@ export interface RecentTask {
   links: string[];
   session: boolean;
   agent?: string | null;
+  /** The model and effort it really ran on, in words; absent or null when unknown. */
+  ranOn?: string | null;
   launchedBy?: "loop" | "operator" | "help";
 }
 
@@ -1476,6 +1500,8 @@ export interface ConversationTaskInput {
   persona?: PersonaId | null;
   /** The operator's own words that asked for it. */
   ask: string;
+  /** The model and effort those words ask for ("with a smaller model"); absent, the host reads them from `ask`. */
+  modelChoice?: ModelChoice | null;
 }
 
 /** A question the coordinator puts to the operator (the raise_card verb): two to four options; `recommended` is an index. */

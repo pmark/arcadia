@@ -117,6 +117,21 @@ describe("a failure Arcadia can clear", () => {
     expect(h.launcher.started.map((item) => item.agent)).toEqual(["claude", "codex"]);
   });
 
+  it("keeps the task's model on recovery when the other agent cannot run it", async () => {
+    const h = setup();
+    h.api.store.writeConfig({ ...h.api.store.readConfig(), agents: { order: ["claude", "codex"], split: "in-order" } });
+    h.launcher.agents = new AgentRouter(h.api.store, { preflight: () => null, readUsage: () => null });
+    const { id } = h.add("Fix the header");
+    h.api.store.updateProject("shop", (project) => {
+      project.tasks.find((task) => task.id === id)!.modelChoice = { model: "gpt-6-luna" };
+    }, new Date("2026-12-24T12:00:00Z"));
+    await h.tick();
+    h.launcher.finish(1, blocked(SANDBOX));
+    await h.tick();
+    expect(h.launcher.started.map((item) => item.agent)).toEqual(["codex", "codex"]);
+    expect(h.task(id).attempts[1].recovery?.situation).toBe("blocked");
+  });
+
   it("starts a worker that never started again after growing waits, three times", async () => {
     const h = setup();
     const { id } = h.add("Fix the header");

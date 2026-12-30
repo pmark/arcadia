@@ -24,7 +24,8 @@ import { saysUsageLimit } from "./limits.js";
 import { codexConnectionAllow, codexServers } from "../plugins.js";
 import { DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY, SCHEDULED_WORKER_READS } from "./policy.js";
 import type { HarnessAdapter, HarnessLaunch, HarnessLaunchContext } from "./types.js";
-import { codexEventUsage } from "./usage.js";
+import { CODEX_MODELS } from "./models.js";
+import { codexEventUsage, codexRolloutModel } from "./usage.js";
 import type { AttemptUsage } from "../types.js";
 
 /** ARCADIA_CODEX_SANDBOX=off runs Codex without its own sandbox (the guard hook still holds). Default: workspace-write. */
@@ -263,6 +264,7 @@ export const codexHarness: HarnessAdapter = {
   identityAgent: "codex",
   capabilities: { guard: true, asks: true, notes: true, resume: true, transcript: true },
   pinsSessionId: false,
+  models: CODEX_MODELS,
 
   preflight(env: NodeJS.ProcessEnv): string | null {
     // A managed policy that runs only managed hooks would drop Arcadia's guard: refuse before anything runs.
@@ -345,6 +347,9 @@ export const codexHarness: HarnessAdapter = {
       ...(sandboxOff
         ? ["--dangerously-bypass-approvals-and-sandbox"]
         : ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true", "-c", 'approval_policy="never"', ...(commonDir ? ["--add-dir", commonDir] : []), ...(worktreeDir ? ["--add-dir", worktreeDir] : []), ...(artifactsEnabled(context.env) ? ["--add-dir", path.join(context.runDir, "artifacts")] : [])]),
+      // The model and effort asked for; none leaves Codex on the operator's own config.
+      ...(context.choice?.model ? ["--model", context.choice.model] : []),
+      ...(context.choice?.effort ? ["-c", `model_reasoning_effort=${inlineToml(context.choice.effort)}`] : []),
       // Hooks on, whatever the operator's config says: the guard is one of them.
       "-c",
       "features.hooks=true",
@@ -440,6 +445,12 @@ export const codexHarness: HarnessAdapter = {
       }
     }
     return null;
+  },
+
+  ranOnOf(_runDir: string, sessionId: string | null, env: NodeJS.ProcessEnv): { model: string | null; effort: string | null } | null {
+    // The rollout's turn_context names the model and effort of every turn.
+    const file = sessionId ? codexHarness.transcriptOf!(sessionId, env) : null;
+    return file ? codexRolloutModel(readHead(file, 64 * 1024 * 1024)) : null;
   },
 
   // The task session view reads the transcript with these (src/loop/session.ts).

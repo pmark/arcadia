@@ -130,6 +130,7 @@ import { CliWorkerLauncher } from "./workers.js";
 import { readTaskSession, recordedWorkerSteps, taskActiveAt, taskLastOutput, taskProgress, type SessionSource, type TaskProgress, type TaskSession } from "./session.js";
 import { harnessById, type HarnessAdapter } from "./harness/index.js";
 import { agentSettingsView, checkAgentSettings } from "./agents.js";
+import { choiceWords } from "./harness/models.js";
 import { endHold, holdChoice } from "./hold.js";
 import { recoveryFor, recoveryOn } from "./recovery.js";
 import { HANDLED_SHOWN, handledSince, readTriageRecord, triage, triageFacts, triageOn, type Triage, type TriageView } from "./triage.js";
@@ -1942,7 +1943,8 @@ export class LoopApi {
       }
       if (patch.discord.enabled !== undefined) next.discord.enabled = patch.discord.enabled === true;
     }
-    if (patch.agents) next.agents = checkAgentSettings(patch.agents);
+    // A save that names no model defaults keeps the saved ones; models: null clears them.
+    if (patch.agents) next.agents = checkAgentSettings({ ...patch.agents, models: "models" in patch.agents ? patch.agents.models ?? undefined : next.agents?.models });
     // Saving the agents is a fresh start: one set aside for being out of usage is tried again.
     // Cleared first, so a save that fails part way never keeps a new order with old limits.
     if (patch.agents) this.store.updateAgentState((state) => { state.limits = {}; });
@@ -2091,6 +2093,22 @@ export class LoopApi {
    */
   taskAgent(task: LoopTask, attempt = task.attempts.at(-1)): string | null {
     return this.attemptHarness(attempt)?.label ?? null;
+  }
+
+  /**
+   * The model and effort the task's attempt really ran on, in words ("gpt-6-luna, high effort"): from the
+   * finished attempt's record, or read live from a running worker's; null when unknown. Read-only.
+   */
+  taskRanOn(task: LoopTask, attempt = task.attempts.at(-1)): string | null {
+    let ranOn = attempt?.ranOn ?? null;
+    if (!ranOn && attempt?.workerId && /^[A-Za-z0-9_-]+$/.test(attempt.workerId)) {
+      try {
+        ranOn = new CliWorkerLauncher({ runsDir: path.join(this.store.stateDir, "runs"), identity: null, env: this.env }).ranOn({ id: attempt.workerId });
+      } catch {
+        ranOn = null;
+      }
+    }
+    return ranOn ? choiceWords(ranOn) : null;
   }
 
   taskProgressHistory(attempt: TaskAttempt): ReturnType<typeof recordedWorkerSteps> {

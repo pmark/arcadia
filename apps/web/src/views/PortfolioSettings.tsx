@@ -11,7 +11,7 @@
  * whether a key is set, and where to put it.
  */
 import { useEffect, useState } from "react";
-import { DIGEST_MAX_MINUTES, PERSONA_NAME_MAX, type AgentSettings, type AgentSettingsView, type OperatorSource, type PersonaId, type PersonaNameRow, type PortfolioSettings, type PortfolioSettingsPatch } from "../contract/operator.ts";
+import { DIGEST_MAX_MINUTES, PERSONA_NAME_MAX, type AgentModelDefaults, type AgentSettings, type AgentSettingsView, type ModelChoice, type OperatorSource, type PersonaId, type PersonaNameRow, type PortfolioSettings, type PortfolioSettingsPatch } from "../contract/operator.ts";
 import { useRead, useWrite } from "../client/data.tsx";
 import { saveWorld, worldOn } from "../client/oneScreen.ts";
 import { saveHome, useSavedHome } from "../client/zen.ts";
@@ -26,6 +26,7 @@ export const PORTFOLIO_LABEL: Record<PortfolioRow, string> = {
   autopilot: "Autopilot",
   triage: "Triage",
   agents: "Coding agents",
+  models: "Models and effort",
   names: "Agent names",
   push: "Push channels",
   digest: "Ping at most",
@@ -65,6 +66,25 @@ export function agentsWords(value: AgentSettings, agents: AgentSettingsView): st
   return value.split === "take-turns" ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)} take turns` : `${names[0]} first, then ${names.slice(1).join(", then ")}`;
 }
 
+/** "sonnet, high effort", "its own default model, low effort", or "its own default". */
+export function modelChoiceWords(choice: ModelChoice | undefined): string {
+  if (!choice?.model && !choice?.effort) return "its own default";
+  return `${choice.model ?? "its own default model"}${choice.effort ? `, ${choice.effort} effort` : ""}`;
+}
+
+/** "Claude Code: sonnet, high effort; Rowan on opus · Codex: low effort", or "Each agent's own default" when none is set. */
+export function modelsWords(agents: AgentSettingsView, models: AgentSettings["models"] = agents.models): string {
+  const set = agents.available.filter((a) => a.models && (models?.[a.id]?.tasks || models?.[a.id]?.rowan));
+  if (set.length === 0) return "Each agent's own default";
+  const short = (choice: ModelChoice) => [choice.model, choice.effort && `${choice.effort} effort`].filter(Boolean).join(", ");
+  return set
+    .map((a) => {
+      const { tasks, rowan } = models![a.id];
+      return `${a.label}: ${tasks ? short(tasks) : "its own default"}${rowan ? `; Rowan on ${short(rowan)}` : ""}`;
+    })
+    .join(" · ");
+}
+
 /** "Rowan is Relay" for each renamed agent, or "The shipped names" when none is. */
 export function namesWords(rows: readonly PersonaNameRow[]): string {
   const renamed = rows.filter((r) => r.name !== r.defaultName);
@@ -90,6 +110,8 @@ export function portfolioLine(row: Exclude<PortfolioRow, "autopilot">, s: Portfo
       const broken = available.find((a) => order.includes(a.id) && a.problem);
       return { value: broken?.problem ?? agentsWords(s.agents, s.agents), problem: broken?.problem ?? null };
     }
+    case "models":
+      return { value: s.agents ? modelsWords(s.agents) : "Update the Arcadia checkout to choose", problem: null };
     case "names":
       return { value: s.personaNames ? namesWords(s.personaNames) : "Update the Arcadia checkout to rename", problem: null };
     case "push": {
@@ -239,6 +261,7 @@ function SharedSettings({ row, field }: { row: string | null; field: string | nu
                   {r === "autopilot" && <AutopilotRow flag={sw.data?.flag ?? null} />}
                   {r === "triage" && s.triage !== undefined && <TriageRow enabled={s.triage} onSaved={(words, undo) => done(r, words, undo)} />}
                   {r === "agents" && s.agents && <AgentsRow agents={s.agents} onSaved={(words, undo) => done(r, words, undo)} />}
+                  {r === "models" && s.agents && <ModelsRow agents={s.agents} onSaved={(words, undo) => done(r, words, undo)} />}
                   {r === "names" && s.personaNames && <NamesRow rows={s.personaNames} onSaved={(words, undo) => done(r, words, undo)} />}
                   {r === "push" && <PushRow settings={s} onSaved={(words, undo) => done(r, words, undo)} />}
                   {r === "digest" && <DigestRow settings={s} onSaved={(words, undo) => done(r, words, undo)} />}
@@ -365,6 +388,90 @@ function AgentsRow({ agents, onSaved }: { agents: AgentSettingsView; onSaved: Sa
       )}
       <p className="t-small">When an agent runs out of usage, its task carries on with the next one that is on. Applies to every project from the next task; nothing restarts.</p>
       <p className="t-small">Chat, plan drafting and pull request reviews still use Claude.</p>
+      <Confirm save={row} label="Save" />
+    </RowForm>
+  );
+}
+
+type ModelUse = keyof AgentModelDefaults;
+const MODEL_USES: { use: ModelUse; label: string; said: string }[] = [
+  { use: "tasks", label: "New tasks", said: "new tasks" },
+  { use: "rowan", label: "Rowan", said: "Rowan" }
+];
+
+/**
+ * Each agent's default model and effort, for new tasks and for Rowan. Unset is
+ * the agent's own default. A task the operator asks for in words ("with a
+ * smaller model") carries its own over these. Saved with the agents, checked
+ * on the host against what each agent offers.
+ */
+function ModelsRow({ agents, onSaved }: { agents: AgentSettingsView; onSaved: Saved }) {
+  const before: AgentSettings = { order: agents.order, split: agents.split, models: agents.models ?? null };
+  const [draft, setDraft] = useState(before);
+  const row = useRowSave(before, onSaved);
+  const write = (src: OperatorSource, value: AgentSettings) => save({ agents: { ...value, models: value.models ?? null } })(src);
+  const set = (agent: string, use: ModelUse, field: keyof ModelChoice, value: string) =>
+    setDraft((d) => {
+      const models: Record<string, AgentModelDefaults> = { ...(d.models ?? {}) };
+      const choice: ModelChoice = { ...(models[agent]?.[use] ?? {}) };
+      if (value) choice[field] = value;
+      else delete choice[field];
+      const entry: AgentModelDefaults = { ...(models[agent] ?? {}), [use]: choice.model || choice.effort ? choice : undefined };
+      if (!entry.tasks) delete entry.tasks;
+      if (!entry.rowan) delete entry.rowan;
+      if (entry.tasks || entry.rowan) models[agent] = entry;
+      else delete models[agent];
+      return { ...d, models: Object.keys(models).length ? models : null };
+    });
+  // One read-back line per agent and use, so none is clipped.
+  const lines = agents.available
+    .filter((agent) => agent.models)
+    .flatMap((agent) => MODEL_USES.map(({ use, said }) => ({ label: `${agent.label}, ${said}`, before: modelChoiceWords(before.models?.[agent.id]?.[use]), after: modelChoiceWords(draft.models?.[agent.id]?.[use]) })));
+  const propose = () => row.propose(draft, readBack(lines));
+  return (
+    <RowForm save={row} onPropose={propose} onConfirm={() => void row.confirm(write)}>
+      {agents.available
+        .filter((agent) => agent.models)
+        .map((agent) => (
+          <fieldset key={agent.id} id={fieldDomId("models", agent.id)} className="stack settings-choices" tabIndex={-1}>
+            <legend className="t-label">{agent.label}</legend>
+            {MODEL_USES.map(({ use, label }) => {
+              const choice = draft.models?.[agent.id]?.[use];
+              const offered = agent.models!.offered;
+              const models = choice?.model && !offered.includes(choice.model) ? [...offered, choice.model] : offered;
+              const sizeOf = (name: string) => (Object.entries(agent.models!.sizes).find(([, model]) => model === name)?.[0] ?? null);
+              return (
+                <div key={use} className="row settings-model-choice" style={{ flexWrap: "wrap", gap: "var(--space-gap)" }}>
+                  <span className="t-small" style={{ minWidth: "6rem" }}>{label}</span>
+                  <label className="row">
+                    <span className="sr-only">{`${agent.label} model for ${label}`}</span>
+                    <select className="select" aria-label={`${agent.label} model for ${label}`} value={choice?.model ?? ""} onChange={(e) => set(agent.id, use, "model", e.target.value)}>
+                      <option value="">Default model</option>
+                      {models.map((name) => (
+                        <option key={name} value={name}>
+                          {sizeOf(name) ? `${name} (${sizeOf(name)})` : name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="row">
+                    <span className="sr-only">{`${agent.label} effort for ${label}`}</span>
+                    <select className="select" aria-label={`${agent.label} effort for ${label}`} value={choice?.effort ?? ""} onChange={(e) => set(agent.id, use, "effort", e.target.value)}>
+                      <option value="">Default effort</option>
+                      {agent.models!.efforts.map((effort) => (
+                        <option key={effort} value={effort}>
+                          {effort} effort
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              );
+            })}
+          </fieldset>
+        ))}
+      <p className="t-small">A task you ask for in words, such as “do this with a smaller model”, uses its own choice instead. Applies from the next task or reply; nothing restarts. Every choice stays on your plan: the spend guard still checks each start.</p>
+      <p className="t-small">Rowan answers on Claude Code today, so Rowan's Codex choice applies once Rowan runs on Codex.</p>
       <Confirm save={row} label="Save" />
     </RowForm>
   );

@@ -133,7 +133,14 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     push: { ntfy: { enabled: false, server: "https://ntfy.sh", topic: null, keySet: false }, pushover: { enabled: false, keysSet: false }, discord: { enabled: true, channel: null } },
     secretsFile: "~/.config/arcadia/secrets.env",
     keysProblem: null,
-    agents: { order: ["claude"], split: "in-order", available: [{ id: "claude", label: "Claude Code", problem: null, limitedUntil: null }, { id: "codex", label: "Codex", problem: null, limitedUntil: null }] },
+    agents: {
+      order: ["claude"],
+      split: "in-order",
+      available: [
+        { id: "claude", label: "Claude Code", problem: null, limitedUntil: null, models: { offered: ["haiku", "sonnet", "opus", "fable"], efforts: ["low", "medium", "high", "xhigh", "max"], sizes: { light: "haiku", standard: "sonnet", heavy: "opus" } } },
+        { id: "codex", label: "Codex", problem: null, limitedUntil: null, models: { offered: ["gpt-6-luna", "gpt-5.6-terra", "gpt-6.1-sol"], efforts: ["minimal", "low", "medium", "high", "xhigh"], sizes: { light: "gpt-6-luna", standard: "gpt-5.6-terra", heavy: "gpt-6.1-sol" } } }
+      ]
+    },
     personaNames: PERSONAS.map((p) => ({ id: p.id, role: p.title, defaultName: p.name, name: p.name }))
   };
   /** The roster as /personas sends it: each fixed id with the name chosen in Settings › Agent names. */
@@ -890,7 +897,10 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       }
       if (patch.agents) {
         if (patch.agents.order.length === 0) return Promise.reject(new OperatorError("invalid", "Keep at least one coding agent on."));
-        next.agents = { ...next.agents!, ...patch.agents };
+        // Like the loop: a save without model defaults keeps them; null clears them.
+        const models = "models" in patch.agents ? patch.agents.models ?? undefined : next.agents!.models;
+        next.agents = { ...next.agents!, ...patch.agents, models };
+        if (!models) delete next.agents.models;
       }
       if (patch.personaNames) {
         const rows = next.personaNames ?? [];

@@ -7,8 +7,9 @@
  * loop's own ticks never start them; only the operator's word does.
  * Design: docs/design/project-coordinator/README.md.
  */
+import { choiceFromWords, cleanChoice } from "./harness/models.js";
 import { addPlan, addTask, isPersona } from "./model.js";
-import type { LoopPlan, LoopProject, LoopTask, PersonaId } from "./types.js";
+import type { LoopPlan, LoopProject, LoopTask, ModelChoice, PersonaId } from "./types.js";
 
 export const CONVERSATION_PLAN_TITLE = "From the conversation";
 
@@ -21,6 +22,8 @@ export interface ConversationTaskInput {
   persona?: PersonaId | null;
   /** The operator's own words that asked for it, passed to the worker as they are. */
   ask: string;
+  /** The model and effort their words ask for ("with a smaller model"); absent, read from `ask` itself. */
+  modelChoice?: ModelChoice | null;
   /** Extra tools its worker may use without asking. Set only from a plugin the operator turned on (plugins.ts), never from a request. */
   allowTools?: string[];
   /** The plugin start this came from (LoopTask.plugin). */
@@ -61,6 +64,9 @@ export function prepareConversationTask(project: LoopProject, input: Conversatio
   if (same) throw new Error(`"${same.title}" is already ${same.status === "running" ? "being worked on" : "waiting"} as task ${same.id}.`);
   const task = addTask(project, { planId: plan.id, title, acceptance, persona: input.persona ?? undefined }, now);
   task.ask = ask.slice(0, MAX_ASK);
+  // Only what their words ask for: nothing said leaves the agent's default in Settings, else its own.
+  const choice = cleanChoice(input.modelChoice ?? undefined) ?? choiceFromWords(ask);
+  if (choice) task.modelChoice = choice;
   if (input.allowTools?.length) task.allowTools = input.allowTools;
   if (input.plugin) task.plugin = input.plugin;
   return task.id;

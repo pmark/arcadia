@@ -388,6 +388,16 @@ Shared Settings → Coding agents (`config.json` `agents`, `src/loop/agents.ts`)
 
 This covers workers only: the coordinator chat, plan drafting and the pull request reviewer still run on Claude.
 
+### Model and effort (`src/loop/harness/models.ts`)
+
+Shared Settings → **Models and effort** (`config.json` `agents.models`) gives each agent a default model and effort for new tasks and one for Rowan. Unset means the agent's own default, as before. A task can carry its own (`LoopTask.modelChoice`): Rowan's `start_task` passes what the operator's words ask for, and a conversation task's words are also read deterministically (`choiceFromWords`: "with a smaller model", "use opus", "high effort"). A task's own fields win over Settings', field by field.
+
+- **Sizes or names.** A choice is `light`, `standard` or `heavy` (resolved per agent through the tier registry, `src/codingAgents/modelTiers.ts`) or an agent's own model name. Each adapter declares what it offers (`HarnessAdapter.models`): Claude Code takes haiku, sonnet, opus, fable or a `claude-` id and efforts low to max; Codex takes a `gpt-` id and efforts minimal to xhigh. Anything else is refused in plain words, at save and at start; the picker passes over an agent that doesn't offer a task's own model (so `gpt-…` goes to Codex). Bracketed names such as Claude Code's `[1m]` models, and anything shaped like a flag, are never accepted.
+- **On the command line.** Claude Code gets `--model` and `--effort`; Codex gets `--model` and `-c model_reasoning_effort=…`. Nothing is added when unset.
+- **What it really ran on.** `meta.json` keeps what was asked (`asked`); the finished attempt keeps `ranOn`, the model read from the agent's own record (Claude Code's transcript, Codex's rollout `turn_context`, which also names the effort), else what was asked. Activity shows it beside the agent.
+- **No paid route.** The model a start resolves to goes to the spend guard with the provider, and the billing scrub runs on every worker as before.
+- **Rowan.** The coordinator reads Rowan's Claude Code choice from Settings at every turn (model, and effort through the SDK's `--effort`), over `ARCADIA_COORDINATOR_MODEL`. Rowan runs only on Claude Code today, so Rowan's Codex choice is kept for when Rowan runs there.
+
 ## Auto mode (fewer cards)
 
 Auto mode is on for every project unless turned off. It keeps cards for the steps that matter and lets routine work go ahead:

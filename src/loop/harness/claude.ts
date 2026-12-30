@@ -15,7 +15,8 @@ import { cachedTranscript, claudeConfigDir, findTranscript, parseChecklist, pars
 import { DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY, SCHEDULED_WORKER_READS } from "./policy.js";
 import { saysUsageLimit } from "./limits.js";
 import type { HarnessAdapter, HarnessLaunch, HarnessLaunchContext } from "./types.js";
-import { claudeTranscriptUsage, readText } from "./usage.js";
+import { CLAUDE_MODELS, type ResolvedChoice } from "./models.js";
+import { claudeTranscriptModel, claudeTranscriptUsage, readText } from "./usage.js";
 import type { AttemptUsage } from "../types.js";
 
 /**
@@ -44,6 +45,11 @@ export function claudeWorkerCommand(allowTools: readonly string[], session?: { i
   const base = [...defaultWorkerCommand(allowTools, extraDeny, auto, scheduled), ...extra];
   if (!session) return base;
   return [...base, session.resume ? "--resume" : "--session-id", session.id];
+}
+
+/** Claude Code's flags for a model and effort; none for the agent's own default. */
+export function claudeChoiceFlags(choice: ResolvedChoice | undefined): string[] {
+  return [...(choice?.model ? ["--model", choice.model] : []), ...(choice?.effort ? ["--effort", choice.effort] : [])];
 }
 
 /** The first Claude Code version whose print mode takes --permission-mode auto. */
@@ -83,6 +89,7 @@ export const claudeHarness: HarnessAdapter = {
   identityAgent: "claude",
   capabilities: { guard: true, asks: true, notes: true, resume: true, transcript: true },
   pinsSessionId: true,
+  models: CLAUDE_MODELS,
 
   preflight(): string | null {
     // Unchanged from before adapters: a missing claude binary fails the run, reported by poll.
@@ -126,7 +133,7 @@ export const claudeHarness: HarnessAdapter = {
     // With a plugin's connection, Claude Code's own classifier would approve its tools unasked. Those calls must reach the
     // operator, so the loop's auto mode (tick.ts) answers the routine asks instead, as it does for Codex.
     const auto = !context.scheduled && context.autoMode && connections.length === 0 && claudeKnowsAutoMode(context.env);
-    return { argv: claudeWorkerCommand([...context.allowTools, ...connectionAllow(connections)], context.session, extra, alsoDeny, auto, context.scheduled), guard: true, asks, notes };
+    return { argv: claudeWorkerCommand([...context.allowTools, ...connectionAllow(connections)], context.session, [...claudeChoiceFlags(context.choice), ...extra], alsoDeny, auto, context.scheduled), guard: true, asks, notes };
   },
 
   outcomeText(runDir: string): string {
@@ -153,6 +160,13 @@ export const claudeHarness: HarnessAdapter = {
   activityFiles(sessionId: string, transcript: string): string[] {
     // A subagent the worker started writes its own transcript under <session id>/ beside the main one.
     return subagentFiles(sessionId, transcript);
+  },
+
+  ranOnOf(_runDir: string, sessionId: string | null, env: NodeJS.ProcessEnv): { model: string | null; effort: string | null } | null {
+    // The transcript names the model of every reply; Claude Code records no effort there.
+    const transcript = sessionId ? findTranscript(sessionId, claudeConfigDir(env)) : null;
+    const model = transcript ? claudeTranscriptModel(readText(transcript)) : null;
+    return model ? { model, effort: null } : null;
   },
 
   usageOf(_runDir: string, sessionId: string | null, env: NodeJS.ProcessEnv, since: Date): AttemptUsage | null {

@@ -270,8 +270,8 @@ describe("the portfolio's shared settings", () => {
       order: ["claude"],
       split: "in-order",
       available: [
-        { id: "claude", label: "Claude Code", limitedUntil: null },
-        { id: "codex", label: "Codex", limitedUntil: null }
+        { id: "claude", label: "Claude Code", limitedUntil: null, models: { offered: ["haiku", "sonnet", "opus", "fable"], efforts: ["low", "medium", "high", "xhigh", "max"], sizes: { light: "haiku", standard: "sonnet", heavy: "opus" } } },
+        { id: "codex", label: "Codex", limitedUntil: null, models: expect.objectContaining({ efforts: ["minimal", "low", "medium", "high", "xhigh"] }) }
       ]
     });
     expect(rest).toEqual({
