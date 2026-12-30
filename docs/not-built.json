@@ -21,9 +21,13 @@
       "id": "NB-live-product-response",
       "asked": "If a website or app your customers use stops working, Arcadia notices, treats it as the most important thing, and starts finding out why.",
       "askedSource": "Notice when a live product breaks, Plan outcome",
-      "built": "Operator samples release watches every five minutes. Confirmed outages become level 1 requests with the customer symptom, first failed sample and last recorded change when available. They say the cause is unknown, recommend investigating now, use the existing alerts and close on recovery.",
-      "missing": "Automatically starting an investigation after a confirmed outage.",
-      "status": "open"
+      "built": "Operator samples release watches every five minutes. A confirmed outage becomes a level 1 request with the customer symptom, first failed sample and last recorded change when available, and Arcadia starts one investigation by itself: it compares the saved health checks and release records with no agent, says what it found on the request, and closes on recovery.",
+      "missing": "Nothing. Starting the investigation by itself was missing until this step.",
+      "status": "built",
+      "builtBy": {
+        "pr": "https://github.com/pmark/arcadia/pull/3950",
+        "proof": "tests/loop-releases.test.ts and apps/web/server/productRecovery.test.tsx; seen in the installed app on a copy of the real records, 2026-12-29"
+      }
     },
     {
       "id": "NB-PPN-M01-BASELINE",
@@ -73,9 +77,13 @@
       "id": "NB-request-facts-in-rover-world",
       "asked": "A request on any screen, and in the rover world's status reports, gives a true reason to act and the minutes it takes, in place of \"Blocking impact is unknown, effort is unknown.\"",
       "askedSource": "Plan \"Every request says what it holds up and how long it takes\" (module: triage), outcome",
-      "built": "The shared work snapshot carries what waits on each request by name, its minutes with their source, and what a pull request to review changes; the shared order, triage and the Project, Focus, Zen and Compass screens read them.",
-      "missing": "The rover world's status reports don't read these facts yet: its files (apps/web/src/world, views/World.tsx, views/world.ts, views/One.tsx, client/oneScreen.ts) were being changed elsewhere and were out of bounds.",
-      "status": "open"
+      "built": "The shared work snapshot carries what waits on each request by name, its minutes with their source, and what a pull request to review changes. The shared order, triage, the Project, Focus, Zen and Compass screens, and the rover world's question, status reports and list read them.",
+      "missing": "Nothing. The rover world didn't read these facts until this step.",
+      "status": "built",
+      "builtBy": {
+        "pr": "https://github.com/pmark/arcadia/pull/3951",
+        "proof": "apps/web/src/views/world.test.ts, tour.test.ts and spots.test.ts, and apps/web/scripts/check-world-facts.ts; seen in the installed app on a copy of the real records, 2026-12-29"
+      }
     },
     {
       "id": "NB-vision-focus-real-projects",
@@ -89,17 +97,25 @@
       "id": "NB-f07-unprotected-step",
       "asked": "For the step the operator was on, keep a working record as it goes, so an abrupt close loses nothing",
       "askedSource": "F07 · Pick up exactly where the operator stopped, acceptance criterion 1",
-      "built": "Operator remembers an ordinary open step on the host and derives its working record. Off duty keeps a protected step and its working record for the return.",
-      "missing": "The last-seen comparison and offline snapshot stay on the device that kept them.",
-      "status": "open"
+      "built": "Operator remembers an ordinary open step on the host and derives its working record. What the operator last saw is kept on the host too, so a return compares with the latest look from any device. Off duty keeps a protected step and its working record for the return. Each device also keeps its own snapshot for when the host can't be reached.",
+      "missing": "Nothing. The last look stayed on the device that kept it until this step.",
+      "status": "built",
+      "builtBy": {
+        "pr": "https://github.com/pmark/arcadia/pull/3957",
+        "proof": "tests/loop-lastLook.test.ts and apps/web/server/decisionBreak.test.tsx; seen in the installed app on two devices over a copy of the real records, 2026-12-29, and a slow host's late answer fixed in pull request 3959"
+      }
     },
     {
       "id": "NB-f06-every-return",
       "asked": "Decisions that can wait are gathered across projects and offered together when a focus ends, today's goal is met or the operator returns",
       "askedSource": "F06 · Bring real decisions together at natural breaks, acceptance criterion 2",
-      "built": "The installed app offers them together at End focus, at today's goal met (folded until the operator looks) and in the catch-up back from off duty; offering or putting one off marks it delivered, so no later digest asks it again.",
-      "missing": "Coming back to a protected focus after 15 minutes away isn't treated as a break, and the off-duty return still sends its usual digest when the host's watch reaches the return time before the operator opens the app.",
-      "status": "open"
+      "built": "The installed app offers them together at End focus, at today's goal met (folded until the operator looks), on coming back to a protected focus after 15 minutes away, and in the catch-up back from off duty, which sends no second digest. Offering or putting one off marks it delivered, so no later digest asks it again.",
+      "missing": "Nothing. A return to a protected focus wasn't a break, and off duty could still send its digest, until this step.",
+      "status": "built",
+      "builtBy": {
+        "pr": "https://github.com/pmark/arcadia/pull/3952",
+        "proof": "apps/web/server/decisionBreak.test.tsx, tests/loop-decision-break.test.ts and tests/loop-off-duty.test.ts; seen in the installed app on a copy of the real records, 2026-12-29"
+      }
     }
   ],
   "reviewed": [
