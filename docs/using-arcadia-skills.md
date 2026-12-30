@@ -50,9 +50,14 @@ changing global configuration.
   happened, set against the past week or the time since the operator was last
   active, written to be read or listened to. Read-only.
 - [`arcadia-idea-to-mvp`](../.agents/skills/arcadia-idea-to-mvp/SKILL.md): takes
-  a raw product idea through validation against existing solutions, a
-  preliminary SWOT with a rough market size, a small design and a reviewed MVP
-  in the Lab, in one pass. It stops at a pull request and grants no authority.
+  a raw product idea through a bar set in advance, validation against existing
+  solutions, a preliminary SWOT with a rough market size, a one-page go, change
+  or drop verdict and a cheap test with real people, then a small design and a
+  reviewed MVP in the Lab. It stops at a pull request and grants no authority.
+- [`arcadia-product-name`](../.agents/skills/arcadia-product-name/SKILL.md): finds
+  a name once an idea is a go, checking finalists in stores, on the web, for
+  domains and in the trademark register. It buys and registers nothing. Both
+  belong to the [New product plugin](plugins.md).
 - [`arcadia-narrate`](../.agents/skills/arcadia-narrate/SKILL.md): turns any
   text into an audio file in Arcadia's own local voice
   (`arcadia intelligence narrate`, LiteLLM, oMLX) and hands the file to the

@@ -1,0 +1,3 @@
+- A new product idea gets its bar first: what evidence would end it, written before any research.
+- Don't design or build a new product before its go, change or drop page exists, unless the operator says to skip it.
+- Search for the need, not the idea: an unpublished idea's distinctive details stay out of searches, public repositories and Issues.

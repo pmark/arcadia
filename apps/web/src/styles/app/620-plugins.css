@@ -1,0 +1,96 @@
+/* ---------- Plugins (views/Plugins.tsx): one-line rows on the panel, each opened in place. ---------- */
+.plugins-page {
+  gap: var(--space-gap-group);
+  max-width: var(--space-measure);
+  margin-inline: auto;
+  padding: var(--space-gap-related);
+}
+.plugins-head {
+  gap: var(--space-gap-tight);
+}
+.plugins-head > * {
+  margin: 0;
+}
+.plugin-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+  margin: 0;
+}
+.plugin-row {
+  padding: 0;
+}
+.plugin-line {
+  width: 100%;
+  min-height: var(--size-target-min);
+  padding: 0 var(--space-inset-control);
+  gap: var(--space-gap-related);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.plugin-line[aria-expanded="true"] > .chevron {
+  transform: rotate(45deg);
+}
+.plugin-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.plugin-quiet {
+  color: var(--color-ink-muted);
+}
+.plugin-body {
+  gap: var(--space-inset-control);
+  padding: var(--space-gap-tight) var(--space-inset-control) var(--space-inset-control);
+}
+.plugin-body .field-label {
+  margin-block-end: var(--space-gap-tight);
+}
+.plugin-body p,
+.plugin-status {
+  margin: 0;
+}
+.plugin-status:empty {
+  display: none;
+}
+.plugin-adds {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+  margin: 0;
+}
+.plugin-adds > dt:not(:first-child) {
+  margin-block-start: var(--space-gap-related);
+}
+.plugin-adds > dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.plugin-about {
+  display: block;
+}
+.plugin-rules {
+  white-space: pre-wrap;
+}
+.plugin-connection {
+  gap: var(--space-gap-tight);
+}
+.plugin-runs {
+  overflow-wrap: anywhere;
+}
+.plugin-actions {
+  flex-wrap: wrap;
+  gap: var(--space-gap-related);
+}
+.plugin-problem {
+  margin: 0;
+  color: var(--color-status-failed);
+}
+@media (max-width: 700px) {
+  .plugin-fact {
+    display: none;
+  }
+}

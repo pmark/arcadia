@@ -23,7 +23,8 @@
  * No dependencies beyond its sibling script: it runs beside a worker in any
  * repository.
  */
-import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { askOperator } from "./loop-permit-server.mjs";
 
@@ -34,7 +35,8 @@ const HARMLESS_TOOLS = new Set(["update_plan", "view_image", "TodoWrite"]);
 
 /** A rule like `Bash(git:*)` as { tool, pattern }, or { tool } for a bare tool name. */
 export function parseRule(rule) {
-  const match = /^([A-Za-z_]+)(?:\((.*)\))?$/.exec(String(rule).trim());
+  // Digits and hyphens too: a plugin's tools are named mcp__plugin_<id>_TO_<server>__<tool>.
+  const match = /^([A-Za-z_][A-Za-z0-9_-]*)(?:\((.*)\))?$/.exec(String(rule).trim());
   if (!match) return null;
   return match[2] === undefined ? { tool: match[1] } : { tool: match[1], pattern: match[2] };
 }
@@ -181,20 +183,104 @@ export function joinContinuations(line) {
   return line.replace(/\\\r?\n/g, "");
 }
 
-function matchesAny(rules, tool, input) {
+/**
+ * Where writing to a file really lands, read the way the system reads a path: one name at a time, each link
+ * followed as it is met, so `..` means the folder above where the link led. Names that aren't there yet are kept.
+ */
+function leadsTo(file) {
+  const { root } = path.parse(file);
+  const names = (text) => text.split(path.sep).filter((name) => name && name !== ".");
+  const todo = names(file.slice(root.length));
+  let at = root;
+  let links = 0;
+  while (todo.length > 0) {
+    const name = todo.shift();
+    if (name === "..") {
+      at = path.dirname(at);
+      continue;
+    }
+    const next = path.join(at, name);
+    let target = null;
+    try {
+      target = readlinkSync(next);
+    } catch {
+      // Not a link, or not there yet.
+    }
+    if (target === null) {
+      at = next;
+      continue;
+    }
+    links += 1;
+    if (links > 40) return next; // the system gives up here too
+    if (path.isAbsolute(target)) at = root;
+    todo.unshift(...names(target));
+  }
+  return at;
+}
+
+/** A patch's lines without the white space around them, which Codex drops too (a wider set than trim() knows). */
+const patchText = (input) => [input?.input, input?.patch, input?.command].flat().filter((item) => typeof item === "string").join("\n");
+const patchLines = (input) => patchText(input).split("\n").map((line) => line.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, ""));
+const PATCH_FILE = /^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/su;
+/** Each name as written, which is what Codex opens, and without white space around it. */
+const patchFiles = (input) => patchLines(input).flatMap((line) => {
+  const name = PATCH_FILE.exec(line)?.[1];
+  return name ? [name, name.trim()] : [];
+});
+
+/**
+ * True when this guard can't be sure which files a patch names: none was read, a line is nearly a file line (only
+ * marks no one sees, or odd spacing, set it apart), or a
+ * shell line around it could run it from another folder.
+ */
+function unsurePatch(input) {
+  const [before, ...more] = patchText(input).split("*** Begin Patch");
+  const nearly = (line) => /^[^\p{L}\p{N}\p{P}\p{S}]*\*\*\* *(?:(?:Add|Update|Delete) +File|Move +to) *:/iu.test(line) && !PATCH_FILE.test(line);
+  // Only the heredoc's closing word may follow the first end line: anything more is a command of its own.
+  const [, ...after] = patchText(input).split(/^\s*\*\*\* End Patch\s*$/mu);
+  if (after.length !== 1 || !/^\s*\w*\s*$/.test(after[0])) return true;
+  return patchFiles(input).length === 0 || patchLines(input).some(nearly) || !/^\s*(?:(?:apply_patch|applypatch)\s*(?:<<-?\s*['"]?\w+['"]?\s*)?)?$/.test(before) || more.length > 1;
+}
+
+/** The files an edit names, as given and where links lead: Claude Code's file_path, or the file lines of a Codex patch. */
+function editedPaths(input, cwd) {
+  const named = [input?.file_path, input?.notebook_path, input?.path, ...patchFiles(input)];
+  return named
+    .filter((item) => typeof item === "string" && item)
+    .flatMap((item) => [path.resolve(cwd, item), leadsTo(path.isAbsolute(item) ? item : `${path.resolve(cwd)}${path.sep}${item}`), leadsTo(path.resolve(cwd, item))]);
+}
+
+/** An absolute path rule, `//dir/file`, where ** stands for any folders and * for part of one name. Other path rules never match here. */
+function pathPatternMatches(pattern, file) {
+  if (!pattern.startsWith("//")) return false;
+  const source = pattern.slice(1).split(/(\*\*\/|\*\*|\*)/).map((part) => (part === "**/" ? "(?:.*/)?" : part === "**" ? ".*" : part === "*" ? "[^/]*" : part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))).join("");
+  // Case is ignored, as a Mac's disk does.
+  return new RegExp(`^${source}$`, "i").test(file);
+}
+
+/** Whether any deny or ask rule reaches any part of the call: one file or command is enough. */
+function matchesAny(rules, tool, input, cwd) {
   const command = tool === "Bash" ? commandOf(input).trim() : "";
   const segments = tool === "Bash" ? [...splitCommand(command), ...looseSegments(command)] : [];
+  const paths = tool === "Edit" || tool === "Write" ? editedPaths(input, cwd) : [];
   return rules.some((rule) => {
     const parsed = parseRule(rule);
-    if (!parsed || parsed.tool !== tool) return false;
+    // An Edit rule covers every tool that writes a file, as in Claude Code.
+    if (!parsed || (parsed.tool !== tool && !(parsed.tool === "Edit" && tool === "Write"))) return false;
     if (parsed.pattern === undefined) return true;
-    if (tool !== "Bash") return false;
+    if (tool !== "Bash") return paths.some((file) => pathPatternMatches(parsed.pattern, file));
     return bashPatternMatches(parsed.pattern, command) || segments.some((segment) => bashPatternMatches(parsed.pattern, segment));
   });
 }
 
-function allAllowed(rules, tool, input) {
-  if (tool !== "Bash") return matchesAny(rules, tool, input);
+/** Whether allow rules cover the whole call: every file and every command of it. */
+function allAllowed(rules, tool, input, cwd) {
+  if (tool !== "Bash") {
+    const mine = rules.map(parseRule).filter((rule) => rule && (rule.tool === tool || (rule.tool === "Edit" && rule.pattern !== undefined && tool === "Write")));
+    if (mine.some((rule) => rule.pattern === undefined)) return true;
+    const paths = tool === "Edit" || tool === "Write" ? editedPaths(input, cwd) : [];
+    return paths.length > 0 && paths.every((file) => mine.some((rule) => pathPatternMatches(rule.pattern, file)));
+  }
   const segments = splitCommand(commandOf(input));
   if (segments.length === 0) return false;
   return segments.every((segment) => rules.some((rule) => {
@@ -208,14 +294,15 @@ function allAllowed(rules, tool, input) {
  * What the policy says about one tool call: "deny", "ask" or "allow". Deny
  * beats ask beats allow, the order Claude Code checks its own rules in.
  */
-export function judge(policy, toolName, input) {
+export function judge(policy, toolName, input, cwd = process.cwd()) {
   const tool = FILE_TOOLS[toolName] ?? toolName;
-  if (matchesAny(policy.deny ?? [], tool, input)) return "deny";
-  if (matchesAny(policy.ask ?? [], tool, input)) return "ask";
+  if (matchesAny(policy.deny ?? [], tool, input, cwd)) return "deny";
+  if (matchesAny(policy.ask ?? [], tool, input, cwd)) return "ask";
+  if (toolName === "apply_patch" && unsurePatch(input)) return "ask";
   // Code the allow list can't see (a substitution, eval, a subshell) is never allowed on its own.
   if (tool === "Bash" && hidesCommands(commandOf(input))) return "ask";
   if (HARMLESS_TOOLS.has(tool)) return "allow";
-  if (allAllowed(policy.allow ?? [], tool, input)) return "allow";
+  if (allAllowed(policy.allow ?? [], tool, input, cwd)) return "allow";
   return "ask";
 }
 
@@ -247,9 +334,9 @@ export async function guard(policy, hookInput) {
   const input = hookInput && typeof hookInput.tool_input === "object" && hookInput.tool_input !== null ? hookInput.tool_input : {};
   // A call the guard can't identify is refused, never put to the operator as a blank question.
   if (!toolName) return denyOutput("Arcadia's worker guard couldn't tell what this call is, so it was refused.");
-  const verdict = judge(policy, toolName, input);
+  const verdict = judge(policy, toolName, input, typeof hookInput.cwd === "string" && hookInput.cwd ? hookInput.cwd : undefined);
   if (verdict === "allow") return null;
-  if (verdict === "deny") return denyOutput("Arcadia's worker rules never allow this (no merges, force pushes, history rewrites or Git config changes). Finish without it.");
+  if (verdict === "deny") return denyOutput("Arcadia's worker rules never allow this (no merges, force pushes, history rewrites, Git config changes or turning on plugins). Finish without it.");
   if (!policy.asksDir) return denyOutput("This isn't on the worker's allow list and Arcadia can't ask the operator right now. Finish without it, or end with a needs-you outcome that explains what you need.");
   const tool = FILE_TOOLS[toolName] ?? toolName;
   const alwaysScopes = readAlways(policy.alwaysFile);

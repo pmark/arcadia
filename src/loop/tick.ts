@@ -37,6 +37,7 @@ import { answerForOption, askOptions, describeAsk, readAsks, permitWaitMinutes, 
 import { parseFrontmatter } from "../timeline/collectors/governed.js";
 import { neverAutoApproved, plainForPermit, worthAnotherWay, type PlainAsk } from "./plain.js";
 import { buildPersonaBrief, personaName } from "./personas.js";
+import { activePlugins } from "./plugins.js";
 import { endHold, holdChoice } from "./hold.js";
 import { fixTarget, recoveryNote, recoveryOn, type Recovery } from "./recovery.js";
 import { FixAlreadyOver, fixLaunchWait, fixOver, fixReason, retainedFixWork, type FixPrReader } from "./prCustody.js";
@@ -820,7 +821,10 @@ function briefFor(deps: TickDeps, project: LoopProject, plan: LoopPlan, task: Lo
     ...task.attempts.filter((attempt) => attempt.summary).map((attempt) => `Attempt by ${attempt.persona} ended ${attempt.outcome}: ${attempt.summary}`),
     ...answersForTask(deps.store.readCards(), project.slug, task.id, task.askedKeys)
   ];
-  const brief = buildPersonaBrief({ project, plan, task, attemptId, history, artifacts: artifactsEnabled(deps.env) });
+  const active = activePlugins({ stateDir: deps.store.stateDir, env: deps.env ?? process.env }, project.slug);
+  // A scheduled run keeps a plugin's rules and skills but gets none of its connections (harness/), so its brief names none.
+  const plugins = task.scheduleId ? active.map((plugin) => ({ ...plugin, connections: [] })) : active;
+  const brief = buildPersonaBrief({ project, plan, task, attemptId, history, artifacts: artifactsEnabled(deps.env), plugins });
   const job = project.schedules?.find((item) => item.id === task.scheduleId);
   const previous = job && project.tasks.filter((item) => item.scheduleId === job.id && item.id !== task.id)
     .reverse().map((item) => item.attempts.at(-1)?.summary).find((summary) => summary && summary !== "No change.");

@@ -93,6 +93,8 @@ import {
   type RunningApp,
   boardFile
 } from "./board.js";
+import { activePlugins, addPlugin, listPlugins, pluginLines, pluginTask, removePlugin, turnOffPlugin, turnOnPlugin, type PluginHost } from "./plugins.js";
+import type { PluginChange, PluginStartRequest, PluginView } from "./pluginShape.js";
 import { keepMessages, nextCheckedAt } from "./instructions.js";
 import { closeCard } from "./recoverStuck.js";
 import { closeLiveReleases, storeProjects, type StoreReader, type StoreRelease } from "./appStore.js";
@@ -1089,6 +1091,37 @@ export class LoopApi {
   /** Each persona with the name the operator chose in Settings (or the shipped one); ids never change. */
   personas(): (Persona & { defaultName: string })[] {
     return namedPersonas(this.store.readConfig().personaNames ?? {});
+  }
+
+  // ---- plugins (plugins.ts): turned on, off, added and removed only by the operator ----
+
+  get pluginHost(): PluginHost {
+    return { stateDir: this.store.stateDir, env: this.env };
+  }
+
+  plugins(): PluginView[] {
+    return listPlugins(this.pluginHost);
+  }
+
+  /** What the coordinator is told about the plugins on for one Project. */
+  pluginLines(slug: string): string[] {
+    return pluginLines(activePlugins(this.pluginHost, slug));
+  }
+
+  changePlugin(change: PluginChange): PluginView[] {
+    if (change.op === "add") addPlugin(this.pluginHost, change.folder);
+    else if (change.op === "off") turnOffPlugin(this.pluginHost, change.id);
+    else if (change.op === "remove") removePlugin(this.pluginHost, change.id);
+    else {
+      for (const slug of change.projects ?? []) this.store.requireProject(slug);
+      turnOnPlugin(this.pluginHost, change.id, change.fingerprint, change.projects, this.clock());
+    }
+    return this.plugins();
+  }
+
+  /** One press on a plugin's start: a conversation task, with the same rails and refusals. */
+  async startPlugin(request: PluginStartRequest, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<ConversationLaunch> {
+    return this.startConversationTask(request.project, pluginTask(this.pluginHost, request.project, request.id, request.start, request.input), deps);
   }
 
   /** The operator's "Always allow requests like this" rules (src/loop/standing.ts). */

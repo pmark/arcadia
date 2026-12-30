@@ -1,0 +1,61 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "new-product",
+  "version": "1.0.0",
+  "description": "Checks a new product or business idea before you build it, plans a cheap test with real people, and finds a name once the idea holds up.",
+  "keywords": ["product", "validation", "naming"],
+  "extensions": {
+    "com.martianrover.arcadia": {
+      "title": "New product",
+      "rules": "rules.md",
+      "starts": [
+        {
+          "id": "check-idea",
+          "label": "Check an idea",
+          "prompt": "What's the idea, and who is it for?",
+          "title": "Check the idea: {input}",
+          "persona": "mira",
+          "skill": "arcadia-idea-to-mvp",
+          "allowTools": ["WebSearch", "WebFetch"],
+          "acceptance": [
+            "The bar (what would end the idea, what would make it a go, the riskiest assumption) was written before the first search and is shown unchanged.",
+            "Every existing product or number cited was opened, and is linked with its date; anything that couldn't be checked says so.",
+            "The size keeps sourced and estimated numbers apart.",
+            "One page leads with go, change or drop, marks each line of the bar met, not met or not known, and gives the strongest case against the verdict. Stop there: no design, no build.",
+            "The whole page is in the outcome's summary as Markdown, because this task changes no files."
+          ]
+        },
+        {
+          "id": "real-people-test",
+          "label": "Plan a real test",
+          "prompt": "Which idea, and what are you least sure of?",
+          "title": "Plan a test with real people: {input}",
+          "persona": "mira",
+          "skill": "arcadia-idea-to-mvp",
+          "allowTools": ["WebSearch", "WebFetch"],
+          "acceptance": [
+            "It follows stage 5 only: one check, chosen because it could prove the riskiest assumption wrong.",
+            "The pass number, the fail number, how many people and the end day are written down first.",
+            "The message, the questions or page words, where to find the people, and a sheet for the answers are ready to use as they are.",
+            "Nothing was sent, posted or published. The outcome's summary holds the whole plan as Markdown and says what the operator does, in order."
+          ]
+        },
+        {
+          "id": "find-name",
+          "label": "Find a name",
+          "prompt": "What needs a name, and what should it feel like?",
+          "title": "Find a name: {input}",
+          "persona": "mira",
+          "skill": "arcadia-product-name",
+          "allowTools": ["WebSearch", "WebFetch"],
+          "acceptance": [
+            "At least 80 names in six or more directions were generated before any was cut.",
+            "The 15 finalists were checked in the stores, on the web, for domains and in the USPTO trademark search, with links; whatever couldn't be checked says so, and no name is called free on a guess.",
+            "The best five are in a table with conflicts and the biggest weakness, one is recommended with the strongest case against it, and what a lawyer should confirm is listed.",
+            "Nothing was bought or registered. The outcome's summary holds the five, the recommendation and the operator's own next steps as Markdown."
+          ]
+        }
+      ]
+    }
+  }
+}

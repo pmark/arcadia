@@ -38,6 +38,7 @@ import { notifyProductOutages, TIMER_LOCK_WAIT_MS, type TickDeps } from "../loop
 import { AgentRouter } from "../loop/agents.js";
 import { harnessIds, resolveHarness, UNGUARDED_WORKER_ENV, WORKER_HARNESS_ENV } from "../loop/harness/index.js";
 import { CliWorkerLauncher } from "../loop/workers.js";
+import type { PluginView } from "../loop/pluginShape.js";
 import type { PlanStatus } from "../loop/types.js";
 import { getWorkspacePaths } from "../workspace/paths.js";
 import { resolveWorkspace } from "../workspace/resolve.js";
@@ -250,7 +251,7 @@ function workerLauncher(loopApi: LoopApi, options: { worker?: string; harness?: 
   }
   // A harness or provider named on the command line is the whole answer; otherwise the setting decides, worker by worker.
   const agents = options.harness || options.provider ? undefined : new AgentRouter(loopApi.store);
-  return new CliWorkerLauncher({ runsDir, harness: resolveHarness(options.harness), agents });
+  return new CliWorkerLauncher({ runsDir, harness: resolveHarness(options.harness), agents, plugins: loopApi.pluginHost });
 }
 
 const HARNESS_HELP = `Coding-agent harness the workers run on: ${harnessIds().join(" or ")} (default: the app's Coding agents setting, else $${WORKER_HARNESS_ENV}, else claude)`;
@@ -505,6 +506,51 @@ export function registerLoopCommands(program: Command): void {
   common(allows.command("remove <id>").description("Remove a rule; its requests ask again")).action((id: string, options: Opts) => run(() => {
     if (!api(options).removeStandingAllow(id)) throw new Error(`No standing rule ${id}. See "arcadia loop allows".`);
     print(options, { removed: id }, () => [`Removed ${id}. Requests like it ask again.`]);
+  })());
+
+  const plugin = loop.command("plugin").description("Plugins: rules, skills, starts and connections kept outside Arcadia itself (docs/plugins.md)");
+  const pluginLine = (item: PluginView) => `${item.id}  ${item.state}${item.state === "on" ? ` for ${item.projects?.join(", ") ?? "every project"}` : ""}  ${item.problem ?? item.summary}`;
+  common(plugin.command("list", { isDefault: true }).description("List the plugins on this host")).action((options: Opts) => run(() => {
+    const plugins = api(options).plugins();
+    print(options, plugins, () => plugins.length === 0 ? ["No plugins."] : plugins.map(pluginLine));
+  })());
+  common(plugin.command("add <folder>").description("Copy a plugin folder in; it stays off until you turn it on")).action((folder: string, options: Opts) => run(() => {
+    const from = folder.startsWith("~") ? folder : path.resolve(folder);
+    const before = new Map(api(options).plugins().map((item) => [item.id, item.fingerprint]));
+    const plugins = api(options).changePlugin({ op: "add", folder: from });
+    print(options, plugins, () => ["Added, and off until you turn it on.", ...plugins.filter((item) => item.source === "added" && before.get(item.id) !== item.fingerprint).map(pluginLine)]);
+  })());
+  common(plugin.command("on <id>").description("Show what a plugin adds, then turn it on with the --confirm code it gives").option("--project <slug...>", "only for these projects").option("--confirm <code>", "the code shown with what it adds")).action((id: string, options: Opts & { project?: string[]; confirm?: string }) => run(() => {
+    const loopApi = api(options);
+    const found = loopApi.plugins().find((item) => item.id === id);
+    if (!found) throw new Error(`There is no plugin named ${id}. See "arcadia loop plugin list".`);
+    if (found.problem) throw new Error(`${id} can't be turned on: ${found.problem}`);
+    // The code names exactly the files that were shown, so what is turned on is what was read.
+    const code = found.fingerprint.slice(0, 12);
+    if (options.confirm !== undefined) {
+      if (options.confirm !== code) throw new Error(`${found.title} isn't what that code was given for. Run it without --confirm and read what it adds now.`);
+      const plugins = loopApi.changePlugin({ op: "on", id, fingerprint: found.fingerprint, projects: options.project ?? null });
+      print(options, plugins, () => [`${found.title} is on for ${options.project?.join(", ") ?? "every project"}.`]);
+      return;
+    }
+    print(options, { plugin: found, confirm: code }, () => [
+      `${found.title} is ${found.state}. Turned on, it adds:`,
+      ...(found.rules ? ["  Rules, for every worker there and the coordinator:", ...found.rules.split("\n").map((line) => `    ${line}`)] : []),
+      ...found.skills.map((skill) => `  Skill: ${skill.name}. ${skill.description} Read it: ${skill.file}`),
+      ...found.starts.flatMap((start) => [
+        `  Start: ${start.label}, by ${start.persona}${start.skill ? ` with ${start.skill}` : ""}${start.allowTools.length ? " (searches and reads the web without asking)" : ""}. Its task is "${start.title}", done when:`,
+        ...start.acceptance.map((item) => `    - ${item}`)
+      ]),
+      ...found.connections.map((item) => `  Connection: ${item.name} (${[item.runs, ...item.settings].join("; ")}). ${item.kind === "program" ? "It runs on this computer as you. " : ""}${item.allow.length ? `Without asking: ${item.allow.join(", ")}.` : "Every use asks you."}${item.missing.length ? ` Not set here, so not used until it is: ${item.missing.join(", ")}.` : ""}`),
+      ...(found.others.length ? [`  Other files: ${found.others.join(", ")}`] : []),
+      `To turn it on: arcadia loop plugin on ${id}${options.project ? ` --project ${options.project.join(" ")}` : ""}${options.state ? ` --state '${options.state}'` : ""} --confirm ${code}`
+    ]);
+  })());
+  common(plugin.command("off <id>").description("Turn a plugin off; its files stay")).action((id: string, options: Opts) => run(() => {
+    print(options, api(options).changePlugin({ op: "off", id }), () => [`${id} is off.`]);
+  })());
+  common(plugin.command("remove <id>").description("Take an added plugin out; its folder is kept under plugins/.removed")).action((id: string, options: Opts) => run(() => {
+    print(options, api(options).changePlugin({ op: "remove", id }), () => [`Removed ${id}.`]);
   })());
 
   common(loop.command("answer <cardId> [optionId]").description("Answer a decision card").option("--note <text>"))
