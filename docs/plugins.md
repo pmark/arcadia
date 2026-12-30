@@ -105,6 +105,8 @@ bakery-client/
 Hidden characters in its rules, skills and settings are refused, so what you read
 is all there is. Its other files are listed by name and not checked. A folder may
 hold no links, at most 500 files and 10 MB, and no skill over 50,000 characters.
+A connection also describes its own tools to agents once it runs; Arcadia can't
+show you that beforehand.
 
 ## Turn one on
 

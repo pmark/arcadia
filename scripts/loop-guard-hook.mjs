@@ -23,7 +23,7 @@
  * No dependencies beyond its sibling script: it runs beside a worker in any
  * repository.
  */
-import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { askOperator } from "./loop-permit-server.mjs";
@@ -186,13 +186,17 @@ export function joinContinuations(line) {
 /** The files an edit names, as given and where links lead: Claude Code's file_path, or the file lines of a Codex patch. */
 function editedPaths(input) {
   const patch = [input?.input, input?.patch, input?.command].flat().filter((item) => typeof item === "string").join("\n");
-  const named = [input?.file_path, input?.notebook_path, input?.path, ...[...patch.matchAll(/^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm)].map((match) => match[1].trim())];
+  const named = [input?.file_path, input?.notebook_path, input?.path, ...[...patch.matchAll(/^[ \t]*\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm)].map((match) => match[1].trim())];
   return named.filter((item) => typeof item === "string" && item).flatMap((item) => {
     const file = path.resolve(item);
     try {
       return [file, realpathSync(file)];
     } catch {
-      return [file]; // not there yet
+      try {
+        return [file, path.resolve(path.dirname(file), readlinkSync(file))]; // a link to a file that isn't there yet
+      } catch {
+        return [file]; // not there yet
+      }
     }
   });
 }

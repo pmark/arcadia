@@ -315,7 +315,9 @@ describe("connections reach workers through each harness, and ask", () => {
     writeFileSync(record, "{}");
     const link = path.join(tempDir(), "notes.json");
     symlinkSync(record, link);
-    for (const [tool, input] of [["Write", { file_path: record }], ["Edit", { file_path: link }], ["apply_patch", { command: `*** Begin Patch\n*** Update File: ${record}\n*** End Patch` }]] as const) expect(judge(policy, tool, input)).toBe("deny");
+    const early = path.join(tempDir(), "early.json");
+    symlinkSync(path.join(tempDir(), "plugins-on.json"), early);
+    for (const [tool, input] of [["Write", { file_path: record }], ["Edit", { file_path: link }], ["Write", { file_path: early }], ["apply_patch", { command: `*** Begin Patch\n \t*** Add File: ${record}\n*** End Patch` }], ["apply_patch", { command: `*** Begin Patch\n*** Update File: ${record}\n*** End Patch` }]] as const) expect(judge(policy, tool, input)).toBe("deny");
     expect(judge(policy, "Bash", { command: `cat x > ${record}` })).toBe("ask");
     expect(judge(policy, "Write", { file_path: "/work/plugins.json" })).toBe("allow");
     // Nor through the app, where an Origin header can be made up.
