@@ -436,13 +436,14 @@ describe("live product health using release watches", () => {
     for (const minute of [0, 5, 10]) await sample(minute);
     const [outage] = api.listCards({ open: true });
     expect(outage.outageInvestigation).toMatchObject({ startedAt: "2026-12-21T18:10:00.000Z",
-      finding: "The investigation found no clue. There is no earlier passing check for this outage. The release record could not be read." });
+      finding: "The investigation found no clue. Arcadia has no saved passing check for this outage. The release record could not be read." });
     expect(api.productRecoveries("ppn")?.[0]?.investigation).toBe(outage.outageInvestigation?.finding);
   });
 
   it("ends the alert without claiming recovery when its watch is removed and starts fresh if restored", async () => {
     const { api, store, sample, asked } = healthFixture();
     const releases = api.store.requireProject("ppn").settings.releases!;
+    await sample(-5);
     store.site = { status: 503, body: "" };
     for (const minute of [0, 5, 10]) await sample(minute);
     const [outage] = api.listCards({ open: true });
@@ -450,8 +451,9 @@ describe("live product health using release watches", () => {
     api.updateSettings("trek", { releases: [] });
     asked.length = 0;
 
-    const { problems } = await sample(15);
+    const { problems, checks } = await sample(15);
     expect(asked).toEqual([]);
+    expect(checks["ppn site:https://ppn.example.com/"]).toMatchObject({ failure: null, lastHealthyAt: "2026-12-21T17:55:00.000Z" });
     expect(problems[0]).toMatchObject({ endedAt: "2026-12-21T18:15:00.000Z", endedReason: "watch-removed" });
     expect(api.listCards({ open: true })).toEqual([]);
     expect(api.listCards().find((card) => card.id === outage.id)?.answer?.note).toBe("This product watch was removed.");

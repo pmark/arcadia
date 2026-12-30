@@ -126,7 +126,7 @@ export async function checkProductHealth(store: LoopStore, projects: ReleaseProj
     }
     for (const [key, check] of Object.entries(record.checks)) {
       if (check.failure && check.at < at && titles.has(key.split(" ", 1)[0]) && !sampled.has(key)) {
-        record.checks[key] = { at, failure: null };
+        record.checks[key] = { ...check, at, failure: null };
         changed = true;
       }
     }
@@ -245,7 +245,7 @@ function investigate(problem: ProductProblem, releases: ReleaseEntry[] | null, c
     return { startedAt, finding: `Investigation found that the first failed check was ${minutes} minutes after the last recorded change. The cause is still unknown.`,
       next: nextCheck(problem) };
   }
-  return { startedAt, finding: `The investigation found no clue. There is no earlier passing check for this outage. ${lastChange(releases, change)}`,
+  return { startedAt, finding: `The investigation found no clue. Arcadia has no saved passing check for this outage. ${lastChange(releases, change)}`,
     next: nextCheck(problem) };
 }
 
@@ -285,7 +285,7 @@ function outageInvestigation(store: LoopStore, problem: ProductProblem, releases
       release();
     }
   } catch {
-    return problem.endedAt ? null : waiting("Arcadia could not read or save the Project record.");
+    return problem.endedAt ? null : waiting("Arcadia could not open the Project's saved state or record an investigation result.");
   }
 }
 
