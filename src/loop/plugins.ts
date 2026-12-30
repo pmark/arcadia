@@ -211,7 +211,7 @@ export function loadPlugin(dir: string, source: PluginView["source"], stateDir: 
     .filter((file) => /^skills[\\/][^\\/]+[\\/]SKILL\.md$/.test(file))
     .map((file) => {
       const skill = name(file.split(path.sep)[1], "A skill's folder name", 64);
-      return { name: skill, description: frontmatterDescription(visible(readFileSync(path.join(dir, file), "utf8"), `The skill ${skill}`)), file: path.join(dir, file) };
+      return { name: skill, description: frontmatterDescription(visible(readFileSync(path.join(dir, file), "utf8").replace(/^\ufeff/, ""), `The skill ${skill}`)), file: path.join(dir, file) };
     });
 
   let rules: string | null = null;
@@ -223,7 +223,10 @@ export function loadPlugin(dir: string, source: PluginView["source"], stateDir: 
   }
 
   const shownFiles = new Set(["plugin.json", "mcp.json", ...(ours.rules === undefined ? [] : [path.normalize(String(ours.rules).trim())]), ...skills.map((skill) => path.relative(dir, skill.file))]);
-  const others = files.filter((file) => !shownFiles.has(file)).map((file) => visible(file, "A file's name"));
+  const others = files.filter((file) => !shownFiles.has(file)).map((file) => {
+    if (/[\r\n]/.test(file)) throw new Error("A file's name must be on one line.");
+    return visible(file, "A file's name");
+  });
 
   const starts = list(ours.starts, "starts", MAX_STARTS).map((value): PluginStart => {
     const raw = object(value, "Each start");
@@ -276,6 +279,8 @@ function connectionsOf(id: string, dir: string, data: string, raw: Raw, allowed:
   /** The two folder tokens filled in; any other ${…} is refused rather than passed on unread. */
   const filled = (value: unknown, what: string): string => {
     if (typeof value !== "string") throw new Error(`${what} must be text.`);
+    // Shown to the operator on one line, where a second one could pass for Arcadia's own words.
+    if (/[\r\n]/.test(value)) throw new Error(`${what} must be on one line.`);
     const out = value.replaceAll("${PLUGIN_ROOT}", dir).replaceAll("${PLUGIN_DATA}", data);
     if (/\$\{/.test(value.replaceAll("${PLUGIN_ROOT}", "").replaceAll("${PLUGIN_DATA}", ""))) throw new Error(`${what} may only use \${PLUGIN_ROOT} and \${PLUGIN_DATA}. Put secrets in env or headers.`);
     return out;
@@ -333,7 +338,7 @@ function connectionsOf(id: string, dir: string, data: string, raw: Raw, allowed:
     return { ...base, transport: { kind: "program" as const, command, args: list(spec.args, `${what} args`, 60).map((arg) => filled(arg, `${what} args`)), env, envNames } };
   });
   // Every worker starts with these removed (workers.ts), so a connection would never see one.
-  const billing = connections.flatMap(neededNames).find((key) => BILLING_ENV_NAMES.includes(key));
+  const billing = connections.flatMap(neededNames).find((key) => BILLING_ENV_NAMES.includes(key.toUpperCase()));
   if (billing) throw new Error(`Arcadia never passes ${billing} to its agents. Use another name for the connection's own key.`);
   return connections;
 }

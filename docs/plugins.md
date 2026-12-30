@@ -102,8 +102,8 @@ bakery-client/
   Claude Code's own auto approval, because it would approve the connection's
   tools unasked. Arcadia's auto mode still answers routine requests.
 
-Hidden characters in its words are refused, so what you read is all there is. A
-folder may hold no links, and at most 500 files and 10 MB.
+Hidden characters in its rules, skills and settings are refused, so what you read
+is all there is. Its other files are listed by name and not checked. A folder may hold no links, and at most 500 files and 10 MB.
 
 ## Turn one on
 
