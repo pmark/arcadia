@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { LoopApi } from "../../../src/loop/api.ts";
 import type { AgentAskPendingItem } from "../../../src/commands/agentAsk.ts";
 import { ROUTES } from "../src/contract/routes.ts";
@@ -138,4 +138,31 @@ it("shows no Ask cards when the workspace can't be read, and leaves loop cards a
   const source = asks.source(createLoopSource(asks.api(api), { conversationsDir: join(root, "conversations") }));
   expect(await source.cards({ open: true })).toEqual([]);
   await expect(source.answerCard("card-missing", { optionId: "x" })).rejects.toMatchObject({ code: "not_found" });
+});
+
+it("shows the last list while a slow read runs, asks for it once, and drops an Ask settled meanwhile", async () => {
+  const first = ask("agentask_one", "2026-12-20T00:00:00Z");
+  const second = ask("agentask_two", "2026-12-21T00:00:00Z");
+  const ids = (cards: { id: string }[]) => cards.map((card) => card.id.slice(ASK_CARD_PREFIX.length)).sort();
+  let at = NOW.getTime();
+  let reads = 0;
+  let list: AgentAskPendingItem[] | Promise<AgentAskPendingItem[]> = [first];
+  const api = new LoopApi(join(root, "state"));
+  const asks = createAskCards({ read: () => { reads += 1; return list; }, settle: async () => {}, now: () => new Date(at) });
+  const source = asks.source(createLoopSource(asks.api(api), { conversationsDir: join(root, "conversations") }));
+  expect(ids(await source.cards({ open: true }))).toEqual(["agentask_one"]);
+  at += 60_000;
+  let finish!: (items: AgentAskPendingItem[]) => void;
+  list = new Promise((done) => { finish = done; });
+  const [cards, weather] = await Promise.all([source.cards({ open: true }), source.weather()]);
+  expect(ids(cards)).toEqual(["agentask_one"]);
+  expect(weather.health).toBe("attention");
+  expect(reads).toBe(2);
+  // Settled while the slow read, begun before it, still holds it.
+  await source.answerCard(`${ASK_CARD_PREFIX}agentask_one`, { optionId: "accept" });
+  expect(asks.cards()).toEqual([]);
+  list = [second];
+  finish([first, second]);
+  await vi.waitFor(() => expect(ids(asks.cards())).toEqual(["agentask_two"]));
+  expect(reads).toBe(3);
 });

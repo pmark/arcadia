@@ -32,9 +32,13 @@ export const ASK_CARDS_OFF_ENV = "ARCADIA_OPERATOR_ASKS";
 const DEFAULT_WINDOW_DAYS = 30;
 const MAX_ASK_CARDS = 20;
 const CACHE_MS = 15_000;
+/** How long a page waits for a new list before it shows the last one: the workspace database can take far longer on a busy Mac. */
+const WAIT_MS = 1_000;
+/** The source's methods that show or count Ask cards. */
+const SHOWS_ASKS = ["weather", "portfolio", "activity", "personas", "conversation", "cards", "digest", "brief"] as const;
 const MAX_TITLE = 160;
 
-export type PendingAskReader = () => AgentAskPendingItem[];
+export type PendingAskReader = () => AgentAskPendingItem[] | Promise<AgentAskPendingItem[]>;
 export type AskDisposition = "accepted" | "rejected";
 /** What a settlement that applied still needs (the receipt's `recovery`, src/ask/settlement.ts). */
 export interface AskRecovery { reason: string; remedy: string }
@@ -114,7 +118,7 @@ export interface AskCardsOptions {
 }
 
 export interface AskCards {
-  /** The current Ask cards (cached briefly; an unreadable workspace shows none). */
+  /** The current Ask cards, as last read (an unreadable workspace shows none). The source's own methods bring them up to date first. */
   cards(): DecisionCard[];
   /** The Ask cards a card list with this query also shows. */
   matching(query?: { project?: string; open?: boolean }): DecisionCard[];
@@ -156,19 +160,33 @@ export function createAskCards(opts: AskCardsOptions): AskCards {
   // Asks being settled, kept as they were read, so a reread that no longer lists one can't take its card away mid-settle.
   const settling = new Map<string, AgentAskPendingItem>();
 
-  const items = (): AgentAskPendingItem[] => {
-    const at = now().getTime();
-    if (cache && at - cache.at < CACHE_MS) return cache.items;
-    let read: AgentAskPendingItem[];
-    try {
-      read = waitingAsks(opts.read(), now(), windowDays);
-    } catch {
-      // An unreadable workspace hides Ask cards (never stale ones); every loop card still shows.
-      read = [];
-    }
-    cache = { at, items: read };
-    return read;
+  // Counts settled Asks: a list read before one settled may still hold it.
+  let settled = 0;
+  let reading: Promise<void> | null = null;
+  const read = async (): Promise<void> => {
+    let before: number;
+    let list: AgentAskPendingItem[];
+    do {
+      before = settled;
+      try {
+        list = waitingAsks(await opts.read(), now(), windowDays);
+      } catch {
+        // An unreadable workspace hides Ask cards (never stale ones); every loop card still shows.
+        list = [];
+      }
+    } while (before !== settled);
+    cache = { at: now().getTime(), items: list };
   };
+  /** Brings the list up to date, one read at a time. A slow read carries on, and the last list shows until it ends. */
+  const upToDate = async (): Promise<void> => {
+    const age = cache && now().getTime() - cache.at;
+    if (age !== null && age >= 0 && age < CACHE_MS) return;
+    reading ??= read().finally(() => { reading = null; });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([reading, new Promise<void>((done) => { timer = setTimeout(done, WAIT_MS); })]);
+    clearTimeout(timer);
+  };
+  const items = (): AgentAskPendingItem[] => cache?.items ?? [];
   // The cap is per Project: each Project shows its own newest, and the portfolio's lists, counts and amber agree with each Project's view.
   const asksFor = (project?: string) => {
     const perProject = new Map<string, number>();
@@ -193,10 +211,15 @@ export function createAskCards(opts: AskCardsOptions): AskCards {
     settling: () => settling.size,
     api: (api) => withAskCards(api, { cards, matching }),
     source<T extends OperatorSource>(source: T): T {
+      for (const key of SHOWS_ASKS) {
+        const method = (source as unknown as Record<string, ((...args: unknown[]) => Promise<unknown>) | undefined>)[key]?.bind(source);
+        if (method) Object.assign(source, { [key]: async (...args: unknown[]) => { await upToDate(); return method(...args); } });
+      }
       const answerCard = source.answerCard.bind(source);
       source.answerCard = async (cardId: string, input: CardAnswerInput) => {
         if (!isAskCardId(cardId)) return answerCard(cardId, input);
         const proposalId = cardId.slice(ASK_CARD_PREFIX.length);
+        await upToDate();
         const item = items().find((i) => i.proposalId === proposalId);
         if (!item) throw new OperatorError("not_found", "This Ask is no longer waiting. It may have been settled elsewhere.");
         const card = askCard(item);
@@ -210,7 +233,9 @@ export function createAskCards(opts: AskCardsOptions): AskCards {
           settling.delete(proposalId);
           throw error instanceof OperatorError ? error : new OperatorError("conflict", `Arcadia couldn't settle this Ask: ${firstLine(error)}`);
         }
-        cache = null;
+        settled += 1;
+        // Gone at once, and the next look reads the list again.
+        if (cache) cache = { at: -Infinity, items: cache.items.filter((i) => i.proposalId !== proposalId) };
         settling.delete(proposalId);
         // The choice is recorded but something after it didn't finish: say so and how to finish it, never a plain success.
         if (recovery) throw new OperatorError("conflict", `Your ${input.optionId === "accept" ? "Accept" : "Reject"} was recorded, but it didn't finish: ${recovery.reason} ${recovery.remedy}`);
@@ -230,7 +255,7 @@ function firstLine(error: unknown): string {
 /* ---------- The live reader and settler ---------- */
 
 /** The same read-only list `arcadia agent-ask pending` prints, in this process. */
-export const livePendingAskReader: PendingAskReader = () => runAgentAskPendingCommand({ workspace: liveWorkspace() }).data.pending;
+export const livePendingAskReader = (): AgentAskPendingItem[] => runAgentAskPendingCommand({ workspace: liveWorkspace() }).data.pending;
 
 /** The workspace Arcadia resolves here, passed to the settle commands too so the read and the settle use the same one. */
 export function liveWorkspace(): string {
