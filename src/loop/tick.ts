@@ -18,6 +18,7 @@ import { answerCard, answersForTask, batchPending, raiseCard } from "./cards.js"
 import { syncFixIts, type FixItResult } from "./fixIt.js";
 import { dailyGoalHolds } from "./dailyGoal.js";
 import { activeOffDuty, offDutyAllows, type OffDutyRecord } from "./offDuty.js";
+import { openDecision } from "./decisionBreak.js";
 import { activeFocus, focusAlerts, holdFocusCards, interruptionChoice, type FocusAlert, type FocusRecord } from "./focusFirewall.js";
 import { focusOrder } from "./focusPeriod.js";
 import { deployHost, pollRelease, prepareRelease, sharedRelease, type DeployApp, type DeployHost } from "./hostDeploy.js";
@@ -1572,9 +1573,10 @@ function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
   const window = deps.store.readConfig().digestEveryMinutes;
   const at = now();
   const quiet = deps.quietNow?.(at) === true;
-  const focus = activeFocus(deps.store.readCards().focus, at);
-  let order: ReturnType<typeof focusOrder> = [];
-  if (focus) {
+  const before = deps.store.readCards();
+  const focus = activeFocus(before.focus, at);
+  let order: ReturnType<typeof focusOrder> | null = null;
+  if (focus || (before.offDuty && !activeOffDuty(before, at))) {
     try {
       order = focusOrder(deps.store, deps.env ?? process.env, at);
     } catch (error) {
@@ -1593,7 +1595,7 @@ function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
       return claimOutage(file, at);
     }
     if (currentFocus) {
-      const alerts = currentFocus.id === focus?.id && currentFocus.since === focus.since ? focusAlerts(currentFocus, order, file.cards) : [];
+      const alerts = currentFocus.id === focus?.id && currentFocus.since === focus.since ? focusAlerts(currentFocus, order ?? [], file.cards) : [];
       // Outages keep quiet nights, as they do outside a focus; a decision with a cost before the return doesn't wait.
       const outages = new Set(quiet ? file.cards.filter((card) => card.kind === "product-outage").map(({ id }) => id) : []);
       const alert = alerts.find((entry) => !outages.has(entry.cardId) && undelivered(file)(entry));
@@ -1603,11 +1605,16 @@ function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
     }
     // At night only a broken setup pings; every other card waits, undelivered, for the first check after it.
     if (quiet) return batchPending(file, now(), (card) => card.kind === "fix-it");
+    // Ordinary decisions that were waiting at return belong to the unread catch-up.
+    // Keep new decisions and urgent work on their usual notification path.
+    const returnAt = file.offDuty?.returnAt;
+    const urgent = new Set(order?.flatMap(({ customerHarm, target }) => customerHarm && target.kind === "card" ? [target.id] : []));
+    const eligible = (card: DecisionCard) => !returnAt || !order || card.createdAt > returnAt || !openDecision(card) || urgent.has(card.id);
     const last = file.batches.at(-1);
     // A broken setup pings like a question: at once, not at the window.
-    const asks = file.cards.some((card) => card.batchId === null && (card.kind === "needs-you" || card.kind === "fix-it" || card.kind === "product-outage") && card.answer === null);
+    const asks = file.cards.some((card) => card.batchId === null && eligible(card) && (card.kind === "needs-you" || card.kind === "fix-it" || card.kind === "product-outage") && card.answer === null);
     if (!asks && last && window > 0 && now().getTime() - Date.parse(last.createdAt) < window * 60_000) return null;
-    return batchPending(file, now());
+    return batchPending(file, now(), eligible);
   });
 }
 

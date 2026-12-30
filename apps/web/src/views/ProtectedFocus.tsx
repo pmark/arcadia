@@ -54,6 +54,7 @@ export function ProtectedFocus({ focus, returnAt, alert, stale, more, held, visi
   const bump = useBump();
   const heading = useRef<HTMLHeadingElement>(null);
   const working = useWorkingRecord(focus, { board, project, cards, people }, { returnedAt });
+  const backAfterAbsence = working.lastHere && working.lastHere >= focus.since && (!returnedAt || working.lastHere > returnedAt);
   // Coming back after a while opens on the exact next action (views/WorkingRecord.tsx); otherwise on the step.
   useEffect(() => { if (!working.returning) heading.current?.focus(); }, []);
 
@@ -105,7 +106,7 @@ export function ProtectedFocus({ focus, returnAt, alert, stale, more, held, visi
         {step?.detail && <Markdown text={step.detail} compact />}
         <WorkingRecordView working={working} />
         {/* A return is a natural break (F06): what waited is offered folded, under the step. */}
-        {working.returning && onEnd && !stale && <DecisionBreak reason="returned" breakKey={`returned-focus:${focus.since}:${working.lastHere}`} focused />}
+        {backAfterAbsence && onEnd && !stale && <DecisionBreak reason="returned" breakKey={`returned-focus:${focus.since}:${working.lastHere}`} focused />}
         <section className="stack" aria-label="Why this one">
           {focus.kind === "creative" ? <>
             <h2 className="t-label">Declared vision</h2>

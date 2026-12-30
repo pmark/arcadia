@@ -4,8 +4,8 @@ import type { KeptRecord } from "../views/workingRecord.ts";
 /**
  * The last working record the open step or protected view drew (F07), kept
  * in this device's storage beside the protected focus. It is rewritten as the record
- * changes and once a minute while the view is on screen, never at exit, so an
- * abrupt close keeps the latest one. It is not rewritten while Pick up here is
+ * changes, once a minute while the view is on screen, and when it goes out of
+ * view. It is not rewritten while Pick up here is
  * shown, so a reload before Back on it still opens on the return. It only says what changed since; the
  * record itself is derived from the host's records on every read. Sample data
  * keeps its own key, like the focus.

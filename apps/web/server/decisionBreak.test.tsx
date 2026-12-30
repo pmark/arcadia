@@ -9,6 +9,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { LoopApi } from "../../../src/loop/api.ts";
 import { raiseCard } from "../../../src/loop/cards.ts";
+import type { TickDeps } from "../../../src/loop/tick.ts";
 import { App } from "../src/App.tsx";
 import { SourceProvider } from "../src/client/data.tsx";
 import { createHttpSource } from "../src/client/http.ts";
@@ -190,6 +191,32 @@ it("keeps a protected step through off duty and returns to its exact next action
     .toContain("no earlier snapshot on this device");
 });
 
+it("opens one off-duty catch-up over HTTP even when the watch gets to the return first", async () => {
+  const h = host();
+  const notify = vi.fn<NonNullable<TickDeps["notify"]>>(() => true);
+  const watch = { notify, provider: "test", launcher: { name: "test", start: async () => { throw new Error("No launch expected"); }, poll: async () => null } };
+  const sent = h.ask("midi", "MO-2", "Keep the review slot?", "The beta build is ready.");
+  await h.api.pollWorkers(watch);
+  h.api.changeOffDuty({ returnAt: new Date(Date.now() + 30 * 60_000).toISOString(), exceptions: [] });
+  const waiting = h.ask("trek", "NT-1", "Cut the puzzle scope?", "Two packs would fit.");
+  h.advance(30);
+  await h.restart().pollWorkers(watch);
+  expect(notify.mock.calls.flatMap(([, cards]) => cards.map(({ id }) => id))).toEqual([sent.id]);
+
+  const back = await openApp(h);
+  expect(back.node.querySelector("h1")?.textContent).toBe("While you were off duty");
+  expect(back.section("Cut the puzzle scope?")).not.toBeNull();
+  expect(back.section("Keep the review slot?")).toBeNull();
+  expect(back.node.textContent).toContain("1 still open, asked before, not asked again");
+  await back.click("Back to work");
+  back.close();
+  await h.restart().pollWorkers(watch);
+  expect(notify).toHaveBeenCalledTimes(1);
+  expect(h.restart().listCards().find(({ id }) => id === waiting.id)?.batchId).toBe("decision-break");
+  const reopened = await openApp(h);
+  expect(reopened.node.querySelector("h1")?.textContent).not.toBe("While you were off duty");
+});
+
 it("offers the ordinary step's working record on a fresh app after closing without an end press", async () => {
   const h = host();
   const evening = await openApp(h, "#/board/MO-1");
@@ -234,14 +261,17 @@ it("offers what waited, folded, on the return to a protected step, and doesn't a
 
   // Reopening the same return is the same break, and leaving the decision open answered nothing.
   h.advance(1);
+  const late = h.ask("trek", "NT-1", "Cut the puzzle scope?", "Two packs would fit.");
   const again = await openApp(h);
   await again.click("Look at them now");
+  expect(again.section("Cut the puzzle scope?")).toBeNull();
   expect(h.restart().store.readCards().decisionBreak?.offered).toHaveLength(1);
   expect(h.restart().listCards().find(({ id }) => id === slot.id)).toMatchObject({ answer: null, batchId: "decision-break" });
   await again.click("Back on it");
   expect(again.node.textContent).not.toContain("for this break");
   await again.click("End focus");
-  expect(again.node.textContent).toContain("No decisions for this break");
+  expect(again.node.textContent).toContain("1 decision for this break");
+  expect(h.restart().decisionBreak().decisions.map(({ cardId }) => cardId)).toEqual([late.id]);
   expect(again.node.textContent).toContain("1 still open, asked before, not asked again");
 });
 
@@ -269,17 +299,27 @@ it("counts coming back to a page left open as a return, and offers only what no 
     for (let i = 0; i < 5; i += 1) await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
   };
   cleanups.push(() => { delete (document as { visibilityState?: string }).visibilityState; });
-  await show("hidden");
-  h.advance(5);
-  await show("visible");
-  expect(app.node.textContent).not.toContain("Pick up here");
+  // The last snapshot is already almost a minute old when the device goes away.
+  h.advance(0.9);
   await show("hidden");
   h.ask("midi", "MO-2", "Keep the review slot?", "The beta build is ready.");
-  h.advance(20);
+  h.advance(14.9);
+  await show("visible");
+  expect(app.node.textContent).not.toContain("Pick up here");
+  expect(app.button("Look at them now")).toBeUndefined();
+  await show("hidden");
+  const hint = h.ask("trek", "NT-2", "Change the hint wording?", "Players stall on level 4.");
+  h.advance(15);
   await show("visible");
   expect(app.node.textContent).toContain("Pick up here");
-  expect(app.node.textContent).toContain("1 decision waited for this break");
+  expect(app.node.textContent).toContain("2 decisions waited for this break");
+  expect(app.section("Keep the review slot?")).toBeNull();
+  expect(app.section("Change the hint wording?")).toBeNull();
+  expect(h.restart().store.readCards().decisionBreak?.offered).toHaveLength(1);
   await app.click("Look at them now");
   expect(app.section("Keep the review slot?")).not.toBeNull();
+  expect(app.section("Change the hint wording?")).not.toBeNull();
   expect(app.section("Cut the puzzle scope?")).toBeNull();
+  expect(h.restart().store.readCards().decisionBreak?.offered.filter(({ cardId }) => cardId === hint.id)).toHaveLength(1);
+  expect(h.restart().protectedFocus()?.period).toMatchObject({ id: "MO-1" });
 });

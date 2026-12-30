@@ -78,13 +78,50 @@ it("keeps a quiet evening across restarts and opens one catch-up from the journa
   expect(api.holdFocusNotices([])).toBe(false);
   await restored.pollWorkers(watch);
   expect(notify.mock.calls.map(([, cards]) => cards.map(({ title }) => title))).toEqual([[
-    "Renew the App Store agreement", "Finished the login check", "Broken setup"
+    "Finished the login check", "Broken setup"
   ]]);
   expect(returnPing).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ ref: expect.objectContaining({ step: "A-1" }) })]);
   expect(reopen().offDuty().catchUp).toEqual(returned.catchUp);
   expect(restored.changeOffDuty({ seen: "stale" }).catchUp).not.toBeNull();
   expect(restored.changeOffDuty({ seen: started.period!.since }).catchUp).toBeNull();
   expect(reopen().offDuty().period).toBeNull();
+});
+
+it.each(["catch-up first", "digest first"])("shares delivery across a restart with %s", async (first) => {
+  const { api, reopen, notify, raise, deps, advance } = evening();
+  const question = raise("Renew the App Store agreement", "needs-you");
+  if (first === "digest first") await api.pollWorkers(deps);
+  const { period } = api.changeOffDuty({ returnAt: at(20).toISOString(), exceptions: [] });
+  advance(at(19));
+  const waiting = raise("Choose the beta date", "needs-you");
+  advance(at(20));
+  if (first === "digest first") await reopen().pollWorkers(deps);
+
+  const change = { offer: "returned" as const, key: `returned:${period!.since}` };
+  const view = reopen().changeDecisionBreak(change);
+  expect(view.decisions.map(({ cardId }) => cardId)).toEqual(first === "digest first" ? [waiting.id] : [question.id, waiting.id]);
+  expect(view.stillOpen.map(({ cardId }) => cardId)).toEqual(first === "digest first" ? [question.id] : []);
+  expect(reopen().changeDecisionBreak(change)).toEqual(view);
+  expect(reopen().changeOffDuty({ seen: period!.since }).catchUp).toBeNull();
+
+  advance(at(20, 1));
+  const newQuestion = raise("Choose tomorrow's review time", "needs-you");
+  await reopen().pollWorkers(deps);
+  expect(notify.mock.calls.flatMap(([, cards]) => cards.map(({ id }) => id))).toEqual(first === "digest first" ? [question.id, newQuestion.id] : [newQuestion.id]);
+  expect(reopen().offDuty().catchUp).toBeNull();
+});
+
+it("keeps urgent and new decisions on the digest path while catch-up waits", async () => {
+  const { api, reopen, notify, raise, deps, advance } = evening();
+  api.changeOffDuty({ returnAt: at(20).toISOString(), exceptions: [] });
+  const waiting = raise("Choose the beta date", "needs-you");
+  const outage = raise("Store checkout is down", "product-outage");
+  advance(at(20, 1));
+  const fresh = raise("Choose a new review time", "needs-you");
+  await reopen().pollWorkers(deps);
+  expect(notify.mock.calls.flatMap(([, cards]) => cards.map(({ id }) => id))).toEqual([outage.id, fresh.id]);
+  expect(reopen().listCards().find(({ id }) => id === waiting.id)?.batchId).toBeNull();
+  expect(reopen().offDuty().catchUp).not.toBeNull();
 });
 
 it("allows only the agreed exception and keeps the 10 PM to 7 AM outage hold", async () => {
