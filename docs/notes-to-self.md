@@ -235,7 +235,7 @@ Never retry the denied write in the unchanged sandbox, disable restrictions, gue
 
 ## Lint or tests fail in an agent worktree but not in CI
 
-keys: lint, worktree, bridge, node_modules, checkout, older branch, .claude/skills, port binding, 120s timeout, discord.js, no-unnecessary-type-assertion, error type, vitest, CODEX_SANDBOX, host controller, GitHub Actions, failed job logs, gh api, new dependency, pnpm add, EPERM, jsdom, axe-core, Cannot find package
+keys: lint, worktree, bridge, node_modules, checkout, older branch, .claude/skills, port binding, 120s timeout, discord.js, no-unnecessary-type-assertion, error type, vitest, CODEX_SANDBOX, host controller, GitHub Actions, failed job logs, gh api, new dependency, pnpm add, EPERM, jsdom, axe-core, Cannot find package, Codex -c, mcp list, unknown configuration field
 
 Bridge dependencies with the script, never with a hand-made symlink:
 
@@ -295,7 +295,7 @@ test failures and their file locations (verified on #3901).
 
 Five Go-parity cases in `tests/session-launch.test.ts` refuse an inherited `CODEX_SANDBOX` marker before fixture assertions; ordinary host escalation still inherited it on 2026-10-14. Do not unset the marker or weaken tests. `vitest run tests/session-launch.test.ts -t '^launchGuardedHostSession'` covers the launch path; preserve the broader refusal and require clean-environment CI for the full file. Evidence: `docs/reports/launch-failure-keeps-cause-2026-10-14.md`.
 
-## Check Codex `-c` overrides without a model turn
+### Check Codex `-c` overrides without a model turn
 
 `codex -c <key>=<value> ... mcp list --json` parses every override and prints
 the resolved MCP servers, with no model call. An unknown key (a feature this

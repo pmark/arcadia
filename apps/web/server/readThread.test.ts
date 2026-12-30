@@ -100,17 +100,21 @@ it("leaves the board write to the app when a parked step's day comes, and offers
 });
 
 it("answers a read still waiting when the app closes", async () => {
-  const { thread } = fixture();
+  const { api, thread } = fixture();
   await thread.priority();
+  const context = vi.spyOn(api, "readContext");
   const reading = thread.priority();
   const queued = thread.board();
-  await new Promise((resolve) => setImmediate(resolve));
+  // Let the first turn dispatch, but don't yield to worker messages that could start the queued turn.
+  await Promise.resolve();
+  expect(context).toHaveBeenCalledTimes(1);
   thread.stop();
   // An answer already on its way may still arrive; otherwise the read fails. Either way it doesn't hang.
   const [ended] = await Promise.allSettled([reading]);
   if (ended.status === "rejected") expect(String(ended.reason)).toMatch(/exited|closing/);
   await expect(queued).rejects.toThrow("closing");
   await expect(thread.priority()).rejects.toThrow("closing");
+  expect(context).toHaveBeenCalledTimes(1);
 });
 
 it("reads the board, cards and triage as in place, with the waits the thread itself observed", async () => {
