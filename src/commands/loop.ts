@@ -9,7 +9,7 @@ import { requestTidy } from "../loop/tidySync.js";
 import { claimServeLock, describeServeHolder } from "../loop/serveLock.js";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { Option, type Command } from "commander";
+import { InvalidArgumentError, Option, type Command } from "commander";
 import { LoopApi } from "../loop/api.js";
 import { dryRunLoop, type SimulatedOutcome } from "../loop/dryRun.js";
 import { isPersona, taskSize } from "../loop/model.js";
@@ -36,7 +36,7 @@ import { OPERATOR_PING_CHANNEL_PATTERN } from "../ping/operatorPing.js";
 import { runLoopTimer, summarizeTick, watchCode } from "../loop/timer.js";
 import { notifyProductOutages, TIMER_LOCK_WAIT_MS, type TickDeps } from "../loop/tick.js";
 import { AgentRouter } from "../loop/agents.js";
-import { harnessIds, resolveHarness, UNGUARDED_WORKER_ENV, WORKER_HARNESS_ENV } from "../loop/harness/index.js";
+import { HARNESSES, resolveHarness, UNGUARDED_WORKER_ENV, WORKER_HARNESS_ENV } from "../loop/harness/index.js";
 import { CliWorkerLauncher } from "../loop/workers.js";
 import type { PluginView } from "../loop/pluginShape.js";
 import type { PlanStatus } from "../loop/types.js";
@@ -245,16 +245,30 @@ function workerLauncher(loopApi: LoopApi, options: { worker?: string; harness?: 
   const runsDir = path.join(loopApi.store.stateDir, "runs");
   if (options.worker) {
     if (process.env[UNGUARDED_WORKER_ENV] !== "1") {
-      throw new Error(`--worker runs a custom command without Arcadia's worker guard (deploys and publishes always ask, no merges or force pushes). Use --harness ${harnessIds().join(" or ")} instead, or set ${UNGUARDED_WORKER_ENV}=1 to run it unguarded.`);
+      throw new Error(`--worker runs a custom command without Arcadia's worker guard (deploys and publishes always ask, no merges or force pushes). Use --harness ${DIRECT_HARNESSES} instead, or set ${UNGUARDED_WORKER_ENV}=1 to run it unguarded.`);
     }
     return new CliWorkerLauncher({ runsDir, command: ["sh", "-c", options.worker] });
   }
   // A harness or provider named on the command line is the whole answer; otherwise the setting decides, worker by worker.
   const agents = options.harness || options.provider ? undefined : new AgentRouter(loopApi.store);
-  return new CliWorkerLauncher({ runsDir, harness: resolveHarness(options.harness), agents, plugins: loopApi.pluginHost });
+  const harness = resolveHarness(options.harness);
+  if (!agents && harness.requiresOptIn) throw new Error(settingsOnly(harness.label));
+  return new CliWorkerLauncher({ runsDir, harness, agents, plugins: loopApi.pluginHost });
 }
 
-const HARNESS_HELP = `Coding-agent harness the workers run on: ${harnessIds().join(" or ")} (default: the app's Coding agents setting, else $${WORKER_HARNESS_ENV}, else claude)`;
+const DIRECT_HARNESSES = HARNESSES.filter((harness) => !harness.requiresOptIn).map((harness) => harness.id).join(" or ");
+const HARNESS_HELP = `Override the app's Coding agents setting with ${DIRECT_HARNESSES} (default fallback: $${WORKER_HARNESS_ENV}, else claude)`;
+
+function settingsOnly(label: string): string {
+  return `Turn on ${label} in Settings → Coding agents and start workers through that setting.`;
+}
+
+function directHarnessId(value: string): string {
+  const harness = HARNESSES.find(({ id }) => id === value.trim().toLowerCase());
+  if (!harness) throw new InvalidArgumentError(`Unknown worker harness "${value}". Choose ${DIRECT_HARNESSES}.`);
+  if (harness.requiresOptIn) throw new InvalidArgumentError(settingsOnly(harness.label));
+  return harness.id;
+}
 const PROVIDER_HELP = "Provider the spend guard checks (default: the harness's own)";
 const WORKER_HELP = `Custom worker shell command, run without Arcadia's worker guard (needs ${UNGUARDED_WORKER_ENV}=1); the brief arrives on stdin`;
 
@@ -638,7 +652,7 @@ export function registerLoopCommands(program: Command): void {
     })());
 
   common(loop.command("tick").description("Run one pass: record finished workers, start the next ready tasks, batch cards")
-    .option("--harness <id>", HARNESS_HELP)
+    .option("--harness <id>", HARNESS_HELP, directHarnessId)
     .option("--provider <provider>", PROVIDER_HELP)
     .option("--worker <shell>", WORKER_HELP))
     .action((options: Opts & WorkerOpts) => run(async () => {
@@ -683,7 +697,7 @@ export function registerLoopCommands(program: Command): void {
     })());
 
   common(loop.command("launch <code>").description("Launch one Focus Board agent step now (no loop flag needed; the OFF switch, caps and spend guard still hold)")
-    .option("--harness <id>", HARNESS_HELP)
+    .option("--harness <id>", HARNESS_HELP, directHarnessId)
     .option("--provider <provider>", PROVIDER_HELP)
     .option("--worker <shell>", WORKER_HELP))
     .action((code: string, options: Opts & WorkerOpts) => run(async () => {
@@ -698,7 +712,7 @@ export function registerLoopCommands(program: Command): void {
 
   common(loop.command("run").description("Run a tick every few minutes until stopped. Does nothing while the loop is off; safe to leave running")
     .option("--every <minutes>", "Minutes between ticks", "10")
-    .option("--harness <id>", HARNESS_HELP)
+    .option("--harness <id>", HARNESS_HELP, directHarnessId)
     .option("--provider <provider>", PROVIDER_HELP)
     .option("--worker <shell>", WORKER_HELP))
     .action((options: Opts & WorkerOpts & { every: string }) => run(async () => {

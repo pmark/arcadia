@@ -35,7 +35,11 @@ function managedConfig(env: NodeJS.ProcessEnv): boolean {
   if (process.platform !== "darwin") return false;
   const preferences = "/Library/Managed Preferences";
   const plist = "ai.opencode.managed.plist";
-  return [path.join(preferences, plist), path.join(preferences, userInfo().username, plist)].some(existsSync);
+  try {
+    return [path.join(preferences, plist), path.join(preferences, userInfo().username, plist)].some(existsSync);
+  } catch {
+    return true;
+  }
 }
 
 /** Native well-known auth entries can add remote plugins even before inline config is applied. */
@@ -229,7 +233,8 @@ export const opencodeHarness: HarnessAdapter = {
     if (managedConfig(env)) return "OpenCode has managed configuration that may override the worker guard.";
     const result = spawnSync("opencode", ["--version"], { env, encoding: "utf8", timeout: 5000 });
     if (result.error && "code" in result.error && result.error.code === "ENOENT") return "OpenCode isn't installed on this host.";
-    const version = result.status === 0 && /^1\.(\d+)\.(\d+)$/.exec(result.stdout.trim());
+    if (result.error || result.status !== 0) return "Arcadia couldn't check the installed OpenCode version. Try opencode --version on this host.";
+    const version = /^1\.(\d+)\.(\d+)$/.exec(result.stdout.trim());
     const [, minor, patch] = MIN_VERSION;
     if (!version || Number(version[1]) < minor || (Number(version[1]) === minor && Number(version[2]) < patch)) {
       return `OpenCode workers require stable OpenCode 1.x, ${OPENCODE_MIN_VERSION} or newer, for the worker guard.`;

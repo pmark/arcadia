@@ -114,8 +114,8 @@ separate conformance pass before supporting it.
   the existing Go subscription spend check with the pinned standard-tier
   model. The adapter scopes OpenCode's
   config to the run and disables automatic updates. The host supplies
-  the binary and its existing sign-in. Rowan uses the existing Claude
-  Code and Codex runtimes.
+  the binary and its existing sign-in. Keep Claude Code or Codex enabled
+  for Rowan's chat.
 
 ### First local model trial
 

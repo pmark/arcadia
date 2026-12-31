@@ -457,8 +457,9 @@ describe("OpenCode adapter", () => {
     };
     expect(agentSettings(api.store, env).order).toEqual(["claude"]);
     expect(router.choose(spend, at, "opencode")).toMatchObject({ ok: false, reason: expect.stringContaining("Settings") });
-    const saved = api.updatePortfolioSettings({ agents: { order: ["opencode"], split: "in-order" } });
-    expect(saved.agents.order).toEqual(["opencode"]);
+    expect(() => api.updatePortfolioSettings({ agents: { order: ["opencode"], split: "in-order" } })).toThrow(/so Rowan can answer/);
+    const saved = api.updatePortfolioSettings({ agents: { order: ["opencode", "claude"], split: "in-order" } });
+    expect(saved.agents.order).toEqual(["opencode", "claude"]);
     expect(router.choose(spend, at)).toEqual({ ok: true, agent: "opencode" });
     const choice = resolveChoice(opencodeHarness, undefined);
     expect(choice.ok).toBe(true);
@@ -688,7 +689,7 @@ describe("the launcher", () => {
     const request = { project: project(gitRepo()), plan, task, attemptId: "att_1", brief: "hi" };
     await expect(launcher.start(request)).rejects.toThrow(/enabled in Settings/);
     expect(readdirSync(runsDir)).toEqual([]);
-    api.updatePortfolioSettings({ agents: { order: ["opencode"], split: "in-order" } });
+    api.updatePortfolioSettings({ agents: { order: ["opencode", "claude"], split: "in-order" } });
     await expect(launcher.start(request)).rejects.toThrow(/couldn't set up Arcadia's worker guard/);
     const [run] = readdirSync(runsDir);
     expect(existsSync(path.join(runsDir, run, "pid"))).toBe(false);

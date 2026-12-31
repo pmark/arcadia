@@ -78,6 +78,7 @@ export function checkAgentSettings(value: AgentSettings): AgentSettings {
   const order = Array.isArray(value.order) ? value.order.map((id) => harnessById(String(id)).id) : [];
   if (order.length === 0) throw new Error("Keep at least one coding agent on.");
   if (new Set(order).size !== order.length) throw new Error("Each coding agent goes in the order once.");
+  if (!order.some((id) => id === "claude" || id === "codex")) throw new Error("Keep Claude Code or Codex on so Rowan can answer.");
   if (!AGENT_SPLITS.includes(value.split)) throw new Error(`The split is one of: ${AGENT_SPLITS.join(", ")}.`);
   const models = checkModels(value.models);
   return { order, split: value.split, ...(models ? { models } : {}) };
@@ -162,7 +163,8 @@ export class AgentRouter {
 
   /** Whether the operator explicitly turned this harness on in Coding agents. */
   optedIn(agent: string): boolean {
-    return this.store.readConfig().agents?.order.includes(agent) ?? false;
+    const order = this.store.readConfig().agents?.order;
+    return Array.isArray(order) && order.includes(agent);
   }
 
   /**
