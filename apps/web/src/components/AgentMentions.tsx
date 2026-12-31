@@ -33,7 +33,7 @@ export function useAgentMentions(field: RefObject<HTMLTextAreaElement | null>, t
 
   function choose(name: string) {
     const input = field.current;
-    if (!input || input.selectionStart !== caret || !mention) {
+    if (!input || input.selectionStart !== caret || input.selectionEnd !== caret || !mention) {
       close();
       return;
     }
@@ -75,7 +75,9 @@ export function useAgentMentions(field: RefObject<HTMLTextAreaElement | null>, t
   function keyDown(event: KeyboardEvent<HTMLTextAreaElement>): boolean {
     if (!mention || event.nativeEvent.isComposing) return false;
     if (event.key === "ArrowDown" && agents.length) menu.current?.querySelector("button")?.focus();
-    else if (event.key === "Enter" && !event.shiftKey && agents[0]) choose(agents[0].name);
+    else if (event.key === "Enter" && !event.shiftKey) {
+      if (agents[0]) choose(agents[0].name);
+    }
     else if (event.key === "Escape") close();
     else return false;
     event.preventDefault();
@@ -110,6 +112,6 @@ export function useAgentMentions(field: RefObject<HTMLTextAreaElement | null>, t
   );
 
   return { button, picker, close, edit, keyDown, closeIfMoved: (input: HTMLTextAreaElement) => {
-    if (mention && input.selectionStart !== caret) close();
+    if (mention && (input.selectionStart !== caret || input.selectionEnd !== caret)) close();
   } };
 }
