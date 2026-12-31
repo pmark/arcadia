@@ -34,6 +34,7 @@ export function placeLabel(place: Place, portfolio: Portfolio | null): string {
   if (place.name === "scheduled") return "scheduled work";
   if (place.name === "voice-menu") return "the voice menu";
   if (place.name === "activity") return "Activity";
+  if (place.name === "sessions") return "Sessions";
   if (place.name === "vision") return place.project ? `${place.project} Vision` : "Portfolio Vision";
   if (place.name === "brief") return "the morning brief";
   if (place.name === "settings") return "the shared settings";

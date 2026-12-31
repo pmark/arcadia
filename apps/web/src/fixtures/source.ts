@@ -71,6 +71,7 @@ import { fixtureBoard } from "./board.ts";
 import { fixturePortfolioVelocity, fixtureVelocity } from "./velocity.ts";
 import { fixtureReleases } from "./releases.ts";
 import { fixtureSiteCounting, fixtureUsage } from "./usage.ts";
+import { fixtureSessions } from "./sessions.ts";
 import { fixtureDirectSessions } from "./directSessions.ts";
 import { FIXTURE_ARTIFACTS, fixtureArtifactDataUrl } from "./artifacts.ts";
 import { FIXTURE_ICONS, fixtureIconDataUrl, type FixtureIcon } from "./icons.ts";
@@ -484,6 +485,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         at: FIXTURE_NOW
       });
     },
+    allSessions: (hours) => Promise.resolve(fixtureSessions(hours)),
     ...fixtureDirectSessions(),
     activity: async (query) => activityHistory([...projects.values()], cards, query, new Date(FIXTURE_NOW), (task) => FIXTURE_AGENTS[task.id] ?? null),
     workPriority: () => Promise.resolve(null),

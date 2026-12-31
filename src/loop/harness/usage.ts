@@ -9,16 +9,34 @@ import type { AttemptUsage } from "../types.js";
 
 const num = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
 
+/** Measured tokens apart: read for the first time (cache writes included), reread from cache, and written. */
+export interface TokenSplit {
+  input: number;
+  cached: number;
+  output: number;
+}
+
+const total = (split: TokenSplit | null): AttemptUsage | null => (split ? { tokens: split.input + split.cached + split.output } : null);
+
+function sum(parts: Iterable<TokenSplit>): TokenSplit {
+  const out = { input: 0, cached: 0, output: 0 };
+  for (const part of parts) {
+    out.input += part.input;
+    out.cached += part.cached;
+    out.output += part.output;
+  }
+  return out;
+}
+
 /**
  * Claude Code transcript lines (JSONL): each assistant message carries its
  * API usage. One message is written once per content block with the same id,
- * so the last line of each id counts. Only messages at or after `sinceMs`
- * count, so a resumed session's earlier attempts are not counted again.
+ * so the last line of each id counts. Only messages from `sinceMs` to
+ * `untilMs` count, so a resumed session's other attempts are not counted again.
  */
-export function claudeTranscriptUsage(texts: string[], sinceMs: number): AttemptUsage | null {
-  const byMessage = new Map<string, number>();
-  let anonymous = 0;
-  let seen = false;
+export function claudeTranscriptSplit(texts: string[], sinceMs: number, untilMs = Infinity): TokenSplit | null {
+  const byMessage = new Map<string, TokenSplit>();
+  const anonymous: TokenSplit[] = [];
   for (const text of texts) {
     for (const line of text.split("\n")) {
       if (!line.includes('"usage"')) continue;
@@ -31,24 +49,23 @@ export function claudeTranscriptUsage(texts: string[], sinceMs: number): Attempt
       const usage = entry.message?.usage;
       if (entry.type !== "assistant" || !usage || typeof usage !== "object") continue;
       const at = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
-      if (!Number.isFinite(at) || at < sinceMs) continue;
-      const tokens = num(usage.input_tokens) + num(usage.cache_creation_input_tokens) + num(usage.cache_read_input_tokens) + num(usage.output_tokens);
-      seen = true;
-      if (typeof entry.message?.id === "string") byMessage.set(entry.message.id, tokens);
-      else anonymous += tokens;
+      if (!Number.isFinite(at) || at < sinceMs || at > untilMs) continue;
+      const split = { input: num(usage.input_tokens) + num(usage.cache_creation_input_tokens), cached: num(usage.cache_read_input_tokens), output: num(usage.output_tokens) };
+      if (typeof entry.message?.id === "string") byMessage.set(entry.message.id, split);
+      else anonymous.push(split);
     }
   }
-  if (!seen) return null;
-  return { tokens: anonymous + [...byMessage.values()].reduce((a, b) => a + b, 0) };
+  return byMessage.size + anonymous.length ? sum([...byMessage.values(), ...anonymous]) : null;
 }
+
+export const claudeTranscriptUsage = (texts: string[], sinceMs: number): AttemptUsage | null => total(claudeTranscriptSplit(texts, sinceMs));
 
 /**
  * Codex `exec --json` event log: each finished turn reports its usage
  * (input_tokens already includes cached input). The log belongs to one run.
  */
-export function codexEventUsage(text: string): AttemptUsage | null {
-  let tokens = 0;
-  let seen = false;
+export function codexEventSplit(text: string): TokenSplit | null {
+  const turns: TokenSplit[] = [];
   for (const line of text.split("\n")) {
     if (!line.includes("turn.completed")) continue;
     let event: { type?: unknown; usage?: Record<string, unknown> };
@@ -58,11 +75,13 @@ export function codexEventUsage(text: string): AttemptUsage | null {
       continue;
     }
     if (event.type !== "turn.completed" || !event.usage || typeof event.usage !== "object") continue;
-    seen = true;
-    tokens += num(event.usage.input_tokens) + num(event.usage.output_tokens);
+    const cached = Math.min(num(event.usage.cached_input_tokens), num(event.usage.input_tokens));
+    turns.push({ input: num(event.usage.input_tokens) - cached, cached, output: num(event.usage.output_tokens) });
   }
-  return seen ? { tokens } : null;
+  return turns.length ? sum(turns) : null;
 }
+
+export const codexEventUsage = (text: string): AttemptUsage | null => total(codexEventSplit(text));
 
 /** A file's text, or "" when it can't be read. */
 export function readText(file: string | null): string {

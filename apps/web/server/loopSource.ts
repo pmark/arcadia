@@ -75,6 +75,8 @@ import {
   type StepRevisionInput,
   type StepPatch,
   type DirectSessionsView,
+  type SessionsHours,
+  type SessionsView,
   type SessionAgent,
   type SessionLink,
   type YourStep,
@@ -319,6 +321,8 @@ export interface LoopSourceOptions {
   };
   /** The Arcadia Way report, made off the event loop (hostReads.ts). Absent: made in place. */
   way?: () => Promise<WayStatus>;
+  /** Every agent session of the last day or week, read off the event loop (sessionReads.ts). Absent: the screen says this host doesn't. */
+  allSessions?: (hours: SessionsHours) => Promise<SessionsView>;
   /** Reads the board's pull requests now (LoopApi.refreshBoard with the host's reader). Present only when refreshing is on. */
   refresh?: () => Promise<unknown>;
   refreshEveryMinutes?: number;
@@ -1295,6 +1299,8 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     milestoneRecap: (slug, since) => api.visionCheckpoints?.milestoneRecap(slug, since) ?? [],
     claimMoment: async (input, context) => api.visionCheckpoints?.claimMoment(input, context ?? { preferred: false, preferredPresent: false })
       ?? { status: "recap-only", win: input.win, reason: "unavailable" },
+
+    ...(opts?.allSessions ? { allSessions: (hours: SessionsHours) => guardAsync(() => opts.allSessions!(hours)) } : {}),
 
     // Sessions in coding agents: each read looks again, so Activity stays current; consent and links are the operator's acts.
     ...(api.directSessions

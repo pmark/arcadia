@@ -1,0 +1,136 @@
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { LoopApi } from "../src/loop/api.js";
+import { appendConversationHandoff } from "../src/loop/sessionHandoffs.js";
+import { SessionsReader } from "../src/loop/sessionsView.js";
+
+const NOW = Date.parse("2026-12-31T18:00:00.000Z");
+const ago = (hours: number) => new Date(NOW - hours * 3_600_000).toISOString();
+const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+let dir: string;
+let state: string;
+let env: NodeJS.ProcessEnv;
+
+const json = (file: string, value: unknown) => {
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify(value));
+};
+const said = (id: string, at: string, usage: Record<string, number>) => JSON.stringify({ type: "assistant", timestamp: at, message: { id, usage } });
+const transcript = (session: string, lines: string[]) => {
+  mkdirSync(path.join(dir, "claude/projects/somewhere"), { recursive: true });
+  writeFileSync(path.join(dir, `claude/projects/somewhere/${session}.jsonl`), `${lines.join("\n")}\n`);
+};
+const run = (id: string, harness: string, log: string, stoppedHoursAgo: number) => {
+  json(path.join(state, "runs", id, "meta.json"), { harness });
+  const file = path.join(state, "runs", id, "out.log");
+  writeFileSync(file, log);
+  utimesSync(file, new Date(ago(stoppedHoursAgo)), new Date(ago(stoppedHoursAgo)));
+};
+const attempt = (id: string, over: Record<string, unknown>) => ({ id, persona: "ellis", workerId: `wrk_${id}`, startedAt: ago(3), endedAt: ago(2), outcome: "done", summary: "Did it.", links: [], sessionId: null, ...over });
+const task = (id: string, attempts: unknown[], over: Record<string, unknown> = {}) => ({ id, planId: "plan_1", title: `Task ${id}`, acceptance: ["ok"], persona: "ellis", status: "done", dependsOn: [], order: 1, attempts, openCardId: null, createdAt: ago(90), updatedAt: ago(1), ...over });
+
+function project(tasks: unknown[]) {
+  new LoopApi(state, env).registerProject({ slug: "a", title: "Project A", repoPath: dir });
+  const file = path.join(state, "projects/a.json");
+  const stored = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+  json(file, { ...stored, plans: [{ id: "plan_1", moduleId: null, title: "The plan", outcome: "x", status: "approved", proposalId: null, priority: 1, approvedAt: ago(90), createdAt: ago(90), updatedAt: ago(90) }], tasks });
+}
+const reader = (budgetMs?: number) => new SessionsReader({ stateDir: state, env, clock: () => new Date(NOW), ...(budgetMs === undefined ? {} : { budgetMs }) });
+
+beforeEach(() => {
+  dir = mkdtempSync(path.join(tmpdir(), "arcadia-sessions-view-"));
+  state = path.join(dir, "loop");
+  env = { HOME: dir, CLAUDE_CONFIG_DIR: path.join(dir, "claude") };
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+it("splits tokens by what was read anew, reread from cache and written, for each agent", () => {
+  transcript(uuid(1), [
+    said("m1", ago(9), { input_tokens: 999, output_tokens: 999 }), // an earlier attempt of the same session
+    said("m2", ago(2.5), { input_tokens: 10, cache_creation_input_tokens: 5, cache_read_input_tokens: 100, output_tokens: 1 }),
+    said("m2", ago(2.5), { input_tokens: 10, cache_creation_input_tokens: 5, cache_read_input_tokens: 100, output_tokens: 7 })
+  ]);
+  run("wrk_c", "claude", "", 2);
+  run("wrk_x", "codex", `${JSON.stringify({ type: "turn.completed", usage: { input_tokens: 50, cached_input_tokens: 40, output_tokens: 3 } })}\n`, 2);
+  run("wrk_n", "claude", "", 2);
+  project([task("t1", [attempt("c", { sessionId: uuid(1) })]), task("t2", [attempt("x", {})]), task("t3", [attempt("n", { sessionId: uuid(9) })])]);
+  const rows = Object.fromEntries(reader().read(24).sessions.map((s) => [s.id, s]));
+  expect(rows["worker:c"]).toMatchObject({ agent: "Claude Code", tokens: { input: 15, cached: 100, output: 7 } });
+  expect(rows["worker:x"]).toMatchObject({ agent: "Codex", tokens: { input: 10, cached: 40, output: 3 } });
+  // No log: unknown, never zero.
+  expect(rows["worker:n"]).not.toHaveProperty("tokens");
+});
+
+it("remembers counts across a restart, and says how many are left when time runs out", () => {
+  transcript(uuid(1), [said("m", ago(2.5), { input_tokens: 4, output_tokens: 2 })]);
+  run("wrk_c", "claude", "", 2);
+  project([task("t1", [attempt("c", { sessionId: uuid(1) })])]);
+  expect(reader(-1).read(24)).toMatchObject({ counting: 1, sessions: [{ id: "worker:c" }] });
+  expect(reader().read(24).counting).toBe(0);
+  rmSync(path.join(dir, "claude"), { recursive: true });
+  expect(reader(-1).read(24)).toMatchObject({ counting: 0, sessions: [{ tokens: { input: 4, cached: 0, output: 2 } }] });
+});
+
+it("ends a run when its log stopped, not when it was read again days later", () => {
+  run("wrk_late", "codex", "", 50);
+  run("wrk_in", "codex", "", 5);
+  project([task("t1", [attempt("late", { startedAt: ago(51), endedAt: ago(1) })]), task("t2", [attempt("in", { startedAt: ago(6), endedAt: ago(1) })])]);
+  const rows = reader().read(24).sessions;
+  expect(rows.map((r) => [r.id, r.endedAt])).toEqual([["worker:in", ago(5)]]);
+  expect(reader().read(168).sessions).toHaveLength(2);
+});
+
+it("shows each handoff with its reason, whether the session carried on or a fresh one took over", () => {
+  project([
+    task("t1", [attempt("1", { outcome: "failed", usageLimited: true, startedAt: ago(9), endedAt: ago(8) }), attempt("2", { resumedFrom: "1", startedAt: ago(7), endedAt: ago(6), outcome: "failed", stalled: true }), attempt("3", { startedAt: ago(5), endedAt: ago(4), recovery: { situation: "stalled", of: "2" } })]),
+    task("t2", [attempt("4", { outcome: "needs-you", startedAt: ago(4), endedAt: ago(3.5) }), attempt("5", { resumedFrom: "4", endedAt: null, outcome: null })], { status: "running" })
+  ]);
+  appendConversationHandoff(path.join(state, "web"), { at: ago(1), project: "a", from: { agent: "Claude Code", session: "s1" }, to: { agent: "Codex", session: "s2" }, why: "unavailable" });
+  const view = reader().read(24);
+  expect(view.handoffs.map((h) => [h.to, h.why, h.fresh])).toEqual([
+    ["conversation:s2", "unavailable", true], ["worker:5", "answered", false], ["worker:3", "stalled", true], ["worker:2", "usage", false]
+  ]);
+  const state3 = Object.fromEntries(view.sessions.map((s) => [s.id, s.state]));
+  expect(state3).toMatchObject({ "worker:1": "settled", "worker:2": "settled", "worker:3": "done", "worker:5": "working" });
+});
+
+it("calls work stuck only when nothing will pick it up", () => {
+  const failed = (id: string, over: Record<string, unknown> = {}) => attempt(id, { outcome: "failed", summary: "Broke.", ...over });
+  project([
+    task("stuck", [failed("1")], { status: "failed" }),
+    task("asked", [failed("2")], { status: "needs-you" }),
+    task("held", [failed("3")], { status: "failed", onHold: { at: ago(1), choice: "leave" } }),
+    task("retrying", [failed("4", { recovering: true })], { status: "failed" }),
+    task("just", [failed("5", { endedAt: ago(0.1) })], { status: "failed" }),
+    task("old", [failed("6", { startedAt: ago(300), endedAt: ago(299) })], { status: "failed" })
+  ]);
+  json(path.join(state, "cards.json"), { schema: 1, batches: [], cards: [{ id: "c1", project: "a", taskId: "asked", kind: "failed", questionKey: "task:asked", title: "What now?", body: "", links: [], options: [{ id: "retry", label: "Retry", consequence: "" }], recommended: null, createdAt: ago(1), batchId: null, answer: null }] });
+  json(path.join(state, "pr-flow.json"), { prs: { "me/a#7": { stage: "needs-fix", headSha: "x", since: ago(2) }, "me/a#8": { stage: "needs-fix", headSha: "x", since: ago(0.1) } } });
+  const view = reader().read(24);
+  expect(view.stuck.map((s) => s.key).sort()).toEqual(["pr:me/a#7", "worker:1", "worker:6"]);
+  expect(view.sessions.find((s) => s.id === "worker:2")?.state).toBe("waiting");
+});
+
+it("counts a pull request as finished when its last review passed and it is no longer open", () => {
+  project([]);
+  const review = (number: number, verdict: string, hours: number) => `${JSON.stringify({ repo: "me/a", number, headSha: "h", verdict, findings: [{}], sessionId: null, startedAt: ago(hours + 0.1), endedAt: ago(hours) })}\n`;
+  mkdirSync(path.join(state, "web"));
+  appendFileSync(path.join(state, "web/reviews.jsonl"), `${review(1, "blocking", 5)}${review(1, "pass", 4)}${review(2, "pass", 4)}${review(2, "blocking", 3)}${review(3, "pass", 2)}not json\n`);
+  json(path.join(state, "pr-flow.json"), { prs: { "me/a#3": { stage: "ready", headSha: "h", since: ago(1) } }, landed: [{ repo: "me/a", number: 1, title: "Add it", project: "a", at: ago(3) }] });
+  const view = reader().read(24);
+  expect(view.finishedPrs).toEqual([{ pr: "me/a#1", project: "a", title: "Add it", at: ago(4) }]);
+  expect(view.sessions.find((s) => s.pr === "me/a#2" && s.state === "changes")).toMatchObject({ project: "a", title: "Pull request #2", summary: "1 finding" });
+});
+
+it("lists each Project's conversation, with only what it used in the chosen time", () => {
+  project([]);
+  transcript(uuid(5), [said("old", ago(70), { input_tokens: 100, output_tokens: 1 }), said("new", ago(1), { input_tokens: 7, output_tokens: 2 })]);
+  json(path.join(state, "web/coordinator-sessions.agent-sdk.json"), { a: { session: uuid(5) } });
+  json(path.join(state, "web/coordinator-sessions.codex.json"), { a: { session: "codex-one" } });
+  const r = reader();
+  expect(r.read(24).sessions).toMatchObject([{ kind: "conversation", state: "open", startedAt: ago(70), endedAt: ago(1), tokens: { input: 7, output: 2 } }]);
+  expect(r.read(168).sessions[0].tokens).toMatchObject({ input: 107, output: 3 });
+  expect(r.read(24).gaps[0]).toContain("1 Project's conversation has no times on record");
+});

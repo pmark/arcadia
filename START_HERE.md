@@ -28,6 +28,11 @@ up when you need it.
   end stays ended while the agent saves its final reply. A new report can
   reopen it immediately, or a file change can reopen it after 15 minutes.
   See [session tracking and privacy](docs/loop.md#sessions-opened-directly-in-coding-agents).
+- **Seeing every agent session.** In Activity, open **Sessions**. The Overview
+  says what needs you, what is stuck, what got done, where the time and tokens
+  went, and which sessions took over from which. The List finds, sorts and
+  groups sessions; the Map draws them by the work they share. There is nothing
+  to manage there. See [every agent session](docs/loop.md#every-agent-session).
 - **Answering a Decision in the Operator app.** In Focus or the project room,
   check what will happen, where, who can see it, and the exact request.
   **Allow once** covers the current request. **Allow for this run** covers

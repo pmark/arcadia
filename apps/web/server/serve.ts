@@ -23,6 +23,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { LoopApi } from "../../../src/loop/api.ts";
 import { createHostReads } from "./hostReads.ts";
+import { createSessionReads } from "./sessionReads.ts";
 import { createReadThread } from "./readThread.ts";
 import { watchStalls } from "./stalls.ts";
 import { ConversationStore, createLoopSource, type LoopApiLike } from "./loopSource.ts";
@@ -349,12 +350,13 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     ? createHostReads({ stateDir: context.stateDir, env: context.env, inPlace: { pendingAsks: livePendingAskReader, way: wayInPlace }, log })
     : null;
   const wayStatus = hostReads?.way ?? wayInPlace;
+  const sessionReads = context ? createSessionReads({ stateDir: context.stateDir, env: context.env, log }) : null;
   const askCards = opts.agentAsks ? createAskCards(opts.agentAsks === true ? { read: hostReads?.pendingAsks ?? livePendingAskReader, settle: liveAskSettler } : opts.agentAsks) : null;
   // The home screen's order, the board, the cards and the portfolio each take hundreds of milliseconds of reading on a long-lived loop,
   // and seconds on a busy Mac. They are read on a thread of their own, so nothing else the app serves waits for them.
   const thread = createReadThread({ api: opts.api, launch: !!launch, sessions, asks: () => askCards?.cards() ?? [], log });
   const reads = thread && { ...thread, cards: async (query: { project?: string; open?: boolean }) => [...await thread.cards(query), ...(askCards?.matching(query) ?? [])] };
-  const source = createLoopSource(askCards ? askCards.api(opts.api) : opts.api, { conversationsDir, threadsFile: threadsFile(join(opts.stateDir, "operators")), launch, start, stop, restart, retry, detect, devServices, startPlan, sessions, resume, notes, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes, newProjects: env[NEW_PROJECT_ENV] !== "0", preparedSteps: env[PREPARED_STEPS_ENV] === "1", visitsFile: visitsPath(join(opts.stateDir, "operators")), assetsDir: opts.assetsDir, reads: reads ?? undefined, way: hostReads?.way });
+  const source = createLoopSource(askCards ? askCards.api(opts.api) : opts.api, { conversationsDir, threadsFile: threadsFile(join(opts.stateDir, "operators")), launch, start, stop, restart, retry, detect, devServices, startPlan, sessions, resume, notes, refresh, refreshEveryMinutes: opts.refresh?.everyMinutes, newProjects: env[NEW_PROJECT_ENV] !== "0", preparedSteps: env[PREPARED_STEPS_ENV] === "1", visitsFile: visitsPath(join(opts.stateDir, "operators")), assetsDir: opts.assetsDir, reads: reads ?? undefined, way: hostReads?.way, allSessions: sessionReads?.read });
   askCards?.source(source);
   if (opts.api.visions && opts.api.visionLedger && opts.api.visionTrace && opts.api.recordVision) {
     Object.assign(source, createVisionSource({
@@ -554,6 +556,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   server.once("close", () => channelUpdate?.stop());
   server.once("close", () => thread?.stop());
   server.once("close", () => hostReads?.stop());
+  server.once("close", () => sessionReads?.stop());
   server.once("close", watchStalls(log));
   closeForRestart = () => {
     server.close();
