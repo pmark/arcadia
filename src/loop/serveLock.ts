@@ -64,6 +64,12 @@ function readHolder(file: string): ServeLockHolder | null {
   }
 }
 
+/** The port the Operator app was last started on for this state, or null. */
+export function operatorPort(stateDir: string): number | null {
+  const port = readHolder(path.join(stateDir, SERVE_LOCK_FILE))?.port;
+  return Number.isInteger(port) && port! > 0 ? port! : null;
+}
+
 function writeAtomic(file: string, holder: ServeLockHolder): void {
   const tmp = `${file}.${holder.pid}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(holder, null, 2)}\n`);

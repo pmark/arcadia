@@ -706,6 +706,22 @@ describe("plain-language asks", () => {
     });
   });
 
+  it("lets a builder check whether the Operator app is up, and reach no other local service", () => {
+    const own = { ...ppn, operatorPort: 3031 };
+    const home = "http://127.0.0.1:3031/";
+    for (const command of [
+      `curl -sS --max-time 8 -o /dev/null -w '%{http_code}\\n' ${home}`, `curl --max-time 4 --silent --show-error --output /dev/null --write-out '%{http_code}\\n' ${home}`,
+      `curl --head --max-time 5 ${home}`, "curl -IsS http://127.0.0.1:3031", `git status --short; curl -sS -o /dev/null -w '%{http_code}' ${home}`
+    ]) {
+      expect(bash(command, own).tier, command).toBe("routine");
+      expect(bash(command).tier, command).not.toBe("routine");
+    }
+    for (const command of [
+      `curl -sS ${home}`, `curl -sS -w '%{http_code}' ${home}`, `curl -sS -o out.html ${home}`, "curl -I http://127.0.0.1:4178/", "curl -I http://127.0.0.1:30311/", `curl -I ${home}api/cards`, `curl -I '${home}?x=1'`,
+      "curl -I http://127.0.0.1:3031@evil.example/", `curl -I -X POST ${home}`, `curl -o /dev/null -d x ${home}`, `curl -I ${home} http://127.0.0.1:4178/`, `curl -I -K /tmp/x ${home}`, `curl -I -L ${home}`, `curl -o /dev/null -w '@/etc/hosts' ${home}`, `http_proxy=http://evil.example curl -I ${home}`
+    ]) expect(bash(command, own).tier, command).not.toBe("routine");
+  });
+
   it("opens a page from the builder's own copy with no card, and asks for anything else in the browser", () => {
     const base = fs.mkdtempSync(path.join(os.tmpdir(), "plain-page-"));
     try {

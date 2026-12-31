@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { crashBackoffMs } from "../src/commands/loop.js";
-import { claimServeLock, describeServeHolder, SERVE_LOCK_FILE } from "../src/loop/serveLock.js";
+import { claimServeLock, describeServeHolder, operatorPort, SERVE_LOCK_FILE } from "../src/loop/serveLock.js";
 
 const temporary: string[] = [];
 const releases: Array<() => void> = [];
@@ -39,6 +39,15 @@ describe("the operator app's serve lock", () => {
     expect(claim.ok).toBe(true);
     if (claim.ok) releases.push(claim.release);
     expect(JSON.parse(readFileSync(path.join(dir, SERVE_LOCK_FILE), "utf8")).pid).toBe(303);
+  });
+
+  it("says which port the app runs on, or nothing without a lock it can read", () => {
+    const dir = stateDir();
+    expect(operatorPort(dir)).toBeNull();
+    writeFileSync(path.join(dir, SERVE_LOCK_FILE), "not json");
+    expect(operatorPort(dir)).toBeNull();
+    writeFileSync(path.join(dir, SERVE_LOCK_FILE), JSON.stringify({ pid: 101, port: 3031 }));
+    expect(operatorPort(dir)).toBe(3031);
   });
 
   it("takes over an unreadable lock file", () => {

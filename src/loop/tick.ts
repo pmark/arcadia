@@ -47,6 +47,7 @@ import { defaultSpendCheck, localDay, loopGate, projectCap, type SpendCheck } fr
 import { queueScheduled, reconcileScheduleQuestions } from "./recurring.js";
 import { nextOccurrence } from "./recurringTime.js";
 import { quietNow } from "./quietNights.js";
+import { operatorPort } from "./serveLock.js";
 import type { CardsFile, LoopStore } from "./store.js";
 import type { CardBatch, DecisionCard, LoopPlan, LoopProject, LoopTask, ModelChoice, TaskAttempt, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
 import type { VisionCheckpoints } from "./visionCheckpoint.js";
@@ -399,7 +400,8 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
       workspace: worktreeFor(deps, workerId),
       shellStartsInWorktree: deps.launcher.shellStartsInWorktree?.(workerId),
       repo: about().context.repo,
-      isolatedBrowser: isolatedBrowserFor(deps, workerId)
+      isolatedBrowser: isolatedBrowserFor(deps, workerId),
+      operatorPort: operatorPort(deps.store.stateDir)
     }, options));
     const { auto } = about();
     // A routine request whose card would quote a pull request description in part is still Arcadia's to approve (describeAsk).
