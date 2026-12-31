@@ -71,6 +71,10 @@ export interface HarnessAdapter {
    * it back with sessionIdOf.
    */
   readonly pinsSessionId: boolean;
+  /** The operator must explicitly enable this harness in Coding agents. */
+  readonly requiresOptIn?: true;
+  /** The model passed to the spend guard and launcher when this harness needs an explicit default. */
+  readonly defaultModel?: string;
   /** The models and efforts it offers (models.ts); absent: it takes no choice and runs on its own default. */
   readonly models?: HarnessModels;
   /** The model and effort the session really ran on, from the agent's own record (null fields: not recorded), or null. */

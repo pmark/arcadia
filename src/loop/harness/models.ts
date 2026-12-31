@@ -103,13 +103,13 @@ export function mergeChoice(own: ModelChoice | undefined, fallback: ModelChoice 
 }
 
 /** The choice made concrete for one agent, or why that agent can't run it. */
-export function resolveChoice(agent: { label: string; models?: HarnessModels }, choice: ModelChoice | undefined): { ok: true; choice: ResolvedChoice } | { ok: false; reason: string } {
+export function resolveChoice(agent: { label: string; models?: HarnessModels; defaultModel?: string }, choice: ModelChoice | undefined): { ok: true; choice: ResolvedChoice } | { ok: false; reason: string } {
   const model = choice?.model?.trim() || null;
   const effort = choice?.effort?.trim().toLowerCase() || null;
-  if (!model && !effort) return { ok: true, choice: { model: null, effort: null } };
+  if (!model && !effort) return { ok: true, choice: { model: agent.defaultModel ?? null, effort: null } };
   const offer = agent.models;
   if (!offer) return { ok: false, reason: `${agent.label} can't be given a model or effort, so it runs on its own default only.` };
-  let concrete: string | null = null;
+  let concrete: string | null = agent.defaultModel ?? null;
   if (model) {
     const size = sizeOf(model);
     if (size) concrete = offer.sizes[size];
