@@ -114,7 +114,7 @@ describe("loop source", () => {
     });
     const source = createLoopSource(loop, { conversationsDir: convDir, countingNetwork: { resolve: async () => ["93.184.216.34"], get } });
     const warning = (page: string) => `meadow.example.com${page} loads Cloudflare's counting tag more than once. Visits to this live page may be counted twice.`;
-    expect(await ROUTES.siteCounting.call(source, {}, new URLSearchParams(), undefined)).toEqual({
+    expect(await ROUTES.siteCounting.call(source)).toEqual({
       products: [{ slug: "meadow", title: "Meadow", counting, warnings: [warning("/two/"), warning("/mixed/")] }]
     });
     expect(get.mock.calls.map(([url]) => url.hostname)).not.toContain("static.cloudflareinsights.com");
