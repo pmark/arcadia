@@ -2,48 +2,41 @@ import type { Persona, PersonaId } from "../contract/operator.ts";
 import type { GlyphSize } from "./StatusGlyph.tsx";
 
 /**
- * Persona identity glyphs, drawn from docs/design/arcadia-agent-insignia-prompts.md
- * ("Eight identity glyphs") as single-colour strokes on a 24-unit grid. Iris has
- * no glyph in that document yet; hers is provisional (the shaping arc).
+ * Persona identity glyphs. Each is a single-colour mark on the same 24-unit
+ * grid, with enough open space to keep its silhouette at the smallest size.
  */
 const GLYPHS: Record<PersonaId, React.ReactNode> = {
-  // The gathering stem: three branches of differing height from one junction.
-  rowan: <path d="M12 21 V13.5 M12 13.5 Q12 9 12 4 M12 13.5 Q7 12 5 6 M12 13.5 Q17 12.5 19 8" />,
-  // The evidence trace: bent path, then a detached point beyond its end.
+  // Confluence: three paths meet at one junction.
+  rowan: <path d="M4 5h2c3 0 4 7 7 7h7M4 12h9M4 19h2c3 0 4-7 7-7" />,
+  // Search sweep: an open lens and a point of interest.
   mira: (
     <>
-      <path d="M3 18 H7 Q10 18 10.5 13 Q11 9 14 9 H16" />
-      <circle cx="20.2" cy="9" r="1.9" fill="currentColor" stroke="none" />
+      <path d="M19 8a7.8 7.8 0 1 0-3.7 11.3" />
+      <circle cx="19.8" cy="15.25" r="2" fill="currentColor" stroke="none" />
     </>
   ),
-  // The fitted joint: two right-angle pieces facing across a stepped channel.
-  ellis: <path d="M4 4 V10 Q4 12 6 12 H10 M20 20 V14 Q20 12 18 12 H14" />,
-  // The opposing premise: two offset inward bends.
-  nadia: <path d="M5 4 L9 9 L5 14 M19 10 L15 15 L19 20" />,
-  // The inspected corner: square with its upper-right corner open, a short inner stroke.
-  sage: (
-    <>
-      <path d="M14 3.5 H6 Q3.5 3.5 3.5 6 V18 Q3.5 20.5 6 20.5 H18 Q20.5 20.5 20.5 18 V10" />
-      <path d="M10 14 L14 10" />
-    </>
-  ),
-  // The comparison bars: two equal bars and a separate short upright.
-  quinn: <path d="M3 8.5 H14 M3 15.5 H14 M19.5 9.5 V14.5" />,
-  // The sampled columns: three capsules, centre tallest, right shortest.
-  vida: <path d="M6 20 V11 M12 20 V4.5 M18 20 V14.5" />,
-  // The clear ribbon: one stroke, crest left of centre, valley right of centre.
-  clara: <path d="M2.5 16 Q6 15 8.5 10 Q10.5 6.5 12.5 11 Q14.5 16 17 13 Q19 10.5 21.5 10" />,
-  // Provisional: the shaping arc, an open curve with a guide point.
+  // Fitted joint: two right-angle pieces facing across a stepped channel.
+  ellis: <path d="M4 5h5v5h6M20 19h-5v-5H9" />,
+  // Counterpoint: opposing strokes.
+  nadia: <path d="M4 5l6 4-6 4M20 11l-6 4 6 4" />,
+  // Inspection corner: an open square and a short interior stroke.
+  sage: <path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M10 14l5-5" />,
+  // Matched measures: two comparisons with the same reference.
+  quinn: <path d="M3.5 8H12m-8.5 8H12m5-8h3.5M17 16h3.5" />,
+  // Vital samples: three uprights of different heights.
+  vida: <path d="M5.5 18v-5M12 18V5.5M18.5 18V9" />,
+  // Clear line: one continuous, flowing stroke.
+  clara: <path d="M3.5 15h3.25c4.75 0 3.75-6 7.25-6 2.25 0 2.25 2 4.5 2h2" />,
+  // Aperture: an eye with a central focal point.
   iris: (
     <>
-      <path d="M4 19 Q4 6 17 5" />
-      <path d="M9 19 Q9 11 17 10.5" />
-      <circle cx="19.5" cy="17.5" r="1.9" fill="currentColor" stroke="none" />
+      <path d="M3 12Q12 2.75 21 12Q12 21.25 3 12Z" />
+      <circle cx="12" cy="12" r="2.05" fill="currentColor" stroke="none" />
     </>
   )
 };
 
-export function Insignia({ persona, size = "lg", plate = false, people }: { persona: PersonaId; size?: GlyphSize; plate?: boolean; people?: Persona[] }) {
+export function Insignia({ persona, size = "lg", plate = false, people, decorative = false }: { persona: PersonaId; size?: GlyphSize; plate?: boolean; people?: Persona[]; decorative?: boolean }) {
   const p = people?.find((x) => x.id === persona);
   const name = p ? `${p.name}, ${p.title}` : persona[0].toUpperCase() + persona.slice(1);
   const svg = (
@@ -55,10 +48,11 @@ export function Insignia({ persona, size = "lg", plate = false, people }: { pers
       strokeWidth="2.6"
       strokeLinecap="round"
       strokeLinejoin="round"
-      role="img"
-      aria-label={name}
+      role={decorative ? undefined : "img"}
+      aria-label={decorative ? undefined : name}
+      aria-hidden={decorative || undefined}
     >
-      <title>{name}</title>
+      {!decorative && <title>{name}</title>}
       {GLYPHS[persona]}
     </svg>
   );
