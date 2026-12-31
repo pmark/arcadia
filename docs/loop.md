@@ -478,7 +478,7 @@ Activity (`#/activity`, section "In coding agents") also shows sessions the oper
 
 ## Every agent session
 
-Sessions (`#/sessions`, `#/sessions/list`, `#/sessions/map`; from Activity) shows every agent session of the last 24 hours or 7 days: workers, code reviews, each Project's conversation, and the sessions watched above (`src/loop/sessionsView.ts`; route `GET /sessions/all?hours=24|168`). It only reads: the operator never manages a session, so nothing there starts, stops or hands off one.
+Sessions (`#/sessions`, `#/sessions/list`, `#/sessions/map`; from Activity) shows every agent session of the last 24 hours or 7 days: workers, code reviews, each Project's conversation, and the sessions watched above (`src/loop/sessionsView.ts`; route `GET /sessions/all?hours=24|168`). The operator never manages a session, so nothing there starts, stops or hands off one. Like Activity, it looks for the sessions of agents the operator lets Arcadia watch.
 
 - **Read apart.** The app reads it on a thread of its own (`apps/web/server/sessionReads.ts`), so nothing else waits for it. With that thread lost, the screen says so.
 - **Tokens** are split into new input (cache writes included), input reread from cache, and output, from the agent's own log: Claude Code's transcript and its subagents', Codex's `turn.completed` events for a worker and its rollout's `token_count` events for a conversation. Only counts and times are taken, never words. A log with no count is unknown, never zero. Ended sessions are counted once and kept in `<stateDir>/web/session-tokens.json`; the first read of a busy week counts for a few seconds at a time and says how many are left.

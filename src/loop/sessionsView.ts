@@ -5,8 +5,9 @@
  *
  * It reads thousands of files on a long-lived host, so the app runs it on a
  * thread of its own (apps/web/server/sessionReads.ts). From the agents' own
- * logs it takes token counts and times, never words. It writes one file, the
- * counts of sessions that have ended, so a restart need not count them again.
+ * logs it takes token counts and times, never words. It writes the
+ * counts of sessions that have ended, so a restart need not count them again,
+ * and what a look for watched sessions finds (sessions.json).
  * What was never recorded stays absent; nothing is guessed or drawn as zero.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -98,7 +99,7 @@ export interface SessionsView {
   finishedTasks: { project: string; taskId: string; title: string; at: string }[];
   /** Permission questions workers asked, and who closed each. */
   permits: { project: string; at: string; by: "operator" | "arcadia" | null; allowed: boolean; what: string | null }[];
-  /** Ended sessions whose tokens are still being counted. */
+  /** Sessions whose tokens are still to be counted. */
   counting: number;
   /** Plain sentences: what this can't see. */
   gaps: string[];
@@ -223,8 +224,14 @@ export class SessionsReader {
     this.known = projects;
     // Looks again only for agents the operator lets Arcadia watch, as Activity does.
     const watched = this.direct.read().watch;
-    if (SESSION_AGENTS.some((agent) => watched[agent] === "on")) this.direct.refresh({ maxAgeMs: 15_000 });
-    const direct = this.direct.view(undefined, hours);
+    if (SESSION_AGENTS.some((agent) => watched[agent] === "on")) {
+      try {
+        this.direct.refresh({ maxAgeMs: 15_000 });
+      } catch {
+        gaps.push("Watched sessions couldn't be looked for just now, so newer ones may be missing.");
+      }
+    }
+    const direct = this.direct.view(this.direct.lastSupport, hours);
     for (const s of direct.sessions) {
       if (known.has(s.sessionId)) continue;
       const project = projects.find((p) => p.slug === s.project);
@@ -281,7 +288,7 @@ export class SessionsReader {
     const askedOperator = ctx.cards.some((c) => c.project === project.slug && c.taskId === task.id && !c.answer && (c.options.length > 0 || c.kind === "fix-it"));
     for (const [i, a] of attempts.entries()) {
       const facts = this.run(a);
-      const stopped = this.endOf(a, facts);
+      const stopped = this.endOf(a, facts, attempts.slice(i + 1).some((b) => !!a.sessionId && b.sessionId === a.sessionId));
       const isLast = i === attempts.length - 1;
       const state: SessionRowState = !stopped ? "working"
         : a.outcome === "done" ? "done"
@@ -307,7 +314,7 @@ export class SessionsReader {
       if (!before || before.outcome === "done") continue;
       const beforeAgent = this.run(before).harness;
       handoffs.push({
-        key: id, at: a.startedAt, project: project.slug, title: task.title, why: handoffWhy(before, a), from: `worker:${before.id}`, to: id,
+        key: id, at: a.startedAt, project: project.slug, title: task.title, why: handoffWhy(before, a, attempts[i - 1] === before), from: `worker:${before.id}`, to: id,
         agents: [AGENT_NAMES[beforeAgent ?? ""] ?? beforeAgent, agent ?? null], fresh: !a.resumedFrom, taskId: task.id
       });
     }
@@ -316,14 +323,14 @@ export class SessionsReader {
   /**
    * When an attempt really ended. One read again long after it stopped was given that later time; its logs know
    * better. Claude Code writes its run log only with its last answer, so its transcript counts too, and with
-   * neither the recorded end stands.
+   * neither the recorded end stands. A transcript a later attempt went on writing says nothing about this one.
    */
-  private endOf(a: TaskAttempt, facts: { harness: string | null; stopped: number | null }): string | null {
+  private endOf(a: TaskAttempt, facts: { harness: string | null; stopped: number | null }, resumedLater: boolean): string | null {
     if (!a.endedAt) return null;
     const end = Date.parse(a.endedAt);
     if (facts.stopped !== null && end - facts.stopped <= REREAD_MS) return a.endedAt;
     let last = facts.stopped ?? 0;
-    const transcript = a.sessionId ? this.transcript(a.sessionId) : null;
+    const transcript = a.sessionId && !resumedLater ? this.transcript(a.sessionId) : null;
     if (transcript) {
       try {
         last = Math.max(last, statSync(transcript).mtimeMs);
@@ -438,7 +445,7 @@ export class SessionsReader {
     return this.index.files.get(session) ?? null;
   }
 
-  /** Fills in tokens, newest first, within the budget; the number of ended sessions left for the next read. */
+  /** Fills in tokens, newest first, within the budget; the number of sessions left for the next read. */
   private count(shown: SessionRow[], all: SessionRow[], logs: Map<string, WorkerLog>, from: number, now: number): number {
     const deadline = Date.now() + this.budgetMs;
     let left = 0;
@@ -451,11 +458,11 @@ export class SessionsReader {
       let tokens = live ? (known && now - known.at < RUNNING_COUNT_MS ? known.tokens : undefined) : this.counted.get(key);
       if (tokens === undefined) {
         if (Date.now() > deadline) {
-          if (live) tokens = known?.tokens ?? null;
-          else {
+          if (!known) {
             left += 1;
             continue;
           }
+          tokens = known.tokens;
         } else {
           tokens = this.tokensOf(row, logs.get(row.id) ?? null, live && row.kind !== "worker" ? from : Date.parse(row.startedAt) - 1_000, live ? Infinity : Math.min(Date.parse(row.endedAt!) + LATE_MS, logs.get(row.id)?.until ?? Infinity));
           if (live) this.running.set(key, { at: now, tokens });
@@ -534,8 +541,9 @@ function logText(file: string): string {
 /** The pull request a fix task was started for (prFlow.ts), if it is one. */
 const fixedPr = (task: LoopTask): string | undefined => /^pr-flow:(.+?)@/.exec(task.sourceId ?? "")?.[1];
 
-function handoffWhy(before: TaskAttempt, after: TaskAttempt): HandoffWhy {
-  if (after.recovery) return after.recovery.situation;
+/** `next`: nothing was tried between the two, so the reason recorded for `after` is about `before`. */
+function handoffWhy(before: TaskAttempt, after: TaskAttempt, next: boolean): HandoffWhy {
+  if (after.recovery && next) return after.recovery.situation;
   if (before.usageLimited) return "usage";
   if (after.afterStall || before.stalled) return "stalled";
   if (before.outcome === "needs-you") return "answered";

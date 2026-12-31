@@ -187,3 +187,16 @@ it("lists watched sessions for the whole period, and counts every kind of yes as
   expect(week.sessions).toMatchObject([{ kind: "direct", title: "Look around", state: "done" }]);
   expect(week.permits.map((p) => p.allowed)).toEqual([true, true, true, false]);
 });
+
+it("doesn't let a session picked up again later move the end of the run before it, nor blame it for a try that never started", () => {
+  run("wrk_1", "claude", "x", 20);
+  transcript(uuid(1), [said("m", ago(20.5), { input_tokens: 9, output_tokens: 1 }), said("n", ago(1), { input_tokens: 5, output_tokens: 1 })]);
+  project([task("t1", [
+    attempt("1", { sessionId: uuid(1), startedAt: ago(21), endedAt: ago(5), outcome: "failed" }),
+    attempt("2", { workerId: null, startedAt: ago(4.5), endedAt: ago(4.5), outcome: "failed" }),
+    attempt("3", { sessionId: uuid(1), resumedFrom: "1", recovery: { situation: "no-start", of: "2" } })
+  ])]);
+  const view = reader().read(24);
+  expect(view.sessions.find((s) => s.id === "worker:1")).toMatchObject({ endedAt: ago(20), tokens: { input: 9 } });
+  expect(view.handoffs).toMatchObject([{ from: "worker:1", to: "worker:3", why: "resumed" }]);
+});

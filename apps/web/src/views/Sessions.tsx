@@ -371,7 +371,7 @@ function Details({ row, ctx, from }: { row: SessionRow; ctx: Ctx; from: number }
     <div className="stack t-small sessions-facts">
       <p>{facts.join(", ")}.</p>
       {row.summary && <p>{withNames(row.summary)}</p>}
-      <p>{row.tokens ? `${tokenWords(row.tokens.input)} new input, ${tokenWords(row.tokens.cached)} reread from cache, ${tokenWords(row.tokens.output)} output tokens${row.kind === "conversation" && Date.parse(row.startedAt) < from ? " in this time" : ""}.` : view.counting && row.endedAt ? "Its tokens are being counted." : "No token count was found for it."}</p>
+      <p>{row.tokens ? `${tokenWords(row.tokens.input)} new input, ${tokenWords(row.tokens.cached)} reread from cache, ${tokenWords(row.tokens.output)} output tokens${row.kind === "conversation" && Date.parse(row.startedAt) < from ? " in this time" : ""}.` : view.counting ? "Its tokens are being counted." : "No token count was found for it."}</p>
       {handoff && <p>{handoffWords(handoff)}</p>}
       {together > 1 && <p>{count(together, "session")} worked on {row.work!.title}.</p>}
       {(row.pr || (row.taskId && row.project)) && (
@@ -462,7 +462,7 @@ function Dot({ node: n, row, dim }: { node: MapNode; row?: SessionRow; dim: bool
 
 /** What the numbers leave out, folded: read once, then known. */
 function Coverage({ view }: { view: SessionsView }) {
-  const uncounted = view.sessions.filter((s) => !s.tokens).length - view.counting;
+  const uncounted = view.sessions.filter((s) => !s.tokens && s.state !== "working").length - view.counting;
   const untracked = view.projects.length - view.tracked.length;
   return (
     <details className="panel activity-earlier">
