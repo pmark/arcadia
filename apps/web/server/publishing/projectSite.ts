@@ -451,6 +451,28 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
     ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf", ".mp3": "audio/mpeg", ".mp4": "video/mp4", ".webm": "video/webm", ".wasm": "application/wasm"
   };
 
+  /**
+   * In an opaque origin the browser refuses localStorage, and a site may then leave out what needs it (the arcade's
+   * player button). A page of the preview gets one of its own, before its first script, that lasts while it is open.
+   */
+  const STORAGE = `<script>(() => {
+  class PreviewStorage {
+    get length() { return Object.keys(this).length; }
+    key(i) { return Object.keys(this)[i] ?? null; }
+    getItem(k) { return Object.hasOwn(this, k) ? this[k] : null; }
+    setItem(k, v) { this[k] = String(v); }
+    removeItem(k) { delete this[k]; }
+    clear() { for (const k of Object.keys(this)) delete this[k]; }
+  }
+  for (const name of ["localStorage", "sessionStorage"])
+    try { window[name]; } catch { Object.defineProperty(window, name, { value: new PreviewStorage(), configurable: true }); }
+})();</script>`;
+  const withStorage = (html: string) => {
+    const start = /<head(?:\s[^>]*)?>/i.exec(html) ?? /<html(?:\s[^>]*)?>/i.exec(html) ?? /^\s*<!doctype[^>]*>/i.exec(html);
+    const at = start ? start.index + start[0].length : 0;
+    return html.slice(0, at) + STORAGE + html.slice(at);
+  };
+
   /** Root-relative links in a page or style sheet point into the preview, so the build shows as it will at its address. */
   const rebase = (body: string, base: string, type: string) => type.startsWith("text/html")
     ? body.replace(/(\s(?:href|src|action|poster)\s*=\s*["'])\/(?!\/)/gi, `$1${base}`).replace(/(url\(\s*["']?)\/(?!\/)/gi, `$1${base}`)
@@ -499,11 +521,12 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
       const type = TYPES[extname(real).toLowerCase()] ?? "application/octet-stream";
       const bytes = readFileSync(real);
       // The tag Preview added stays out of the preview itself, so looking at a preview is never counted as a visit.
-      const page = (text: string) => (type.startsWith("text/html") ? text.replace(ADDED_TAG, "<!-- Cloudflare's counting tag: in the published page, left out of the preview -->") : text);
-      return send(200, type.startsWith("text/html") || type.startsWith("text/css") ? rebase(page(bytes.toString("utf8")), base, type) : bytes, type);
+      const page = (text: string) => text.replace(ADDED_TAG, "<!-- Cloudflare's counting tag: in the published page, left out of the preview -->");
+      if (type.startsWith("text/html")) return send(200, withStorage(rebase(page(bytes.toString("utf8")), base, type)), type);
+      return send(200, type.startsWith("text/css") ? rebase(bytes.toString("utf8"), base, type) : bytes, type);
     } catch {
       const missing = join(outDir, "404.html");
-      return existsSync(missing) ? send(404, rebase(readFileSync(missing, "utf8"), base, "text/html"), TYPES[".html"]) : send(404, "There's no such page in this preview.");
+      return existsSync(missing) ? send(404, withStorage(rebase(readFileSync(missing, "utf8"), base, "text/html")), TYPES[".html"]) : send(404, "There's no such page in this preview.");
     }
   }
 
