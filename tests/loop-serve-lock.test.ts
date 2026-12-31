@@ -46,8 +46,13 @@ describe("the operator app's serve lock", () => {
     expect(operatorPort(dir)).toBeNull();
     writeFileSync(path.join(dir, SERVE_LOCK_FILE), "not json");
     expect(operatorPort(dir)).toBeNull();
-    writeFileSync(path.join(dir, SERVE_LOCK_FILE), JSON.stringify({ pid: 101, port: 3031 }));
+    writeFileSync(path.join(dir, SERVE_LOCK_FILE), JSON.stringify({ pid: process.pid, port: 3031 }));
     expect(operatorPort(dir)).toBe(3031);
+    // The app has gone: another program may answer on its port.
+    writeFileSync(path.join(dir, SERVE_LOCK_FILE), JSON.stringify({ pid: 999_999_999, port: 3031 }));
+    expect(operatorPort(dir)).toBeNull();
+    writeFileSync(path.join(dir, SERVE_LOCK_FILE), JSON.stringify({ pid: process.pid, port: 70_000 }));
+    expect(operatorPort(dir)).toBeNull();
   });
 
   it("takes over an unreadable lock file", () => {

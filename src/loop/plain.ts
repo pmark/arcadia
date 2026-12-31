@@ -565,15 +565,18 @@ const ISSUE_LABEL = /^[\w][\w .:-]{0,49}$/;
 
 /** Codex's GitHub app filing a new issue: a title, a body and labels, on the project's own repository. Naming people (assignees) asks. */
 function issueToolRow(input: Record<string, unknown>, context: PlainContext): PlainAsk {
+  // Workers also call the repository "repo_full_name". One name or the other: two could disagree.
+  const repoKeys = ["repository_full_name", "repo_full_name"].filter((key) => Object.hasOwn(input, key));
   const allowed: Record<string, (value: unknown) => boolean> = {
     repository_full_name: (value) => typeof value === "string",
+    repo_full_name: (value) => typeof value === "string",
     title: ISSUE_TITLE,
     body: ISSUE_BODY,
     labels: (value) => Array.isArray(value) && value.every((label) => typeof label === "string" && ISSUE_LABEL.test(label))
   };
   const keys = Object.keys(input);
-  if (!keys.includes("repository_full_name") || !keys.includes("title") || !keys.every((key) => Object.hasOwn(allowed, key) && allowed[key](input[key]))) return unknown();
-  if (!context.repo || ghRepoName(String(input.repository_full_name)) !== context.repo.toLowerCase()) return unknown();
+  if (repoKeys.length !== 1 || !keys.includes("title") || !keys.every((key) => Object.hasOwn(allowed, key) && allowed[key](input[key]))) return unknown();
+  if (!context.repo || ghRepoName(String(input[repoKeys[0]])) !== context.repo.toLowerCase()) return unknown();
   return newIssueRow(context);
 }
 
@@ -795,7 +798,9 @@ const PWD_PROGRAMS = new Set(["pwd", "/bin/pwd"]);
 
 function bashRow(command: string, context: PlainContext, directory?: string): PlainAsk {
   // The shell fills in "tests/loop*" from the folder it stands in, so only a shell known to start at the top of its own copy is read.
-  const read = readCommand(command, context.workspace && context.shellStartsInWorktree === true && directory === undefined ? path.resolve(context.workspace) : null);
+  // Codex names that same folder with every command.
+  const root = context.workspace ? path.resolve(context.workspace) : null;
+  const read = readCommand(command, root !== null && context.shellStartsInWorktree === true && (directory === undefined || directory === root) ? root : null);
   if (!read?.pieces?.length) return unknown();
   const { pieces } = read;
   const [program, ...args] = pieces[0];
@@ -1567,6 +1572,7 @@ function classify(raw: string[], where: Where): Piece {
   if (program === "cd") return cdPiece(args, where);
   // Every word of it is known, the thrown-away output (/dev/null) included.
   if (program === "curl" && operatorUp(args, where)) return { kind: "look", routine: true };
+  if (program === "arcadia" && keepsPictures(args, where)) return { kind: "files", routine: true };
   const piece = classifyProgram(program, args, where);
   // Anything that would pass as harmless names only files inside its own copy: a config, a plugin or an output elsewhere runs or writes there.
   if (GRAVITY.indexOf(piece.kind) < GRAVITY.indexOf("message")) {
@@ -1580,6 +1586,8 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   if (name === "arcadia" && arcadiaRead(args, where)) return { kind: "look", routine: true };
   // The agent's own list of options: it starts no agent.
   if ((name === "claude" || name === "codex") && args.length === 1 && args[0] === "--help") return { kind: "look", routine: true };
+  // Which version of an agent is installed: that starts none either.
+  if ((name === "claude" || name === "codex" || name === "opencode") && args.length === 1 && args[0] === "--version") return { kind: "look", routine: true };
   if (RULES_PROGRAMS.has(name)) return { kind: "rules" };
   // printenv with names prints only those settings. Only names known to hold no secret pass (a database or webhook address can carry one); printing them all still asks.
   if (name === "printenv" && args.length > 0 && args.every(namedSetting)) return { kind: "look", routine: true };
@@ -1591,6 +1599,7 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   if (name === "test" && args.length === 2 && /^-[defsx]$/.test(args[0]) && !secretFile(args[1]) && (insideWord(args[1]) && ownPath(args[1], where) || scratchPlace(args[1], where))) return { kind: "look", routine: true };
   // Which programs run, by name only: a full command line (args, command, or -f) can carry a key.
   if (name === "ps" && args.length === 2 && args[0] === "-axo" && /^((pid|ppid|state|stat|etime|time|%cpu|%mem|pcpu|pmem|comm)(,(?!$)|$)){1,9}$/.test(args[1])) return { kind: "look", routine: true };
+  if (name === "ps" && args.length === 4 && args[0] === "-o" && /^(pid|ppid|pgid|state|stat|etime|time|comm)=?$/.test(args[1]) && args[2] === "-p" && /^\d{1,9}$/.test(args[3])) return { kind: "look", routine: true };
   // How long the computer has been on, and how busy it is.
   if (name === "uptime" && args.length === 0) return { kind: "look", routine: true };
   if (name === "arcadia-app" && args.length === 1 && args[0] === "status") return { kind: "look", routine: true };
@@ -1607,7 +1616,7 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   // Which local models are installed: "ollama run", "pull" and "rm" still ask.
   if (name === "ollama" && args.length === 1 && (args[0] === "list" || args[0] === "ps")) return { kind: "look", routine: true };
   if (name === "mktemp") return mktempPiece(args, where);
-  if (["node", "npm", "pnpm", "yarn", "bun", "python3", "git", "gh", "codex", "claude"].includes(name) && args.length === 1 && (args[0] === "--version" || args[0] === "-v" || args[0] === "-V")) return { kind: "look", routine: true };
+  if (["node", "npm", "pnpm", "yarn", "bun", "python3", "git", "gh"].includes(name) && args.length === 1 && (args[0] === "--version" || args[0] === "-v" || args[0] === "-V")) return { kind: "look", routine: true };
   if (name === "tar") return tarPiece(args, where);
   if (name === "rm" || name === "rmdir" || name === "unlink" || name === "shred") {
     const targets = args.filter((arg) => !arg.startsWith("-"));
@@ -1815,6 +1824,33 @@ function rgPiece(args: string[], where: Where): Piece {
   return routineRead(files, where);
 }
 
+/** The words without "--project <its own Project>", or null when they name another Project. */
+function withoutOwnProject(args: string[], where: Where): string[] | null {
+  const at = args.indexOf("--project");
+  if (at === -1) return args;
+  const named = args[at + 1];
+  if (!named || (named !== where.slug && named !== where.recordSlug)) return null;
+  return [...args.slice(0, at), ...args.slice(at + 2)];
+}
+
+/**
+ * "arcadia asset add design/x shot.png": keeps copies of pictures the builder made beside its own Project's others, as
+ * design work is told to. Without --replace the command refuses a name that is taken, so nothing is written over.
+ */
+function keepsPictures(args: string[], where: Where): boolean {
+  if (args[0] !== "asset" || args[1] !== "add" || !where.slug || !where.root || !where.confirmedCwd) return false;
+  const words = withoutOwnProject(args.slice(2), where)?.filter((arg) => arg !== "--json");
+  if (!words || words.length < 2 || words.some((word) => word.startsWith("-"))) return false;
+  const [folder, ...files] = words;
+  if (!/^[A-Za-z0-9][\w-]*(\/[A-Za-z0-9][\w-]*)*$/.test(folder)) return false;
+  return files.every((file) => {
+    if (!/\.(png|jpe?g|webp|gif)$/i.test(file) || secretFile(file)) return false;
+    if (scratchPlace(file, where)) return plainFile(file);
+    const places = ownPath(file, where) ? resolveAll(file, where) : null;
+    return places !== null && places.length > 0 && places.every((place) => plainFile(path.join(where.root!, place)));
+  });
+}
+
 /**
  * The two Arcadia commands every session is told to run before it edits, in exactly those forms, searching only its own
  * Project's lessons. They change no Project record; the CLI only logs that they ran. No other arcadia command, flag or workspace: those change Arcadia's records.
@@ -1867,7 +1903,9 @@ function arcadiaRead(args: string[], where: Where): boolean {
   }
   // Where a picture its own Project keeps is stored, or which ones there are: "asset add" copies files in, so it still asks.
   if (args[0] === "asset" && (args[1] === "path" || args[1] === "list")) {
-    const [name, ...rest] = args.slice(2).filter((arg) => arg !== "--json");
+    const own = args[1] === "list" ? withoutOwnProject(args.slice(2), where) : args.slice(2);
+    if (own === null) return false;
+    const [name, ...rest] = own.filter((arg) => arg !== "--json");
     if (rest.length > 0 || (name ?? "").includes("..")) return false;
     if (args[1] === "list") return name === undefined || /^[\w][\w./-]{0,200}$/.test(name);
     return Boolean(where.slug) && (name ?? "").startsWith(`asset:${where.slug}/`) && /^asset:[\w./-]{1,300}$/.test(name);

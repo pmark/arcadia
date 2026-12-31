@@ -273,6 +273,25 @@ describe("the loop and a worker's questions", () => {
     expect(card.questionKey.startsWith("permit:")).toBe(true);
   });
 
+  it("turns down a request too long to show at once: its card could only have said no", async () => {
+    const asks = path.join(tempDir(), "asks");
+    mkdirSync(asks);
+    const api = new LoopApi(tempDir(), {}, () => new Date("2026-12-12T08:00:00Z"));
+    api.registerProject({ slug: "ppn", title: "Private Practice Now", repoPath: tempDir(), settings: { maxStartsPerDay: 10 } });
+    const { task } = api.addQuickTask("ppn", "Turn the logs back on -- Logs show in the dashboard");
+    const deps = { launcher: new AskingLauncher(asks), provider: "claude", spendCheck: () => ({ ok: true as const }) };
+    await api.launchTask("ppn", task.id, deps);
+    const long = `cat >> notes.test.ts <<'EOF'\n${"git push origin main\n".repeat(200)}EOF`;
+    for (const id of ["ask_a", "ask_b"]) {
+      ask(asks, id, long);
+      await api.pollWorkers(deps);
+      const answer = readAsks(asks).find((item) => item.id === id)?.answer;
+      expect(answer).toMatchObject({ behavior: "deny", by: "auto" });
+      expect(answer?.message).toMatch(/too long to show in full.*file-editing tools/s);
+    }
+    expect(api.listCards({ project: "ppn" }).filter((item) => item.kind === "needs-you")).toHaveLength(0);
+  });
+
   it("keeps a waiting request, its card and its worker across an app restart, and an answer from before or after it still arrives", async () => {
     const state = tempDir();
     const asks = path.join(tempDir(), "asks");
@@ -606,7 +625,7 @@ describe("the loop and a worker's questions", () => {
     const asks = path.join(tempDir(), "asks");
     mkdirSync(asks);
     const state = tempDir();
-    writeFileSync(path.join(state, "serve.lock.json"), JSON.stringify({ pid: 101, port: 3055 }));
+    writeFileSync(path.join(state, "serve.lock.json"), JSON.stringify({ pid: process.pid, port: 3055 }));
     const api = new LoopApi(state, {}, () => new Date());
     api.registerProject({ slug: "ppn", title: "Private Practice Now", repoPath: tempDir(), settings: {} });
     const { task } = api.addQuickTask("ppn", "Tidy the docs -- They read well");
