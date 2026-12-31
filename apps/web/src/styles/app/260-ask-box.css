@@ -2,6 +2,61 @@
 .ask-box {
   gap: var(--space-gap-related);
 }
+.ask-composer {
+  position: relative;
+}
+.ask-composer textarea {
+  min-inline-size: 0;
+}
+.ask-mention-button {
+  min-inline-size: var(--size-target-min);
+  padding-inline: var(--space-gap-tight);
+  justify-content: center;
+}
+.ask-mention-picker {
+  position: absolute;
+  z-index: var(--elevation-overlay-z);
+  inset-inline: 0;
+  inset-block-end: calc(100% + var(--space-gap-tight));
+  max-block-size: min(50dvh, calc(7 * var(--size-target-min)));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-gap-tight);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-control);
+  background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
+  box-shadow: var(--elevation-overlay-shadow);
+  color: var(--color-ink-primary);
+}
+.ask-mention-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(3 * var(--size-target-min))), 1fr));
+  gap: var(--space-gap-tight);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ask-mention-choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  justify-content: start;
+  inline-size: 100%;
+  padding-inline: var(--space-gap-tight);
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ask-mention-choice strong, .ask-mention-choice .t-small {
+  display: block;
+}
+.ask-mention-empty {
+  margin: var(--space-gap-tight);
+}
+@media (max-width: 700px) {
+  .ask-composer:has(.ask-mention-button) {
+    gap: var(--space-gap-tight);
+  }
+}
 /* No connection (components/OfflineBar.tsx). */
 .offline-bar {
   margin: 0 0 var(--space-gap-related);
