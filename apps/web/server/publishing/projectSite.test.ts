@@ -13,7 +13,7 @@ import { PROJECT_SITE_PATH } from "../../src/contract/projectSite.ts";
 import { operatorAppHandler } from "../host.ts";
 import { readReleaseRecord } from "../../../../src/loop/releases.ts";
 import { readSitePublish, readSiteSettings } from "../../../../src/loop/sitePublish.ts";
-import { BEACON_SRC, tagFor } from "../../../../src/loop/siteCounting.ts";
+import { BEACON_SRC, loadsBeacon, tagFor } from "../../../../src/loop/siteCounting.ts";
 import type { CountingChoice, UsageSource } from "../../../../src/loop/productUsage.ts";
 import type { FetchOptions } from "../publicFetch.ts";
 import { createProjectSites, guessSite, type ProjectSitesOptions } from "./projectSite.ts";
@@ -409,6 +409,21 @@ function reportConfig(sites: unknown[] = [{ key: "martianrover", name: "martianr
 const COUNTED = (over: Record<string, unknown> = {}) => ({
   build: "", out: "site", address: "https://rover.example.com/", worker: "rover-site", must: [],
   counting: { choice: "counted" as const, token: TOKEN, siteTag: ROVER_TAG, hosts: ["rover.example.com"], skip: ["games"], ...over }
+});
+
+describe("finding the Cloudflare beacon in site scripts", () => {
+  it.each([
+    ["a var initializer", `var url = "${BEACON_SRC}"; tag.src = url;`],
+    ["a let initializer", `let url = "${BEACON_SRC}"; tag.setAttribute("src", url);`],
+    ["concatenation", 'const host = "https://static.cloudflareinsights.com"; tag.src = host + "/beacon.min.js";'],
+    ["template interpolation", 'const host = "static.cloudflareinsights.com"; const url = `https://${host}/beacon.min.js`; tag.src = url;']
+  ])("recognizes %s", (_name, script) => {
+    expect(loadsBeacon(script)).toBe(true);
+  });
+
+  it("ignores a beacon URL in a comment, example string or unused initializer", () => {
+    expect(loadsBeacon(`/* tag.src = "${BEACON_SRC}"; */ const example = 'tag.src = "${BEACON_SRC}"'; const unused = "${BEACON_SRC}"; tag.src = "/icon.svg";`)).toBe(false);
+  });
 });
 
 describe("counting a new site from its first Publish", () => {

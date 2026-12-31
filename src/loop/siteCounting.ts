@@ -72,27 +72,58 @@ export const countedPages = (files: string[], skip?: string[]) => files.filter((
 
 /** The usual loader used by the analytics package, including minified and inline copies. */
 export function loadsBeacon(script: string): boolean {
-  const quoted = /"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|`(?:[^`\\]|\\[\s\S])*`/.source;
+  const literal = /"(?:[^"\\\r\n]|\\[\s\S])*"|'(?:[^'\\\r\n]|\\[\s\S])*'/.source;
+  const template = /`(?:[^`\\]|\\[\s\S])*`/.source;
+  const quoted = `${literal}|${template}`;
   const name = /[$a-zA-Z_][\w$]*/.source;
   const assign = /\.src\s*=\s*|\.setAttribute\(\s*["']src["']\s*,\s*/.source;
   const comment = /\/\/[^\r\n]*|\/\*[\s\S]*?(?:\*\/|$)/.source;
-  // Match source assignments and simple constants before consuming other strings and comments.
-  const tokens = new RegExp(`${comment}|\\bconst\\s+(${name})\\s*=\\s*(${quoted})|(?:${assign})(${quoted}|${name})|${quoted}`, "g");
-  const beaconNames = new Set<string>();
-  const sourceNames = new Set<string>();
-  const beaconLiteral = (value: string) => {
-    if (!/^["'`](?:https:)?\/\//i.test(value)) return false;
-    const url = URL.parse(value.slice(1, -1), BEACON_SRC);
+  const term = `${quoted}|${name}`;
+  const expression = `(?:${term})(?:\\s*\\+\\s*(?:${term}))*`;
+  const tokens = new RegExp(`${comment}|\\b(?:const|let|var)\\s+(${name})\\s*=\\s*(${expression})|(?:${assign})(${expression})|${quoted}`, "g");
+  const parts = new RegExp(term, "g");
+  const substitutions = new RegExp(`\\$\\{\\s*(${literal}|${name})\\s*\\}`, "g");
+  const bindings = new Map<string, string>();
+  const unresolvedSources: string[] = [];
+  const maxValueLength = 4_096;
+  const literalOrName = (part: string) => /^["']/.test(part) ? part.slice(1, -1) : bindings.get(part);
+  const expandTemplate = (part: string) => {
+    let length = part.length - 2;
+    return part.slice(1, -1).replace(substitutions, (match, item: string) => {
+      const value = literalOrName(item);
+      if (value === undefined || length - match.length + value.length > maxValueLength) return match;
+      length += value.length - match.length;
+      return value;
+    });
+  };
+  // Fold only static strings. Bound expansion when a script repeatedly concatenates the same binding.
+  const staticString = (text: string): string | undefined => {
+    let value = "";
+    for (const [part] of text.matchAll(parts)) {
+      const resolved = part.startsWith("`") ? expandTemplate(part) : literalOrName(part);
+      if (resolved === undefined || resolved.includes("${") || value.length + resolved.length > maxValueLength) return undefined;
+      value += resolved;
+    }
+    return value;
+  };
+  const beaconAddress = (value: string | undefined) => {
+    if (!value || !/^(?:https:)?\/\//i.test(value)) return false;
+    const url = URL.parse(value, BEACON_SRC);
     return url !== null && isBeacon(url);
   };
-  for (const [, constant, literal, source] of script.matchAll(tokens)) {
-    if (constant && beaconLiteral(literal)) beaconNames.add(constant);
+  for (const [, binding, initializer, source] of script.matchAll(tokens)) {
+    if (binding) {
+      const value = staticString(initializer);
+      if (value === undefined) bindings.delete(binding);
+      else bindings.set(binding, value);
+    }
     if (source) {
-      if (beaconLiteral(source)) return true;
-      sourceNames.add(source);
+      const value = staticString(source);
+      if (beaconAddress(value)) return true;
+      if (value === undefined) unresolvedSources.push(source);
     }
   }
-  return [...sourceNames].some((source) => beaconNames.has(source));
+  return unresolvedSources.some((source) => beaconAddress(staticString(source)));
 }
 
 /** One entry per script element. The data-cf-beacon attribute configures a tag and doesn't load another one. */
