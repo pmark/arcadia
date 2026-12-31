@@ -387,7 +387,7 @@ function AgentsRow({ agents, onSaved }: { agents: AgentSettingsView; onSaved: Sa
         </p>
       )}
       <p className="t-small">When an agent runs out of usage, its task carries on with the next one that is on. Applies to every project from the next task; nothing restarts.</p>
-      <p className="t-small">Chat, plan drafting and pull request reviews still use Claude.</p>
+      <p className="t-small">Rowan’s chat tries enabled Claude Code and Codex agents in order. Independent pull request reviews use a separate reviewer.</p>
       <Confirm save={row} label="Save" />
     </RowForm>
   );

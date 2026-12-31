@@ -1,11 +1,14 @@
-import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
+import { zstdCompressSync } from "node:zlib";
 import { afterEach, expect, it, vi } from "vitest";
 import { LoopApi } from "../../../src/loop/api.ts";
 import { readBoard } from "../../../src/loop/board.ts";
 import { raiseCard } from "../../../src/loop/cards.ts";
+import { CODEX_ARCHIVE_LIMIT } from "../../../src/loop/harness/compressedRollout.ts";
+import { HIDDEN_ENV_OUTPUT, SESSION_ENTRY_LIMIT, TRANSCRIPT_READ_LIMIT } from "../../../src/loop/session.ts";
 import { calculatePriority } from "./priority.ts";
 import { withAskCards } from "./agentAsks.ts";
 import { createLoopSource } from "./loopSource.ts";
@@ -14,11 +17,11 @@ import { createReadThread, shareNext } from "./readThread.ts";
 const cleanups: (() => void)[] = [];
 afterEach(() => { cleanups.splice(0).reverse().forEach((clean) => clean()); });
 
-function fixture() {
+function fixture(env: NodeJS.ProcessEnv = {}) {
   const dir = mkdtempSync(join(tmpdir(), "arcadia-read-thread-"));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   let at = new Date("2026-12-19T12:00:00.000Z");
-  const api = new LoopApi(dir, { ARCADIA_LOOP: "1" }, () => at);
+  const api = new LoopApi(dir, { ARCADIA_LOOP: "1", ...env }, () => at);
   api.setEnabled(true);
   for (const slug of ["a", "b"]) api.registerProject({ slug, title: `Project ${slug.toUpperCase()}`, repoPath: dir });
   api.importBoard({ title: "Focus", projects: [{ slug: "a", title: "Project A" }], steps: [
@@ -34,6 +37,88 @@ function fixture() {
   cleanups.push(thread.stop);
   return { api, dir, card, thread, log, setTime: (iso: string) => { at = new Date(iso); } };
 }
+
+async function codexSession() {
+  const home = mkdtempSync(join(tmpdir(), "arcadia-codex-rollout-"));
+  cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+  const { api, dir, thread, log } = fixture({ CODEX_HOME: home });
+  const sessionId = "0d1e2f3a-4b5c-4d6e-8f70-8192a3b4c5d6";
+  const folder = join(home, "sessions", "2026", "12", "19");
+  mkdirSync(folder, { recursive: true });
+  const file = join(folder, `rollout-2026-12-19T12-00-00-${sessionId}.jsonl`);
+  const { task } = api.addQuickTask("a", "Check the rollout -- The conversation opens");
+  const workerId = "wrk_codex";
+  mkdirSync(join(dir, "runs", workerId), { recursive: true });
+  writeFileSync(join(dir, "runs", workerId, "meta.json"), JSON.stringify({ harness: "codex" }));
+  const launcher = { name: "fake", start: async () => ({ id: workerId, sessionId }), poll: async () => ({ kind: "done" as const, summary: "Checked it", links: [] }) };
+  const deps = { launcher, provider: "codex", spendCheck: () => ({ ok: true as const }) };
+  await api.launchTask("a", task.id, deps);
+  await api.pollWorkers(deps);
+  const appRead = vi.spyOn(api, "taskSession");
+  const source = createLoopSource(api, { conversationsDir: dir, sessions: true, reads: thread });
+  return { api, dir, log, folder, file, archive: `${file}.zst`, appRead, taskId: task.id, read: () => source.taskSession("a", task.id) };
+}
+
+const codexItem = (payload: object) => JSON.stringify({ type: "response_item", payload }) + "\n";
+const codexWords = (text: string) => codexItem({ type: "message", role: "assistant", content: [{ type: "output_text", text }] });
+
+it("opens the same cleaned Codex conversation from a plain file and an archive, on the reading thread", async () => {
+  const { file, archive, folder, read, appRead } = await codexSession();
+  const text = codexWords("The tests passed.")
+    + codexItem({ type: "function_call", name: "exec_command", call_id: "one", arguments: JSON.stringify({ command: "cat .env" }) })
+    + codexItem({ type: "function_call_output", call_id: "one", output: "PRIVATE=disposable-value" });
+  const compressed = zstdCompressSync(Buffer.from(text));
+  writeFileSync(file, text);
+  writeFileSync(archive, "damaged standby archive");
+  const plain = await read();
+  expect(plain).toMatchObject({ found: true, running: false, truncated: false });
+  expect(JSON.stringify(plain.entries)).toContain(HIDDEN_ENV_OUTPUT);
+  expect(JSON.stringify(plain.entries)).not.toContain("disposable-value");
+  expect(readFileSync(file, "utf8")).toBe(text);
+  rmSync(file);
+  writeFileSync(archive, compressed);
+  expect(await read()).toEqual(plain);
+  expect(readFileSync(archive)).toEqual(compressed);
+  expect(readdirSync(folder)).toHaveLength(1);
+  expect(appRead).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["byte", () => codexWords("Older words") + " ".repeat(TRANSCRIPT_READ_LIMIT)],
+  ["entry", () => codexWords("Older words").repeat(SESSION_ENTRY_LIMIT)]
+])("applies the same %s limit to plain and compressed Codex rollouts", async (_limit, prefix) => {
+  const { file, archive, read } = await codexSession();
+  const older = prefix();
+  const newest = "\n" + codexWords("Newest words");
+  writeFileSync(file, older + newest);
+  const plain = await read();
+  expect(plain).toMatchObject({ found: true, truncated: true });
+  expect(plain.entries.at(-1)).toMatchObject({ text: "Newest words" });
+  rmSync(file);
+  // A rollout can contain more than one Zstandard frame.
+  writeFileSync(archive, Buffer.concat([zstdCompressSync(Buffer.from(older)), zstdCompressSync(Buffer.from(newest))]));
+  expect(await read()).toEqual(plain);
+});
+
+it("reports truncated frames and oversized archives in plain words and keeps serving later reads", async () => {
+  const { archive, read, api, dir, log, taskId, appRead } = await codexSession();
+  const text = Buffer.from(codexWords("Still available"));
+  const compressed = zstdCompressSync(text);
+  writeFileSync(archive, compressed.subarray(0, -1));
+  await expect(read()).rejects.toThrow("This saved Codex conversation file is damaged.");
+  truncateSync(archive, CODEX_ARCHIVE_LIMIT + 1);
+  await expect(read()).rejects.toThrow("This saved Codex conversation is too large to open.");
+  writeFileSync(archive, zstdCompressSync(Buffer.alloc(CODEX_ARCHIVE_LIMIT + 1)));
+  await expect(read()).rejects.toThrow("This saved Codex conversation is too large to open.");
+  writeFileSync(archive, compressed);
+  expect((await read()).entries.at(-1)).toMatchObject({ text: "Still available" });
+
+  const gone = createReadThread({ api, launch: false, log, start: () => new Worker("process.exit(3)", { eval: true }) })!;
+  cleanups.push(gone.stop);
+  const source = createLoopSource(api, { conversationsDir: dir, sessions: true, reads: gone });
+  await expect(source.taskSession("a", taskId)).rejects.toThrow("The conversation reader stopped.");
+  expect(appRead).not.toHaveBeenCalled();
+});
 
 it("gives the same order as in place, follows changes, and never reads the records on the app's own thread", async () => {
   const { api, card, thread } = fixture();

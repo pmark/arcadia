@@ -243,8 +243,11 @@ and keys.
 Traps when changing the readers:
 
 - Codex rollouts live in `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*-<thread>.jsonl`.
-  Older days are compressed `.jsonl.zst` and are not read (`zstdcat` one to
-  look).
+  The task conversation can also open a `.jsonl.zst` archive from the same
+  folder. The host reads it on the background reading thread and applies the
+  same display cleaning, 8 MiB tail and 400-entry limit as a plain rollout.
+  Archives have a 64 MiB cap both on disk and after decompression, since the
+  decoder must read from the start to reach the tail.
 - Rollouts are large with few messages, so "last wrote" reads further back
   than the last 256 KB when the tail holds no message.
 - The session readers must not import `src/loop/workers.ts`: the cycle through

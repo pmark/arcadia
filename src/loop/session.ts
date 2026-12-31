@@ -16,6 +16,7 @@ import { claudeHarness } from "./harness/claude.js";
 import type { HarnessAdapter } from "./harness/types.js";
 import type { ChecklistItem, SessionEntry, SessionReader } from "./harness/transcript.js";
 import { redactSecrets } from "../sessions/validationEvidence.js";
+import { readCompressedRolloutTail } from "./harness/compressedRollout.js";
 
 export type { ChecklistItem, SessionEntry, SessionStep } from "./harness/transcript.js";
 export { HIDDEN_ENV_OUTPUT, OUTPUT_HEAD, OUTPUT_TAIL, operatorWords, readsEnvFile, shownOutput, toolTarget, trimOutput } from "./harness/transcript.js";
@@ -31,11 +32,11 @@ export interface SessionSource {
 }
 
 /** The transcript file and its reader for a session, or null when the harness keeps none Arcadia can read. */
-function sessionFile(sessionId: string, source: SessionSource): { file: string; reader: SessionReader } | null {
+function sessionFile(sessionId: string, source: SessionSource, includeCompressed = false): { file: string; reader: SessionReader } | null {
   const harness = source.harness ?? claudeHarness;
   const reader = harness.session;
   if (!reader || !harness.transcriptOf) return null;
-  const file = harness.transcriptOf(sessionId, source.env ?? process.env);
+  const file = harness.transcriptOf(sessionId, source.env ?? process.env, includeCompressed);
   return file ? { file, reader } : null;
 }
 
@@ -78,15 +79,17 @@ function readTail(file: string, limit: number): { text: string; truncated: boole
     const start = Math.max(0, size - limit);
     const buffer = Buffer.alloc(size - start);
     readSync(fd, buffer, 0, buffer.length, start);
-    let text = buffer.toString("utf8");
-    if (start > 0) {
-      const firstBreak = text.indexOf("\n");
-      text = firstBreak < 0 ? "" : text.slice(firstBreak + 1);
-    }
-    return { text, truncated: start > 0 };
+    return tailText(buffer, start > 0);
   } finally {
     closeSync(fd);
   }
+}
+
+function tailText(buffer: Buffer, truncated: boolean): { text: string; truncated: boolean } {
+  const text = buffer.toString("utf8");
+  if (!truncated) return { text, truncated };
+  const firstBreak = text.indexOf("\n");
+  return { text: firstBreak < 0 ? "" : text.slice(firstBreak + 1), truncated };
 }
 
 const activityLogCache = new Map<string, { size: number; mtimeMs: number; stamps: string[]; truncated: boolean }>();
@@ -261,12 +264,18 @@ export function readTaskSession(project: string, task: LoopTask, opts: SessionSo
   const sessionId = attempt.sessionId;
   // Attempts that resumed this session share it; the latest of them says whether it is running.
   const latest = [...task.attempts].reverse().find((item) => item.sessionId === sessionId) ?? attempt;
-  const found = sessionFile(sessionId, { harness: opts.harnessOf?.(attempt) ?? opts.harness, env: opts.env });
+  const found = sessionFile(sessionId, { harness: opts.harnessOf?.(attempt) ?? opts.harness, env: opts.env }, true);
   let entries: SessionEntry[] = [];
   let truncated = false;
   let checklist: ChecklistItem[] | null = null;
   if (found) {
-    const tail = readTail(found.file, TRANSCRIPT_READ_LIMIT);
+    let tail;
+    if (found.file.endsWith(".jsonl.zst")) {
+      const rollout = readCompressedRolloutTail(found.file, TRANSCRIPT_READ_LIMIT);
+      tail = tailText(rollout.buffer, rollout.truncated);
+    } else {
+      tail = readTail(found.file, TRANSCRIPT_READ_LIMIT);
+    }
     truncated = tail.truncated;
     entries = found.reader.entries(tail.text);
     checklist = found.reader.checklist(tail.text);

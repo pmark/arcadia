@@ -425,7 +425,7 @@ export const codexHarness: HarnessAdapter = {
     return codexAgentMessages(readHead(path.join(runDir, "out.log"), 64 * 1024 * 1024)).join("\n");
   },
 
-  transcriptOf(sessionId: string, env: NodeJS.ProcessEnv): string | null {
+  transcriptOf(sessionId: string, env: NodeJS.ProcessEnv, includeCompressed = false): string | null {
     if (!THREAD_ID.test(sessionId)) return null;
     // $CODEX_HOME/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl; newest days first, the last 60 at most.
     const root = path.join(codexHome(env), "sessions");
@@ -436,7 +436,10 @@ export const codexHarness: HarnessAdapter = {
           if ((days += 1) > 60) return null;
           const dir = path.join(root, year, month, day);
           try {
-            const file = readdirSync(dir).find((name) => name.endsWith(`-${sessionId}.jsonl`));
+            const names = readdirSync(dir);
+            const suffix = `-${sessionId}.jsonl`;
+            const file = names.find((name) => name.endsWith(suffix))
+              ?? (includeCompressed ? names.find((name) => name.endsWith(`${suffix}.zst`)) : undefined);
             if (file) return path.join(dir, file);
           } catch {
             // Gone meanwhile.

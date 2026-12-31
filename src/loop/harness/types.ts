@@ -95,7 +95,7 @@ export interface HarnessAdapter {
   /** The text the worker's outcome line is in. */
   outcomeText(runDir: string): string;
   /** The session's transcript file, for the stall check and the session reader, or null. */
-  transcriptOf?(sessionId: string, env: NodeJS.ProcessEnv): string | null;
+  transcriptOf?(sessionId: string, env: NodeJS.ProcessEnv, includeCompressed?: boolean): string | null;
   /**
    * Reads that transcript as the operator app's conversation and checklist
    * (src/loop/session.ts), the same kinds of entry whichever agent wrote it.

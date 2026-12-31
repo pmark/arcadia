@@ -29,6 +29,7 @@ export type Read =
   | { kind: "cards"; query: CardQuery }
   | { kind: "triage"; launch: boolean; since: string | null }
   | { kind: "waits" }
+  | { kind: "taskSession"; slug: string; taskId: string; attemptId?: string }
   | SourceRead;
 /** Reads the app's own source makes (loopSource.ts), so the thread keeps one of its own (readWorker.ts). */
 export type SourceRead = { kind: "portfolio" | "weather"; sessions: boolean };
@@ -44,6 +45,7 @@ export function answerRead(api: LoopApi, read: Exclude<Read, SourceRead>): unkno
     case "board": return api.boardAsStored();
     case "cards": return api.cardsWithWaitTiming(read.query);
     case "triage": return api.triage(undefined, read.launch, read.since);
+    case "taskSession": return api.taskSession(read.slug, read.taskId, { attemptId: read.attemptId });
     case "waits":
       api.observeRequestWaits();
       return api.readContext().waits;
@@ -56,6 +58,7 @@ export interface ReadThread {
   cards: (query: CardQuery) => Promise<ReturnType<LoopApi["cardsWithWaitTiming"]>>;
   triage: (since?: string | null) => Promise<TriageView | null>;
   observeWaits: () => Promise<void>;
+  taskSession: (slug: string, taskId: string, attemptId?: string) => Promise<ReturnType<LoopApi["taskSession"]>>;
   /** Null when the thread is gone: the app's source then reads it in place. */
   portfolio: () => Promise<Portfolio | null>;
   weather: () => Promise<SystemWeather | null>;
@@ -120,6 +123,7 @@ export function createReadThread({ api: given, launch, sessions = false, asks = 
       // A thread lost while it wrote the wait history may have left its lock, which would hold up the app here.
       // The next observation, half a minute later, carries on.
       if (read.kind === "waits" && !line.gaveUp()) throw error;
+      if (read.kind === "taskSession") throw new OperatorError("unavailable", "The conversation reader stopped. Try opening the conversation again.");
       if (isSourceRead(read)) return null;
       // Slower for everyone else, but the operator still gets an answer.
       if (read.kind === "priority" || read.kind === "board") refresh();
@@ -167,6 +171,7 @@ export function createReadThread({ api: given, launch, sessions = false, asks = 
     cards: (query) => shared({ kind: "cards", query }),
     triage: (since) => shared({ kind: "triage", launch, since: since ?? null }),
     observeWaits: () => shared({ kind: "waits" }),
+    taskSession: (slug, taskId, attemptId) => shared({ kind: "taskSession", slug, taskId, attemptId }),
     portfolio: () => shared({ kind: "portfolio", sessions }),
     weather: () => shared({ kind: "weather", sessions }),
     stop: line.stop
