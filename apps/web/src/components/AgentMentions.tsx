@@ -99,7 +99,7 @@ export function useAgentMentions(field: RefObject<HTMLTextAreaElement | null>, t
   }
 
   const button = (
-    <button type="button" className="btn btn-quiet ask-mention-button" aria-label="Mention an agent"
+    <button type="button" className="btn btn-quiet ask-mention-button" aria-label="Mention an agent (@)"
       aria-expanded={!!target} aria-controls={target ? id : undefined} onClick={open}
       onMouseDown={(event) => { if (event.button === 0 && document.activeElement === field.current) event.preventDefault(); }}>
       @

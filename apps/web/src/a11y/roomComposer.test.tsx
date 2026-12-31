@@ -155,7 +155,7 @@ describe("4. the phone keyboard, scroll and floating buttons leave the field cle
     await mount(source);
     const composer = document.querySelector<HTMLFormElement>('[data-composer="room"] form.ask-composer')!;
     const field = composer.querySelector("textarea")!;
-    const mention = composer.querySelector<HTMLButtonElement>('button[aria-label="Mention an agent"]')!;
+    const mention = composer.querySelector<HTMLButtonElement>('button[aria-label="Mention an agent (@)"]')!;
     const options = () => Array.from(composer.querySelectorAll<HTMLButtonElement>(".ask-mention-choice"));
     const thread = await source.conversation("ppn");
     const typeDraft = (value: string) => act(async () => {
