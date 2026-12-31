@@ -95,7 +95,7 @@ export function outputProblem(facts: OutputFacts): string | null {
     if (site !== undefined && holdsExperiments(site)) return `${title}'s ${name} serves its whole folder, so experiments/ would go live with it. Point it at the built site's folder first.`;
   }
   const flows = join(repoPath, ".github", "workflows");
-  let names: string[] = [];
+  let names: string[];
   try {
     names = readdirSync(flows).filter((n) => /\.ya?ml$/i.test(n));
   } catch {
