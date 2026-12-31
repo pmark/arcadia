@@ -66,6 +66,19 @@ describe("the daily site-analytics report", () => {
     expect(line(named, "sales")).toMatchObject({ state: "measured", weeks: [{ value: null }], note: expect.stringMatching(/no paid event/) });
   });
 
+  it("marks a sampled week as an estimate, and calls a week unknown when the report contradicts itself", () => {
+    const dir = temp();
+    const source = siteSource(dir);
+    const rows = weekly([100, 41]).map((row, i) => ({ ...row, start: `2026-12-${16 + i * 7}T00:00:00.000Z`, end: `2026-12-${23 + i * 7}T00:00:00.000Z`, sampleInterval: i ? 1 : 10 }));
+    const visitors = (visits: number | null) => {
+      write(source.report, dailyReport({}, { traffic: { value: { week: { visits }, history: rows } } }));
+      return measured(line(productUsage([siteProject([source])], {}, NOW)[0], "visitors"));
+    };
+    expect(visitors(41)).toMatchObject({ weeks: [{ value: 100, estimate: true }, { value: 41 }], note: expect.stringMatching(/"About" marks an estimate/) });
+    expect(visitors(41).weeks[1]).not.toHaveProperty("estimate");
+    expect(visitors(null).weeks[1].value).toBeNull();
+  });
+
   it("says when the report is old, failed, or doesn't have the site", () => {
     const dir = temp();
     const source = siteSource(dir);
@@ -283,7 +296,10 @@ describe("whether each live product is counted", () => {
     write(source.report, dailyReport({}, { traffic: { value: { history: weekly([0, 0]) } } }));
     expect(counting([source])).toMatchObject({ check: "no-visits", label: "Counted, no visits yet", words: expect.stringMatching(/with no visits recorded yet/) });
     write(source.report, dailyReport({}, { traffic: { value: { history: [] } } }));
-    expect(counting([source])).toMatchObject({ check: "no-visits", words: expect.stringMatching(/no weeks of visits yet/) });
+    expect(counting([source])).toMatchObject({ check: "no-visits", words: expect.stringMatching(/with no visits recorded yet/) });
+    // Counted since yesterday: one day with visits, and no weekly total.
+    write(source.report, dailyReport({}, { traffic: { value: { history: [{ kind: "daily", start: "2026-12-29", end: "2026-12-30", visits: 3 }, ...weekly([null, null])] } } }));
+    expect(counting([source])).toMatchObject({ check: "confirmed" });
 
     // Weeks Cloudflare has no page loads for come as null: none recorded yet, never "zero visits".
     write(source.report, dailyReport({}, { traffic: { value: { history: weekly([null, null]) } } }));
@@ -313,6 +329,16 @@ describe("whether each live product is counted", () => {
     expect(countingProblem({ choice: "counted", reason: "extra" })).toMatch(/only choice/);
     expect(countingProblem({ choice: "maybe" })).toMatch(/counted, counted-elsewhere/);
     expect(countingProblem(["counted"])).toMatch(/counted, counted-elsewhere/);
+  });
+
+  it("asks to confirm a site whose visits are already in the report, and still leaves the choice open", () => {
+    const dir = temp();
+    const source = siteSource(dir);
+    const view = () => productUsage([siteProject([source])], {}, NOW)[0].counting;
+    write(source.report, dailyReport());
+    expect(view()).toMatchObject({ choice: "needs-choice", label: "Counted already, to confirm", words: expect.stringMatching(/2026-12-29/), check: null });
+    write(source.report, dailyReport({}, { traffic: { value: { history: weekly([null]) } } }));
+    expect(view()).toMatchObject({ choice: "needs-choice", label: "Needs a choice" });
   });
 
   it("lists only live products, never a site in the report that no Project claims", () => {
