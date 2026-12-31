@@ -33,7 +33,7 @@ import { originRepo } from "./setUpBoard.js";
 import { releaseReturnPings, takeReturnPings, wakeBoardSteps, wakeProjectPlans, type ReturnPing } from "./returns.js";
 import { editNote, listNotes, missedNotes, withdrawNote, writeNote, type NoteView } from "./notes.js";
 import { STANDING_OPTION, addStanding, readStanding, standingMatch, standingShape, type StandingRule } from "./standing.js";
-import { answerForOption, askOptions, describeAsk, readAsks, permitWaitMinutes, recordAskCard, sameAsk, sameRequest, workerAutoMode, writeAskAnswer, type PermitAsk } from "./permit.js";
+import { answerForOption, ASK_DETAIL_MAX, askOptions, describeAsk, readAsks, permitWaitMinutes, recordAskCard, sameAsk, sameRequest, workerAutoMode, writeAskAnswer, type PermitAsk } from "./permit.js";
 import { parseFrontmatter } from "../timeline/collectors/governed.js";
 import { neverAutoApproved, plainForPermit, worthAnotherWay, type PlainAsk } from "./plain.js";
 import { buildPersonaBrief, personaName } from "./personas.js";
@@ -441,6 +441,11 @@ function serviceAsks(deps: TickDeps, slug: string, task: LoopTask, workerId: str
           writeAskAnswer(dir, ask.id, { behavior: "allow", message: `Auto mode: ${plain.sentence}`, by: "auto" });
           continue;
         }
+        // A request too long to show offers no yes, so a card for it would only keep the worker waiting for a no.
+        if (!options.some((option) => option.id === "allow")) {
+          writeAskAnswer(dir, ask.id, { behavior: "deny", message: TOO_LONG, by: "auto" });
+          continue;
+        }
         // A request that names no danger, but that Arcadia can't read or approve, is turned down once, with how to do it another
         // way, so the operator isn't shown shell they would have to decode. Nothing is allowed. The same request again means
         // the worker needs it: that one gets a card.
@@ -579,6 +584,12 @@ export function waiterGone(dir: string, ask: PermitAsk): boolean {
 const NOBODY_ANSWERED = "The operator didn't answer in time, so this isn't allowed. Don't ask for it again: finish everything that doesn't need it and say in your report what was left out, or end with a needs-you outcome if the task can't be done without it.";
 
 /** What a worker hears when a request is turned down before the operator is asked. */
+const TOO_LONG = [
+  `Arcadia turned this down without asking the operator: at over ${ASK_DETAIL_MAX} characters it is too long to show in full, so nobody could say yes to it.`,
+  "Shorten it: use your file-editing tools to write or change files, then run short commands, one plain command per call.",
+  "Asking again for the same request gets the same answer."
+].join(" ");
+
 const ANOTHER_WAY = [
   "Do it another way: run one plain command per call from the top of your own copy, with relative paths (cat, sed -n, rg, ls, git status, git log), and no loops, $VARIABLES or substitutions.",
   "Keep scratch files in your own copy, uncommitted, and use your file-editing tools to write them.",

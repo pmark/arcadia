@@ -28,6 +28,11 @@ up when you need it.
   end stays ended while the agent saves its final reply. A new report can
   reopen it immediately, or a file change can reopen it after 15 minutes.
   See [session tracking and privacy](docs/loop.md#sessions-opened-directly-in-coding-agents).
+- **Seeing every agent session.** In Activity, open **Sessions**. The Overview
+  says what needs you, what is stuck, what got done, where the time and tokens
+  went, and which sessions took over from which. The List finds, sorts and
+  groups sessions; the Map draws them by the work they share. There is nothing
+  to manage there. See [every agent session](docs/loop.md#every-agent-session).
 - **Answering a Decision in the Operator app.** In Focus or the project room,
   check what will happen, where, who can see it, and the exact request.
   **Allow once** covers the current request. **Allow for this run** covers
@@ -159,6 +164,8 @@ In **Releases**, a release shows whether its public pages passed when Arcadia fi
 A live product's **Velocity** view ends with **Customers**. It shows visitors, enquiries, installs, sales and App Store ratings by week, each with where it came from and when. If a report goes missing, Customers explains it once. The affected numbers stay unknown until the report returns. Arcadia retries a failed reader automatically. Where a connection is prepared, **Connect it** gives the page, the read-only access, where the key goes and the command to run.
 
 Customers also says whether the product is **counted**, **counted elsewhere**, **not counted** (with the reason) or **needs a choice**. The daily report checks the counted choice and shows when a site is missing or has no visits yet. Customers lists the site's own events, such as plays, for the last seven days, and **Open the full daily report** opens that day's whole report. **Releases** lists every live product's counting in one place. [How the reports are found](docs/loop.md#whether-people-find-use-and-buy-it).
+
+**Releases → Counting** names a live page when it finds two Cloudflare counting tags. In a Project's **Site** view, **Preview** names any page with an extra tag in the build and says what to remove before you can publish.
 
 After [host setup](docs/loop.md#one-weekly-suggestion), a weekly suggestion can appear in Focus. **Yes, queue it** adds one task to that Project. **No** keeps the idea out until the evidence changes. Look in **Velocity → Customers → Changes you chose** to see whether visits moved once the change reached the public page.
 

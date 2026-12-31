@@ -35,6 +35,7 @@ import { PortfolioVelocityPage } from "./views/Velocity.tsx";
 import { ReleasesPage } from "./views/Releases.tsx";
 import { ScheduledPage } from "./views/Scheduled.tsx";
 import { ActivityPage } from "./views/Activity.tsx";
+import { SessionsPage } from "./views/Sessions.tsx";
 import { BriefView } from "./views/Brief.tsx";
 import { PortfolioSettingsView } from "./views/PortfolioSettings.tsx";
 import { Vision } from "./views/Vision.tsx";
@@ -235,6 +236,8 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
               <ReleasesPage />
             ) : place.name === "activity" ? (
               <ActivityPage />
+            ) : place.name === "sessions" ? (
+              <SessionsPage tab={place.tab} />
             ) : place.name === "vision" ? (
               <Vision place={place} />
             ) : place.name === "brief" ? (

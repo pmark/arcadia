@@ -168,6 +168,11 @@ export function ActivityPage() {
           <ActivityBody projects={projects} people={people.data ?? []} now={now} query={query} showOverview={false} showRecent={history.data === null || (history.state === "error" && !history.data)} />
           <ActivitySessions projects={projects} query={query} now={now} />
           <History key={historyKey} read={history} projects={projects} now={now} hours={query.hours} />
+          <a className="panel row needs-row" href={href({ name: "sessions", tab: "overview" })}>
+            <span className="t-heading">Sessions</span>
+            <span className="t-small muted grow row-note">Every agent session, its tokens and handoffs</span>
+            <span className="chevron" aria-hidden="true" />
+          </a>
           <a className="panel row needs-row" href={href({ name: "releases" })}>
             <span className="t-heading">Releases</span>
             <span className="t-small muted grow row-note">What reached customers, and what waits</span>

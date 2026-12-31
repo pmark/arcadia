@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { readConversationHandoffs } from "../../../src/loop/sessionHandoffs.ts";
 import type { ConversationMessage } from "../src/contract/operator.ts";
 import { createFixtureSource } from "../src/fixtures/source.ts";
 import { createCoordinatorChat, type CoordinatorTurnInput, type RuntimeEvent } from "./coordinator.ts";
@@ -44,18 +45,19 @@ function setup(order: string[], agents: CoordinatorAgent[], clock: { now: Date }
   let append: (m: ConversationMessage) => void = () => {};
   const source = createFixtureSource({ exposeLog: (fn) => (append = fn) });
   const rest = memoryRest();
+  const stateDir = mkdtempSync(join(tmpdir(), "rowan-agents-"));
   const chat = createCoordinatorChat({
     source,
     log: { append: (m) => (written.push(m), append(m)) },
     agents,
     order: () => order,
     rest,
-    stateDir: mkdtempSync(join(tmpdir(), "rowan-agents-")),
+    stateDir,
     now: () => clock.now
   });
   /** The messages written this test, the newest copy of each id. */
   const messages = () => [...new Map(written.map((m) => [m.id, m])).values()];
-  return { chat, rest, messages, source };
+  return { chat, rest, messages, source, stateDir };
 }
 
 const textOf = (m: ConversationMessage) => m.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join("\n");
@@ -136,6 +138,35 @@ describe("Rowan's agent fallback", () => {
     expect(codex.turns[2].resume).toBeUndefined();
     expect(codex.turns[2].context.join("\n")).toContain("Coordinator (rowan): Back on it.");
     expect(codex.turns[2].context.join("\n")).toContain("Coordinator (rowan): Second answer.");
+  });
+
+  it("notes each time another session takes over the conversation, and nothing when the same one goes on", async () => {
+    const clock = { now: new Date("2026-12-30T18:00:00Z") };
+    const claude = agent("claude", "Claude Code", [answer("One.", "c-1"), answer("Two.", "c-1"), fails(CLAUDE_OUT, "usage")]);
+    const codex = agent("codex", "Codex", [answer("Three.", "x-1"), fails("It broke."), answer("Five.", "x-2")]);
+    const s = setup(["claude", "codex"], [claude.agent, codex.agent], clock);
+    await s.chat.ask!(SLUG, "1");
+    await s.chat.ask!(SLUG, "2");
+    expect(readConversationHandoffs(s.stateDir)).toEqual([]);
+    for (const text of ["3", "4", "5"]) await s.chat.ask!(SLUG, text);
+    expect(readConversationHandoffs(s.stateDir)).toEqual([
+      { at: clock.now.toISOString(), project: SLUG, from: { agent: "Claude Code", session: "c-1" }, to: { agent: "Codex", session: "x-1" }, why: "unavailable" },
+      { at: clock.now.toISOString(), project: SLUG, from: { agent: "Codex", session: "x-1" }, to: { agent: "Codex", session: "x-2" }, why: "failed" }
+    ]);
+  });
+
+  it("notes no handoff when an agent back from its rest fails again and the one that held the conversation answers", async () => {
+    const clock = { now: new Date("2026-12-30T18:00:00Z") };
+    const out: Step = () => [{ kind: "session", id: `c-${claude.turns.length}` }, { kind: "error", message: CLAUDE_OUT, unavailable: "usage" }];
+    const claude = agent("claude", "Claude Code", [answer("One.", "c-1"), out]);
+    const codex = agent("codex", "Codex", [answer("Two.", "x-1")]);
+    const s = setup(["claude", "codex"], [claude.agent, codex.agent], clock);
+    for (const text of ["1", "2", "3"]) {
+      await s.chat.ask!(SLUG, text);
+      clock.now = new Date(clock.now.getTime() + 3 * 3_600_000);
+    }
+    expect(claude.turns).toHaveLength(3);
+    expect(readConversationHandoffs(s.stateDir).map((h) => [h.from.session, h.to.session])).toEqual([["c-1", "x-1"]]);
   });
 
   it("the other way: Codex chosen first and signed out, Claude Code answers and says so", async () => {

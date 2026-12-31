@@ -1,7 +1,8 @@
 /**
  * Run after building arcadia-web: a Project's Site view sets up counting (the choice, the address filter,
  * Cloudflare's public token and tag), says visits are counted, writes the site into a made-up daily report
- * config, and Preview adds the tag; an uncounted site carrying one is refused. At 390 and 1440 pixels, through
+ * config, and Preview adds the tag. Preview refuses a doubled build and Releases shows a live-only duplicate.
+ * At 390 and 1440 pixels, through
  * the real host module (publishing/projectSite.ts) and LoopApi on isolated records, with no port. Nothing is
  * published: the Wrangler stand-in refuses every call, and the Publish button is never pressed.
  * ARCADIA_PROOF_DIR keeps the pictures (default test-results/browser-check/site-counting).
@@ -12,6 +13,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { LoopApi } from "../../../src/loop/api.ts";
+import { BEACON_SRC, tagFor } from "../../../src/loop/siteCounting.ts";
 import { createLoopSource } from "../server/loopSource.ts";
 import { createProjectSites } from "../server/publishing/projectSite.ts";
 import { OPERATOR_API_PREFIX } from "../src/contract/operator.ts";
@@ -20,9 +22,9 @@ import { matchRoute, ROUTES } from "../src/contract/routes.ts";
 import { launchCheckBrowser, SAMPLE_ORIGIN } from "./check-browser.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "arcadia-site-counting-browser-"));
-const proof = resolve(process.env.ARCADIA_PROOF_DIR ?? "test-results/browser-check/site-counting");
+const proof = resolve(process.env.ARCADIA_PROOF_DIR ?? process.env.SHOTS ?? "test-results/browser-check/site-counting");
 mkdirSync(proof, { recursive: true });
-const build = new URL("../dist/", import.meta.url);
+const build = process.env.ARCADIA_WEB_DIST ?? new URL("../dist/", import.meta.url).pathname;
 const TOKEN = "d".repeat(32);
 const TAG = "b".repeat(32);
 
@@ -44,15 +46,30 @@ try {
   const api = new LoopApi(join(root, "state"), {}, () => new Date("2026-12-30T18:00:00Z"));
   const meadow = repo("meadow", { "site/index.html": "<!doctype html><title>Meadow</title><body><h1>Meadow</h1></body>", "site/games/index.html": "<body>Play</body>" });
   const quiet = repo("quiet", { "index.html": `<body>Quiet<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"${TOKEN}"}'></script></body>` });
+  const tag = tagFor(TOKEN);
+  const doubled = repo("doubled", { "index.html": tag + tag });
   api.registerProject({ slug: "meadow", title: "Meadow", repoPath: meadow });
   api.registerProject({ slug: "quiet", title: "Quiet", repoPath: quiet });
+  api.registerProject({ slug: "doubled", title: "Doubled", repoPath: doubled });
   api.updateSettings("meadow", { releases: [{ kind: "site", url: "https://meadow.example.com/" }] });
   const config = join(root, "report", "sites.json");
   mkdirSync(join(root, "report"));
   const kept = { accountTag: "a".repeat(32), tokenKeychainService: "example.site-analytics", email: { from: "r@example.com", to: "you@example.com", keychainService: "example.resend" },
     sites: [{ key: "by-hand", name: "By hand", url: "https://other.example.org/", siteTag: "c".repeat(32), host: "other.example.org", events: false }] };
   writeFileSync(config, JSON.stringify(kept, null, "\t"));
-  const source = createLoopSource(api, { conversationsDir: join(root, "conversations") });
+  const source = createLoopSource(api, {
+    conversationsDir: join(root, "conversations"),
+    countingNetwork: {
+      resolve: async () => ["93.184.216.34"],
+      get: async (url) => {
+        const loader = url.pathname === "/analytics.js";
+        const body = loader ? `const script = document.createElement("script"); script.src = "${BEACON_SRC}"; document.body.append(script);`
+          : url.hostname === "meadow.example.com" ? tag + '<script src="/analytics.js"></script>' : tag;
+        return { status: 200, location: null, type: loader ? "text/javascript" : "text/html",
+          body: (async function* () { yield Buffer.from(body); })(), close: () => {} };
+      }
+    }
+  });
   const sites = createProjectSites({
     stateDir: api.store.stateDir, webState: join(root, "web"), env: { HOME: root, PATH: process.env.PATH },
     project: (slug) => {
@@ -66,6 +83,8 @@ try {
       throw new Error("The check never publishes.");
     }
   });
+  await sites.save("doubled", { out: ".", build: "", address: "https://doubled.example.com/", must: [],
+    counting: { choice: "counted", token: TOKEN, hosts: ["doubled.example.com"] } });
 
   for (const width of [390, 1440]) {
     const context = await browser.newContext({ viewport: { width, height: 900 }, isMobile: width === 390, hasTouch: width === 390 });
@@ -78,7 +97,7 @@ try {
         if (pathname.startsWith("/site-preview/")) return route.fulfill({ status: 204 });
         if (!pathname.startsWith(`${OPERATOR_API_PREFIX}/`)) {
           const asset = pathname === "/" ? "index.html" : pathname.slice(1);
-          return route.fulfill({ path: new URL(asset, build).pathname }).catch(() => route.fulfill({ status: 404 }));
+          return route.fulfill({ path: join(build, asset) }).catch(() => route.fulfill({ status: 404 }));
         }
         const rest = pathname.slice(OPERATOR_API_PREFIX.length);
         if (rest === PROJECT_SITE_PATH && route.request().method() === "POST") {
@@ -153,6 +172,16 @@ try {
       await expect(other.getByRole("button", { name: /^Publish / })).toBeDisabled();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       await other.screenshot({ path: join(proof, `refused-${width}.png`) });
+
+      await page.goto(`${SAMPLE_ORIGIN}/#/p/doubled/site`);
+      await site.getByRole("button", { name: /^Preview/ }).click();
+      await expect(site.getByText("index.html loads Cloudflare's counting tag more than once", { exact: false })).toBeVisible();
+      await expect(site.getByRole("button", { name: /^Publish / })).toBeDisabled();
+
+      await page.goto(`${SAMPLE_ORIGIN}/#/releases`);
+      const list = page.locator("section.usage", { has: page.getByRole("heading", { name: "Counting" }) });
+      await expect(list.getByText("meadow.example.com/ loads Cloudflare's counting tag more than once. Visits to this live page may be counted twice.")).toBeVisible();
+      await expect(list.getByText("loads Cloudflare's counting tag more than once", { exact: false })).toHaveCount(1);
       expect(errors).toEqual([]);
       console.log(`ok site counting from host routes at ${width}px`);
     } finally {

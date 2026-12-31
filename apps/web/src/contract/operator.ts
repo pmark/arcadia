@@ -814,6 +814,8 @@ export interface LaunchReceipt {
 /** The back burner's shapes are the loop's own (pure, shared): src/loop/backBurner.ts. */
 export type { BoardCameBack, BoardParked, ParkWake } from "../../../../src/loop/backBurner.ts";
 export type { AgentCoverage, DirectSessionView, DirectSessionsView, SessionAgent, SessionLink, SessionState } from "../../../../src/loop/directSessions.ts";
+export type { HandoffWhy, SessionHandoff, SessionKind, SessionRow, SessionRowState, SessionsHours, SessionsView, StuckWork } from "../../../../src/loop/sessionsView.ts";
+import type { SessionsHours, SessionsView } from "../../../../src/loop/sessionsView.ts";
 import type { DirectSessionsView, SessionAgent, SessionLink } from "../../../../src/loop/directSessions.ts";
 import type { BoardCameBack, BoardParked, ParkWake } from "../../../../src/loop/backBurner.ts";
 
@@ -1104,8 +1106,8 @@ export interface ProductUsageView {
   /** The latest full daily report the host keeps (opened at usageReportPath); null when there is none. */
   fullReport?: { day: string | null } | null;
 }
-/** Each live product and whether it is counted (src/loop/productUsage.ts siteCounting). Sites no Project claims never appear. */
-export interface SiteCountingView { products: { slug: string; title: string; counting: CountingView }[] }
+/** Counting for live products and sites a Project explicitly counts (src/loop/productUsage.ts siteCounting). */
+export interface SiteCountingView { products: { slug: string; title: string; counting: CountingView; warnings?: string[] }[] }
 /** The API path of a Project's latest full daily report (served sandboxed, never scripted). */
 export const USAGE_REPORT_PATH = /^\/projects\/([a-z0-9][a-z0-9-]{0,63})\/usage\/report$/;
 export const usageReportPath = (slug: string) => `${OPERATOR_API_PREFIX}/projects/${encodeURIComponent(slug)}/usage/report`;
@@ -1623,6 +1625,8 @@ export interface OperatorSource {
   weather(): Promise<SystemWeather>;
   portfolio(): Promise<Portfolio>;
   activity?(query: ActivityQuery): Promise<ActivityHistory>;
+  /** Every agent session of the last day or week, from Arcadia's own records (src/loop/sessionsView.ts). Reads only. Absent on older hosts. */
+  allSessions?(hours: SessionsHours): Promise<SessionsView>;
   /** Sessions opened directly in coding agents, looked for now in each agent the operator lets Arcadia watch (src/loop/directSessions.ts). A record only: it grants no execution rights. Absent on older hosts. */
   directSessions?(): Promise<DirectSessionsView>;
   /** The operator's consent for Arcadia to find one coding agent's sessions; off forgets them. */

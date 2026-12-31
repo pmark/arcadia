@@ -30,8 +30,8 @@ export interface SiteCountDetails {
 export type SiteCounting = CountingChoice & SiteCountDetails;
 
 export const BEACON_SRC = "https://static.cloudflareinsights.com/beacon.min.js";
-/** Cloudflare's tag, in a page or in a script a page loads (the analytics package's browser script, say). */
-const BEACON = /static\.cloudflareinsights\.com\/beacon(?:\.min)?\.js|data-cf-beacon/i;
+const BEACON_PATH = /^\/beacon(?:\.min)?\.js(?:\/[a-z0-9]+)?$/i;
+const isBeacon = (url: URL) => url.origin === "https://static.cloudflareinsights.com" && BEACON_PATH.test(url.pathname);
 const TAG = /^[0-9a-f]{32}$/;
 const KEY = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const HOST = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
@@ -70,21 +70,120 @@ const leftOut = (file: string, skip: string[] = []) => skip.some((folder) => fil
 /** The built pages counting covers: every page outside the folders left out. */
 export const countedPages = (files: string[], skip?: string[]) => files.filter((file) => isPage(file) && !leftOut(file, skip));
 
-/** The scripts in the build that load Cloudflare's tag themselves. */
-function beaconScripts(outDir: string, files: string[]): Set<string> {
-  return new Set(files.filter((file) => /\.m?js$/i.test(file) && statSync(path.join(outDir, file)).size < 2_000_000 && BEACON.test(readFileSync(path.join(outDir, file), "utf8"))));
+/** The usual loader used by the analytics package, including minified and inline copies. */
+export function loadsBeacon(script: string): boolean {
+  const literal = /"(?:[^"\\\r\n]|\\[\s\S])*"|'(?:[^'\\\r\n]|\\[\s\S])*'/.source;
+  const template = /`(?:[^`\\]|\\[\s\S])*`/.source;
+  const quoted = `${literal}|${template}`;
+  const name = /[$a-zA-Z_][\w$]*/.source;
+  const assign = /\.src\s*=\s*|\.setAttribute\(\s*["']src["']\s*,\s*/.source;
+  const comment = /\/\/[^\r\n]*|\/\*[\s\S]*?(?:\*\/|$)/.source;
+  const term = `${quoted}|${name}`;
+  const expression = `(?:${term})(?:\\s*\\+\\s*(?:${term}))*`;
+  const tokens = new RegExp(`${comment}|\\b(?:const|let|var)\\s+(${name})\\s*=\\s*(${expression})|(?:${assign})(${expression})|${quoted}`, "g");
+  const parts = new RegExp(term, "g");
+  const substitutions = new RegExp(`\\$\\{\\s*(${literal}|${name})\\s*\\}`, "g");
+  const bindings = new Map<string, string>();
+  const unresolvedSources: string[] = [];
+  const maxValueLength = 4_096;
+  const literalOrName = (part: string) => /^["']/.test(part) ? part.slice(1, -1) : bindings.get(part);
+  const expandTemplate = (part: string) => {
+    let length = part.length - 2;
+    return part.slice(1, -1).replace(substitutions, (match, item: string) => {
+      const value = literalOrName(item);
+      if (value === undefined || length - match.length + value.length > maxValueLength) return match;
+      length += value.length - match.length;
+      return value;
+    });
+  };
+  // Fold only static strings. Bound expansion when a script repeatedly concatenates the same binding.
+  const staticString = (text: string): string | undefined => {
+    let value = "";
+    for (const [part] of text.matchAll(parts)) {
+      const resolved = part.startsWith("`") ? expandTemplate(part) : literalOrName(part);
+      if (resolved === undefined || resolved.includes("${") || value.length + resolved.length > maxValueLength) return undefined;
+      value += resolved;
+    }
+    return value;
+  };
+  const beaconAddress = (value: string | undefined) => {
+    if (!value || !/^(?:https:)?\/\//i.test(value)) return false;
+    const url = URL.parse(value, BEACON_SRC);
+    return url !== null && isBeacon(url);
+  };
+  for (const [, binding, initializer, source] of script.matchAll(tokens)) {
+    if (binding) {
+      const value = staticString(initializer);
+      if (value === undefined) bindings.delete(binding);
+      else bindings.set(binding, value);
+    }
+    if (source) {
+      const value = staticString(source);
+      if (beaconAddress(value)) return true;
+      if (value === undefined) unresolvedSources.push(source);
+    }
+  }
+  return unresolvedSources.some((source) => beaconAddress(staticString(source)));
 }
 
-/** Whether a page carries the tag, or loads a script of the build's that does. */
-function hasTag(html: string, page: string, scripts: Set<string>): boolean {
-  if (BEACON.test(html)) return true;
-  for (const m of html.matchAll(/<script\b[^>]*\bsrc\s*=\s*["']([^"'#?]+)/gi)) {
-    const src = m[1];
-    if (/^[a-z]+:|^\/\//i.test(src)) continue;
-    const file = src.startsWith("/") ? src.slice(1) : path.posix.normalize(path.posix.join(path.posix.dirname(page), src));
-    if (scripts.has(file)) return true;
+/** One entry per script element. The data-cf-beacon attribute configures a tag and doesn't load another one. */
+export function beaconReferences(html: string, page: URL): { direct: string[]; scripts: URL[] } {
+  const direct: string[] = [];
+  const scripts: URL[] = [];
+  const modules = new Set<string>();
+  // Consume comments and inert text whole, so a script example on the page isn't a load.
+  const elements = /<!--[\s\S]*?(?:-->|$)|<(template|textarea|title|style|noscript|xmp)(?=[\s/>])[^>]*>[\s\S]*?<\/\1\s*>|<script(?=[\s/>])((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/script\s*>|<\/?[a-z](?:[^>"']|"[^"]*"|'[^']*')*>/gi;
+  for (const [, , attributes, script] of html.matchAll(elements)) {
+    if (attributes === undefined) continue;
+    const attrs = new Map<string, string>();
+    for (const [, name, , double, single, bare] of attributes.matchAll(/([^\s=/"'<>]+)(\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+)))?/g)) {
+      if (!attrs.has(name.toLowerCase())) attrs.set(name.toLowerCase(), double ?? single ?? bare ?? "");
+    }
+    const type = (attrs.get("type") ?? "").trim().toLowerCase();
+    if ((type && type !== "module" && !/^(?:text|application)\/(?:java|ecma)script$/.test(type)) || attrs.has("nomodule")) continue;
+    if (!attrs.has("src")) {
+      if (loadsBeacon(script)) direct.push("an inline script");
+      continue;
+    }
+    const url = URL.parse(attrs.get("src") ?? "", page);
+    if (!url || !attrs.get("src")) continue;
+    url.hash = "";
+    if (type === "module") {
+      if (modules.has(url.href)) continue;
+      modules.add(url.href);
+    }
+    if (isBeacon(url)) direct.push("the Cloudflare script tag");
+    else if (url.origin === page.origin) scripts.push(url);
   }
-  return false;
+  return { direct, scripts };
+}
+
+const fileUrlPath = (file: string) => "/" + file.split("/").map(encodeURIComponent).join("/");
+
+function builtBeaconLoads(outDir: string, files: string[], pages: string[], address: string): Map<string, string[]> {
+  const byUrl = new Map(files.map((file) => [fileUrlPath(file), file]));
+  const scripts = new Map<string, boolean>();
+  return new Map(pages.map((page) => {
+    const url = new URL(fileUrlPath(page), address);
+    const { direct, scripts: refs } = beaconReferences(readFileSync(path.join(outDir, page), "utf8"), url);
+    const loaders = refs.flatMap((src) => {
+      let key: string;
+      try {
+        // Match the built file keys without turning an encoded slash into a path separator.
+        key = src.pathname.split("/").map((part) => encodeURIComponent(decodeURIComponent(part))).join("/");
+      } catch {
+        return [];
+      }
+      const file = byUrl.get(key);
+      if (!file) return [];
+      if (!scripts.has(file)) {
+        const at = path.join(outDir, file);
+        scripts.set(file, statSync(at).size < 2_000_000 && loadsBeacon(readFileSync(at, "utf8")));
+      }
+      return scripts.get(file) ? [file] : [];
+    });
+    return [page, [...direct, ...loaders]];
+  }));
 }
 
 export interface TagResult {
@@ -98,12 +197,9 @@ export interface TagResult {
 
 /**
  * For a counted site with a token: when no counted page carries the tag already, adds it to every counted page,
- * before the closing body (or at the end). A site that counts itself is left as it is, so it is never counted twice.
+ * before the closing body (or at the end). A site that counts itself needs no added tag.
  */
-export function addTag(outDir: string, files: string[], details: SiteCountDetails): TagResult {
-  const pages = countedPages(files, details.skip);
-  const scripts = beaconScripts(outDir, files);
-  const tagged = pages.filter((page) => hasTag(readFileSync(path.join(outDir, page), "utf8"), page, scripts)).length;
+function addTag(outDir: string, pages: string[], details: SiteCountDetails, tagged: number): TagResult {
   if (tagged) return { added: 0, own: true, ...(tagged < pages.length ? { uncounted: pages.length - tagged } : {}) };
   if (!details.token) return { added: 0, own: false };
   const tag = tagFor(details.token);
@@ -194,12 +290,9 @@ function policies(outDir: string, files: string[], pages: string[]): { where: st
  * looked at. A build that counts itself (`own`) decides which of its pages count, such as leaving out the frames
  * other sites embed: only its front page must carry the tag, and Preview says how many pages don't.
  */
-export function countingRefusals(outDir: string, files: string[], choice: CountingChoice | null, details: SiteCountDetails, own = false): string[] {
+function countingRefusals(outDir: string, files: string[], choice: CountingChoice | null, details: SiteCountDetails, pages: string[], tagged: string[], own = false): string[] {
   if (!choice) return ["Choose whether this site's visits are counted, in its settings"];
   if (choice.choice === "counted-elsewhere") return [];
-  const pages = countedPages(files, details.skip);
-  const scripts = beaconScripts(outDir, files);
-  const tagged = pages.filter((page) => hasTag(readFileSync(path.join(outDir, page), "utf8"), page, scripts));
   const list = (some: string[]) => `${some.slice(0, 3).join(", ")}${some.length > 3 ? ` and ${some.length - 3} more` : ""}`;
   if (choice.choice === "not-counted") {
     return tagged.length ? [`This site is marked not counted, but Cloudflare's counting tag is in ${list(tagged)}. Take it out, or choose counted`] : [];
@@ -218,6 +311,28 @@ export function countingRefusals(outDir: string, files: string[], choice: Counti
     }
   }
   return out;
+}
+
+/** Inspect the site's own build before adding a tag, then apply the existing counting checks. */
+export function prepareCounting(outDir: string, files: string[], choice: CountingChoice | null, details: SiteCountDetails, address: string) {
+  const pages = countedPages(files, details.skip);
+  const loads = builtBeaconLoads(outDir, files, pages, address);
+  const tagged = pages.filter((page) => loads.get(page)?.length);
+  const tag = choice?.choice === "counted" ? { ...addTag(outDir, pages, details, tagged.length), skip: details.skip ?? [] } : null;
+  return { tag, refused: [...duplicateTagMessages(loads), ...countingRefusals(outDir, files, choice, details, pages, tag?.added ? pages : tagged, tag?.own)] };
+}
+
+function duplicateTagMessages(loads: Map<string, string[]>): string[] {
+  return [...loads].flatMap(([page, from]) => {
+    if (from.length < 2) return [];
+    const how = [...new Set(from)].join(" and ");
+    return [`${page} loads Cloudflare's counting tag more than once (from ${how}). Take out the extra tag or the script that adds it, so the page counts visits once`];
+  });
+}
+
+/** Saved previews may predate the duplicate check. Inspect their verified files before sending them. */
+export function builtDuplicateTags(outDir: string, files: string[], address: string, skip?: string[]): string[] {
+  return duplicateTagMessages(builtBeaconLoads(outDir, files, countedPages(files, skip), address));
 }
 
 // The daily report's config.

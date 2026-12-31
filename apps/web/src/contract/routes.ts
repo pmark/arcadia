@@ -526,6 +526,16 @@ export const ROUTES = {
     }
   },
   designs: { method: "GET", path: "/projects/:slug/designs", call: (s, pr) => s.designs(p(pr, "slug")) },
+  allSessions: {
+    method: "GET",
+    path: "/sessions/all",
+    call: (s, _pr, q) => {
+      if (!s.allSessions) throw new OperatorError("unavailable", "This host doesn't read every session. Update Arcadia to see them.");
+      const hours = q.get("hours") ?? "24";
+      if (hours !== "24" && hours !== "168") throw new OperatorError("invalid", "hours must be 24 or 168");
+      return s.allSessions(hours === "24" ? 24 : 168);
+    }
+  },
   directSessions: {
     method: "GET",
     path: "/sessions",

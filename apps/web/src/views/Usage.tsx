@@ -206,6 +206,7 @@ export function SiteCountingPanel({ view }: { view: SiteCountingView }) {
           <li key={product.slug} className="stack usage-line">
             <h3 className="t-label"><a href={href({ name: "project", slug: product.slug, tab: "velocity", sheet: null })}>{product.title}</a></h3>
             <Counting counting={product.counting} />
+            {product.warnings?.map((warning) => <p key={warning} className="t-small usage-stale" role="note">{warning}</p>)}
           </li>
         ))}
       </ul>

@@ -92,6 +92,8 @@ export interface ReviewGate {
   queued?(request: ReviewRequest, why: string): Promise<void>;
   /** Reviews running now (a restart waits for none). */
   active?(): number;
+  /** The heads under review now, and since when. */
+  reviewing?(): { repo: string; number: number; headSha: string; startedAt: string }[];
 }
 
 /**
@@ -185,6 +187,7 @@ const key = (r: { repo: string; number: number; headSha: string }) => `${r.repo}
 
 export function createReviewGate(opts: ReviewGateOptions): ReviewGate {
   const running = new Map<string, string>();
+  const heads = new Map<string, { repo: string; number: number; headSha: string }>();
   const latest = (request: ReviewRequest): ReviewReceipt | null => {
     if (!existsSync(opts.file)) return null;
     let found: ReviewReceipt | null = null;
@@ -238,6 +241,7 @@ export function createReviewGate(opts: ReviewGateOptions): ReviewGate {
       return send(request, state, description);
     },
     active: () => running.size,
+    reviewing: () => [...running].flatMap(([k, startedAt]) => { const head = heads.get(k); return head ? [{ ...head, startedAt }] : []; }),
     async queued(request, why) {
       if (status(request).state !== "none") return;
       await send(request, "pending", "Waiting for an independent code review.", { phase: "queued", why });
@@ -247,6 +251,7 @@ export function createReviewGate(opts: ReviewGateOptions): ReviewGate {
       if (now.state === "running") return now;
       const startedAt = new Date().toISOString();
       running.set(key(request), startedAt);
+      heads.set(key(request), { repo: request.repo, number: request.number, headSha: request.headSha });
       opts.onStart?.();
       void (async () => {
         await send(request, "pending", "Independent code review running.", { phase: "running", startedAt });
@@ -265,6 +270,7 @@ export function createReviewGate(opts: ReviewGateOptions): ReviewGate {
           await Promise.resolve(opts.onDone?.(request, receipt)).catch(() => {});
         } finally {
           running.delete(key(request));
+          heads.delete(key(request));
         }
       })();
       return { state: "running", startedAt };

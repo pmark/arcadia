@@ -349,10 +349,13 @@ describe("whether each live product is counted", () => {
     const list = siteCounting([
       { ...siteProject([source]), counting: counted },
       { slug: "quiet", title: "Quiet tool" },
+      { slug: "setup", title: "Site in setup", siteAddress: "https://setup.example.com/" },
+      { slug: "site", title: "Counted site", siteAddress: "https://site.example.com/", counting: counted },
       { slug: "pocket", title: "Pocket", releases: [{ kind: "app-store", bundleId: "com.example.pocket" }] }
     ], NOW);
-    expect(list.map((product) => product.slug)).toEqual(["meadow", "pocket"]);
-    expect(list[1].counting.choice).toBe("needs-choice");
+    expect(list.map((product) => product.slug)).toEqual(["meadow", "site", "pocket"]);
+    expect(list[1].pages).toEqual(["https://site.example.com/"]);
+    expect(list[2].counting.choice).toBe("needs-choice");
     expect(JSON.stringify(list)).not.toMatch(/a-client|A client/);
   });
 
@@ -360,7 +363,7 @@ describe("whether each live product is counted", () => {
     const api = new LoopApi(temp(), {}, () => NOW);
     api.registerProject({ slug: "meadow", title: "Meadow", repoPath: temp() });
     api.updateSettings("meadow", { releases: [{ kind: "site", url: "https://meadow.example.com/" }] });
-    expect(api.siteCounting().products).toEqual([{ slug: "meadow", title: "Meadow", counting: expect.objectContaining({ choice: "needs-choice" }) }]);
+    expect(api.siteCounting().products).toEqual([{ slug: "meadow", title: "Meadow", pages: ["https://meadow.example.com/"], counting: expect.objectContaining({ choice: "needs-choice" }) }]);
     expect(() => api.updateSettings("meadow", { counting: { choice: "not-counted" } as never })).toThrow(/reason/);
     api.updateSettings("meadow", { counting: { choice: "not-counted", reason: "it promises no tracking" } });
     expect(api.siteCounting().products[0].counting).toMatchObject({ label: "Not counted", words: "it promises no tracking." });

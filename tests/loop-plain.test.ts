@@ -877,6 +877,9 @@ describe("plain-language asks", () => {
       "arcadia loop vision synthesis --json",
       "arcadia asset path asset:arcadia/chat/2026-12-20/6f90012486a27376.png",
       "arcadia asset list design --json",
+      "arcadia asset list design/x --project arcadia",
+      "codex --version; claude --version; opencode --version",
+      "ps -o pgid= -p 1",
       "arcadia identity resolve --agent codex --tier heavy",
       "arcadia identity resolve --agent codex --model gpt-5.5 --effort high --json",
       "arcadia identity resolve --agent opencode --model opencode-go/glm-5.3-flash",
@@ -900,6 +903,7 @@ describe("plain-language asks", () => {
       "arcadia asset path asset:arcadia/../ppn/x.png",
       "arcadia asset path asset:arcadia/x.png --workspace /elsewhere",
       "arcadia asset list --project ppn",
+      "claude --version -p hi", "opencode run hi", "ps -o command= -p 1", "ps -o pid,args -p 1",
       "arcadia identity resolve --agent codex --workspace /elsewhere",
       "arcadia identity resolve --agent",
       "arcadia identity set --agent codex",
@@ -970,6 +974,42 @@ describe("plain-language asks", () => {
       ["clocksleep", { duration_ms: 24 * 3_600_000 }]
     ] as const) expect(plainForPermit(tool, input, ws).tier, tool).not.toBe("routine");
   });
+  it("lets a builder keep new pictures of its work beside its own Project's others", () => {
+    const base = fs.realpathSync(fs.mkdtempSync(path.join("/tmp", "arcadia-pictures-")));
+    try {
+      const root = path.join(base, "run", "worktree");
+      const scratch = path.join(base, "shots");
+      fs.mkdirSync(path.join(root, "test-results"), { recursive: true });
+      fs.mkdirSync(scratch);
+      for (const file of [path.join(root, "test-results", "a.png"), path.join(scratch, "b.png"), path.join(scratch, "notes.txt"), path.join(base, "run", "c.png")]) fs.writeFileSync(file, "x");
+      fs.symlinkSync(path.join(base, "run", "c.png"), path.join(scratch, "link.png"));
+      const tier = (command: string, slug: string | null = "arcadia") => plainForPermit("Bash", { command, workdir: root }, { project: "Arcadia", slug, workspace: root, shellStartsInWorktree: true }).tier;
+      const own = path.join(root, "test-results", "a.png");
+      for (const command of [`arcadia asset add design/x ${scratch}/b.png ${own} --project arcadia`, "arcadia asset add design/x test-results/a.png", "arcadia asset add design test-results/a.png --json"]) expect(tier(command), command).toBe("routine");
+      for (const command of [
+        "arcadia asset add design/x test-results/a.png --replace", "arcadia asset add design/x test-results/a.png --project ppn", "arcadia asset add design/x test-results/a.png --workspace /elsewhere",
+        "arcadia asset add ../x test-results/a.png", "arcadia asset add design/x test-results/missing.png", "arcadia asset add design/x", `arcadia asset add design/x ${scratch}/notes.txt`,
+        `arcadia asset add design/x ${scratch}/link.png`, `arcadia asset add design/x ${base}/run/c.png`, "arcadia asset add design/x /etc/shot.png", "arcadia asset add design/x ~/Desktop/shot.png"
+      ]) expect(tier(command), command).not.toBe("routine");
+      expect(tier("arcadia asset add design/x test-results/a.png", null)).not.toBe("routine");
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it("reads a pattern the same when the worker names its own copy as the working folder", () => {
+    const base = fs.realpathSync(fs.mkdtempSync(path.join("/tmp", "arcadia-pattern-")));
+    try {
+      fs.mkdirSync(path.join(base, "tests"));
+      fs.writeFileSync(path.join(base, "tests", "loop-a.test.ts"), "x");
+      const tier = (workdir?: string) => plainForPermit("Bash", { command: "rg -n x tests/loop*.test.ts", workdir }, { workspace: base, shellStartsInWorktree: true }).tier;
+      expect([tier(), tier(base)]).toEqual(["routine", "routine"]);
+      expect(tier(path.join(base, "tests"))).not.toBe("routine");
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
+
   it("lets plain files be copied into its own copy, and still asks when a copy reaches or carries more", () => {
     const base = fs.mkdtempSync(path.join(os.tmpdir(), "arcadia-plain-copy-"));
     const scratch = fs.mkdtempSync("/tmp/harbor-repulsion.");
@@ -1063,6 +1103,10 @@ describe("plain-language asks", () => {
         { repository_full_name: "pmark/arcadia", title: "x", body: "cc @someone" }, { title: "x" }
       ]) expect(tool(input), JSON.stringify(input)).not.toBe("routine");
       expect(plainForPermit("mcp__codex_apps__github__create_issue", { repository_full_name: "pmark/arcadia", title: "x" }, { ...wt, repo: null }).tier).not.toBe("routine");
+      // Workers also call it repo_full_name; never both, and never another project's.
+      expect(tool({ repo_full_name: "pmark/arcadia", title: "x" })).toBe("routine");
+      expect(tool({ repo_full_name: "someone/else", title: "x" })).not.toBe("routine");
+      expect(tool({ repo_full_name: "someone/else", repository_full_name: "pmark/arcadia", title: "x" })).not.toBe("routine");
     } finally {
       fs.rmSync(tree, { recursive: true, force: true });
     }

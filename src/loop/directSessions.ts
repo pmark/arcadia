@@ -425,7 +425,8 @@ export class DirectSessions {
     return this.view(support);
   }
 
-  private lastSupport = new Map<SessionAgent, FindResult>();
+  /** What the last look found each agent able to show. */
+  lastSupport = new Map<SessionAgent, FindResult>();
 
   /** A session's own report of what it is doing. Refused when the operator turned its agent off. */
   report(input: SessionReport): DirectSession {
@@ -505,12 +506,12 @@ export class DirectSessions {
     return { project: slug, taskId, planId: planId ?? task?.planId ?? null };
   }
 
-  /** What is recorded, shown for the last day, with the coverage gaps. Reads only; looks for nothing. */
-  view(support: Map<SessionAgent, FindResult> = new Map()): DirectSessionsView {
+  /** What is recorded, shown for the last day (or as many hours as asked, within the days kept), with the coverage gaps. Reads only; looks for nothing. */
+  view(support: Map<SessionAgent, FindResult> = new Map(), hours = SESSION_WINDOW_HOURS): DirectSessionsView {
     const now = this.clock().getTime();
     const file = this.read();
     const shown = file.sessions
-      .filter((s) => now - Date.parse(s.lastEvidenceAt) <= SESSION_WINDOW_HOURS * 3_600_000)
+      .filter((s) => now - Date.parse(s.lastEvidenceAt) <= hours * 3_600_000)
       .map((s): DirectSessionView => ({ ...s, name: SESSION_AGENT_NAMES[s.agent], state: sessionState(s, now) }))
       .sort((a, b) => b.lastEvidenceAt.localeCompare(a.lastEvidenceAt));
     const coverage = SESSION_AGENTS.map((agent): AgentCoverage => {

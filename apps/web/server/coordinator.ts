@@ -32,6 +32,7 @@ import type { OutputLedger } from "./library.ts";
 import { approvalLines, type ApprovalsRead } from "./approvalLines.ts";
 import { assetRefsIn, outputsFromLinks, outputsPart, type Output } from "../src/contract/outputs.ts";
 import { coordinatorName } from "../../../src/loop/personas.ts";
+import { appendConversationHandoff } from "../../../src/loop/sessionHandoffs.ts";
 import { noneLine, restUntil, switchLine, type AgentRest, type CoordinatorAgent, type Skipped, type Unavailable } from "./coordinatorAgents.ts";
 
 /** One turn of the coordinator, as the chat needs it. The Agent SDK adapter is one implementation. */
@@ -257,6 +258,22 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
   /** One session file per agent: one agent's session ids never go to another. */
   const sessionMaps = new Map(agents.map((agent) => [agent.id, new SessionMap(opts.stateDir, agent.sessionName || undefined)]));
   const sessionsOf = (agent: CoordinatorAgent) => sessionMaps.get(agent.id)!;
+  /** The session a failed turn left behind, until the next one takes over. */
+  const dropped = new Map<string, Held>();
+  /** Notes that another session now holds the conversation, so the operator can see it happened (src/loop/sessionHandoffs.ts). */
+  const noteHandoff = (slug: string, held: Held | null, agent: CoordinatorAgent, passedOver: boolean) => {
+    const session = sessionsOf(agent).get(slug);
+    const left = dropped.get(slug);
+    // The session that held the conversation when the turn began; a failed one only where none did, or where it is that one.
+    const before = held && left?.session !== held.session ? held : left ?? held;
+    if (session) dropped.delete(slug);
+    if (!opts.stateDir || !session || !before || before.session === session) return;
+    try {
+      appendConversationHandoff(opts.stateDir, { at: now().toISOString(), project: slug, from: { agent: before.agent.label, session: before.session }, to: { agent: agent.label, session }, why: before.agent !== agent && passedOver ? "unavailable" : before.failed ? "failed" : "fresh" });
+    } catch (error) {
+      console.warn(`[arcadia] ${slug}: session handoff not noted: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
   const restingUntil = (agent: CoordinatorAgent): Date | null => {
     try {
       const until = opts.rest?.until(agent.id);
@@ -369,6 +386,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
   ): Promise<{ final: string; failed: string | null; agent: CoordinatorAgent | null; hash?: string }> => {
     // The operator's own time, as everywhere in the room: Pacific unless the Project says otherwise.
     const zone = await opts.source.project(slug).then((p) => p.settings.timeZone ?? "America/Los_Angeles", () => "America/Los_Angeles");
+    const held = agents.flatMap((agent) => { const session = sessionsOf(agent).get(slug); return session ? [{ agent, session }] : []; })[0] ?? dropped.get(slug) ?? null;
     if (!plan.tryOrder.length) return { final: "", failed: `none of the coding agents the operator allows can run ${coordinatorName()}`, agent: null };
     const skipped: (Skipped & { id: string })[] = [];
     for (const [i, agent] of plan.tryOrder.entries()) {
@@ -394,7 +412,12 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         }
         onEvent(ev);
       }
-      if (failed) sessions.delete(slug);
+      if (failed) {
+        const session = sessions.get(slug);
+        // One that began this very turn and never answered held nothing.
+        if (session && (acted || held?.session === session)) dropped.set(slug, { agent, session, failed: true });
+        sessions.delete(slug);
+      }
       if (input.signal.aborted) return { final, failed, agent, hash: target.hash };
       if (failed && unavailable && !acted && !input.signal.aborted) {
         const until = unavailable === "usage" ? restUntil(failed, now()) : null;
@@ -417,6 +440,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
       // Agents set aside for usage that come before this one in the operator's order were passed over too.
       const passed = plan.listed.slice(0, plan.listed.indexOf(agent)).filter((a) => !skipped.some((s) => s.id === a.id) && restingUntil(a)).map((a) => ({ id: a.id, label: a.label, why: "usage" as const, message: "", until: restingUntil(a)! }));
       const over = [...passed, ...skipped];
+      noteHandoff(slug, held, agent, over.length > 0);
       if (over.length && final.trim()) {
         const line = `\n\n${switchLine(agent.label, over, now(), zone)}`;
         final = `${final.trimEnd()}${line}`;
@@ -845,6 +869,9 @@ function answeredLine(card: DecisionCard): string {
   const label = card.options.find((o) => o.id === card.answer?.optionId)?.label ?? "acknowledged";
   return `Operator answered the card "${card.title}": ${label}${card.answer?.note ? ` (note: ${card.answer.note})` : ""}.`;
 }
+
+/** A session that held a Project's conversation. */
+interface Held { agent: CoordinatorAgent; session: string; failed?: true }
 
 /**
  * Per Project: the runtime's session id, so the conversation resumes across
