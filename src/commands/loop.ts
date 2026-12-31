@@ -1480,7 +1480,7 @@ function registerReleaseCommands(loop: Command, common: (command: Command) => Co
       if (options.set !== undefined) loopApi.updateSettings(slug, { usage: JSON.parse(options.set) });
       const usage = loopApi.productUsage(slug);
       const said = (metric: (typeof usage.lines)[number]["metric"]) => metric.state === "measured"
-        ? `${metric.weeks.map((week) => `${week.start}..${week.end} ${week.value ?? "unknown"}${week.count !== undefined ? ` (${week.count})` : ""}`).join(", ")} · ${metric.source}, ${metric.asOf}${metric.stale ? ` · ${metric.stale}` : ""}`
+        ? `${metric.weeks.map((week) => `${week.start}..${week.end} ${week.estimate ? "about " : ""}${week.value ?? "unknown"}${week.count !== undefined ? ` (${week.count})` : ""}`).join(", ")} · ${metric.source}, ${metric.asOf}${metric.stale ? ` · ${metric.stale}` : ""}`
         : metric.state === "unavailable" ? `Unavailable: ${metric.why} (${metric.source}${metric.asOf ? `, ${metric.asOf}` : ""})`
         : `Not connected: ${metric.why}${metric.setup ? ` · To connect (${metric.setup.minutes} min): ${metric.setup.page}, ${metric.setup.access}; key goes in ${metric.setup.keyPlace}${metric.setup.command ? `; then run: ${metric.setup.command}` : ""}` : ""}`;
       const events = usage.events;

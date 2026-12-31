@@ -1070,7 +1070,11 @@ export interface ReleasesView {
  * never zero: a line is measured, not connected or unavailable, in words.
  */
 export interface UsageSetup { page: string; access: string; keyPlace: string; minutes: number; command?: string }
-export interface UsageWeek { start: string; end: string; value: number | null; count?: number }
+export interface UsageWeek {
+  start: string; end: string; value: number | null; count?: number;
+  /** The provider worked it out from a sample, so it can be far off. */
+  estimate?: true;
+}
 export type UsageMetric =
   | { state: "measured"; source: string; asOf: string; weeks: UsageWeek[]; stale: string | null; note: string | null }
   | { state: "not-connected"; why: string; setup?: UsageSetup; sourceIndex?: number }

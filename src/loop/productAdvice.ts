@@ -30,8 +30,9 @@ const held = (slug: string) => slug.replace(/[-_]/g, "").toLowerCase() === "numb
 function samples(usage: ProductUsage, now: Date, report: string): Sample[] {
   const metric = usage.lines.find((line) => line.key === "visitors")?.metric;
   if (metric?.state !== "measured" || metric.stale || metric.asOf > day(now)) return [];
-  return metric.weeks.flatMap(({ start, end, value }) =>
-    value !== null && end <= day(now) && end === shift(start, 7) && end <= shift(metric.asOf, 1)
+  // An estimate from a sample can be far off, so it never supports a comparison.
+  return metric.weeks.flatMap(({ start, end, value, estimate }) =>
+    value !== null && !estimate && end <= day(now) && end === shift(start, 7) && end <= shift(metric.asOf, 1)
       ? [{ start, end, value, source: metric.source, report, asOf: metric.asOf }] : []
   ).sort((a, b) => a.start.localeCompare(b.start));
 }

@@ -57,7 +57,11 @@ export interface UsageSource {
   setup?: UsageSetup;
 }
 
-export interface UsageWeek { start: string; end: string; value: number | null; count?: number }
+export interface UsageWeek {
+  start: string; end: string; value: number | null; count?: number;
+  /** The provider worked it out from a sample, so it can be far off. */
+  estimate?: true;
+}
 export type UsageMetric =
   | { state: "measured"; source: string; asOf: string; weeks: UsageWeek[]; stale: string | null; note: string | null }
   | { state: "not-connected"; why: string; setup?: UsageSetup; sourceIndex?: number }
@@ -164,7 +168,9 @@ function readJson(file: string): { ok: true; data: unknown } | { ok: false; miss
 const SITE_ANALYTICS = "Cloudflare Web Analytics, from the daily site-analytics report";
 const dailyFailure = (error: unknown) => `The last daily run failed${typeof error === "string" ? `: ${error.slice(0, 200)}` : "."}`;
 
-interface SiteRow { key?: unknown; status?: unknown; traffic?: { value?: { history?: unknown }; error?: unknown; skipped?: unknown }; events?: { value?: { rows?: unknown; datasetPending?: unknown } | null; error?: unknown; skipped?: unknown } }
+/** Each period's `sampleInterval` is how many visits one read visit stands for: 1 is a full count. Older reports lack it. */
+interface HistoryRow { kind?: unknown; start?: unknown; end?: unknown; visits?: unknown; sampleInterval?: unknown }
+interface SiteRow { key?: unknown; status?: unknown; traffic?: { value?: { history?: unknown; week?: { visits?: unknown } }; error?: unknown; skipped?: unknown }; events?: { value?: { rows?: unknown; datasetPending?: unknown } | null; error?: unknown; skipped?: unknown } }
 
 /** The daily report as data. Totals only; the file holds no token, account or site tag. */
 function siteAnalytics(source: UsageSource, now: Date): Found {
@@ -192,10 +198,18 @@ function siteAnalytics(source: UsageSource, now: Date): Found {
   if (traffic?.skipped) found.visitors = { state: "not-connected", why: "The daily report doesn't count visits for this site." };
   else if (traffic?.error || !Array.isArray(traffic?.value?.history)) found.visitors = { state: "unavailable", source: SITE_ANALYTICS, asOf, why: "The report couldn't count visits for this site." };
   else {
-    const weeks = (traffic.value.history as { kind?: unknown; start?: unknown; end?: unknown; visits?: unknown }[])
+    const summary = traffic.value.week;
+    const lastEnd = shift(asOf, 1);
+    const weeks: UsageWeek[] = (traffic.value.history as HistoryRow[])
       .filter((row) => row?.kind === "weekly" && validDay(row.start) && validDay(row.end))
-      .map((row) => ({ start: day(row.start as string), end: day(row.end as string), value: count(row.visits) }));
-    found.visitors = { state: "measured", source: SITE_ANALYTICS, asOf, weeks, stale, note: note ?? "Visits, not people: Cloudflare samples them." };
+      .map((row) => {
+        const end = day(row.end as string), visits = count(row.visits);
+        // The report also gives the last seven days on their own. When the two disagree, neither can be trusted.
+        const value = summary && end === lastEnd && count(summary.visits) !== visits ? null : visits;
+        return { start: day(row.start as string), end, value, ...(value !== null && Number(row.sampleInterval) > 1 ? { estimate: true as const } : {}) };
+      });
+    const estimates = weeks.some((week) => week.estimate) ? " \"About\" marks an estimate from a sample, which can be far off for a small site." : "";
+    found.visitors = { state: "measured", source: SITE_ANALYTICS, asOf, weeks, stale, note: `${note ?? "Visits, not people."}${estimates}` };
   }
 
   const events = site.events;
@@ -296,11 +310,22 @@ const endSentence = (value: string) => /[.!?]$/.test(value.trim()) ? value.trim(
 const NEEDS_CHOICE = "Choose one: counted, counted elsewhere, or not counted with a reason.";
 const CHECK_LABEL = { confirmed: "checked", absent: "not in the daily report", "no-visits": "no visits yet", unknown: "can't be checked" } as const;
 
+/** Days count too: a site counted since yesterday may have no weekly total yet. */
+const hasVisits = (site: SiteRow | null) => Array.isArray(site?.traffic?.value?.history)
+  && (site.traffic.value.history as HistoryRow[]).some((row) => (count(row?.visits) ?? 0) > 0);
+
 /** The product's counting choice, and for "counted" what the daily report says about it. */
 export function countingView(project: UsageProject, now: Date): CountingView {
   const counting = project.counting;
   const none = { check: null, source: null, asOf: null };
-  if (!counting || countingProblem(counting)) return { choice: "needs-choice", label: "Needs a choice", words: NEEDS_CHOICE, ...none };
+  if (!counting || countingProblem(counting)) {
+    const seen = (project.usage ?? []).filter((source) => source.kind === "site-analytics")
+      .map((source) => readSiteReport(source, now)).find((found) => found.kind === "ok" && hasVisits(found.site));
+    // The choice stays the operator's, but the question is a different one when the visits are already there.
+    return seen?.kind === "ok"
+      ? { choice: "needs-choice", label: "Counted already, to confirm", words: `Its visits are in the daily report for ${seen.asOf}. Choose counted to confirm it.`, check: null, source: SITE_ANALYTICS, asOf: seen.asOf }
+      : { choice: "needs-choice", label: "Needs a choice", words: NEEDS_CHOICE, ...none };
+  }
   if (counting.choice === "counted-elsewhere") return { choice: counting.choice, label: "Counted elsewhere", words: endSentence(counting.where), ...none };
   if (counting.choice === "not-counted") return { choice: counting.choice, label: "Not counted", words: endSentence(counting.reason), ...none };
   const sources = (project.usage ?? []).filter((source) => source.kind === "site-analytics");
@@ -317,14 +342,11 @@ export function countingView(project: UsageProject, now: Date): CountingView {
     else {
       const old = found.stale ? " The report is old: the daily job hasn't updated it since." : "";
       const traffic = found.site?.traffic;
-      const history = Array.isArray(traffic?.value?.history) ? (traffic.value.history as { kind?: unknown; visits?: unknown }[]).filter((row) => row?.kind === "weekly") : null;
-      const visits = history?.map((row) => count(row.visits)) ?? [];
       if (!found.site) view = said("absent", `This site isn't in the daily report for ${found.asOf}.${old}`, found.asOf);
       else if (traffic?.skipped) view = said("absent", `The daily report for ${found.asOf} doesn't count this site's visits.${old}`, found.asOf);
-      else if (traffic?.error || !history) view = said("unknown", `The daily report for ${found.asOf} couldn't count this site's visits.${old}`, found.asOf);
-      else if (visits.some((n) => n !== null && n > 0)) view = said("confirmed", `Visits are in the daily report for ${found.asOf}.${old}`, found.asOf);
-      else if (!visits.length) view = said("no-visits", `It is in the daily report for ${found.asOf}, with no weeks of visits yet.${old}`, found.asOf);
-      // The daily job writes null when Cloudflare has no page loads for a week: none recorded yet, which is not a count of zero.
+      else if (traffic?.error || !Array.isArray(traffic?.value?.history)) view = said("unknown", `The daily report for ${found.asOf} couldn't count this site's visits.${old}`, found.asOf);
+      else if (hasVisits(found.site)) view = said("confirmed", `Visits are in the daily report for ${found.asOf}.${old}`, found.asOf);
+      // The daily job writes null when Cloudflare has no page loads for a period: none recorded yet, which is not a count of zero.
       else view = said("no-visits", `It is in the daily report for ${found.asOf}, with no visits recorded yet.${old}`, found.asOf);
     }
     if (view.check === "confirmed") return view;

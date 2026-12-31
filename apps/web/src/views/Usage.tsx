@@ -24,7 +24,7 @@ export const weekWords = (week: UsageWeek) => `${dayWords(week.start)} – ${day
 export const valueWords = (key: string, week: UsageWeek) => {
   if (week.value === null) return "unknown";
   if (key === "ratings") return `${week.value.toFixed(1)} of 5${week.count !== undefined ? ` (${week.count.toLocaleString("en-US")} ${week.count === 1 ? "rating" : "ratings"})` : ""}`;
-  return week.value.toLocaleString("en-US");
+  return `${week.estimate ? "about " : ""}${week.value.toLocaleString("en-US")}`;
 };
 
 export function ProductUsage({ slug }: { slug: string }) {

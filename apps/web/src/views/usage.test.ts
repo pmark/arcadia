@@ -97,6 +97,7 @@ describe("a Project's Customers section", () => {
     expect(weekWords({ start: "2026-12-23", end: "2026-12-30", value: 1 })).toBe("Dec 23 – Dec 29");
     expect(valueWords("visitors", { start: "", end: "", value: null })).toBe("unknown");
     expect(valueWords("visitors", { start: "", end: "", value: 1234 })).toBe("1,234");
+    expect(valueWords("visitors", { start: "", end: "", value: 100, estimate: true })).toBe("about 100");
     expect(valueWords("ratings", { start: "", end: "", value: 4, count: 1 })).toBe("4.0 of 5 (1 rating)");
   });
 });
