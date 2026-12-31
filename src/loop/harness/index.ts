@@ -5,6 +5,7 @@
  */
 import { claudeHarness } from "./claude.js";
 import { codexHarness } from "./codex.js";
+import { opencodeHarness } from "./opencode.js";
 import type { HarnessAdapter } from "./types.js";
 
 export type { HarnessAdapter, HarnessCapabilities, HarnessLaunch, HarnessLaunchContext } from "./types.js";
@@ -17,7 +18,7 @@ export const WORKER_HARNESS_ENV = "ARCADIA_WORKER_HARNESS";
 /** A custom worker command has no guard; it runs only with ARCADIA_ALLOW_UNGUARDED_WORKER=1. */
 export const UNGUARDED_WORKER_ENV = "ARCADIA_ALLOW_UNGUARDED_WORKER";
 
-export const HARNESSES: readonly HarnessAdapter[] = [claudeHarness, codexHarness];
+export const HARNESSES: readonly HarnessAdapter[] = [claudeHarness, codexHarness, opencodeHarness];
 
 export function harnessIds(): string[] {
   return HARNESSES.map((harness) => harness.id);

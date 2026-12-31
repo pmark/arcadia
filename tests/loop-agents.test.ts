@@ -112,7 +112,7 @@ describe("choosing the agent", () => {
     expect(router.choose(clear, NOW)).toEqual({ ok: false, reason: "Codex is out of usage until 1:00 PM. Claude Code is out of usage until 2:00 PM." });
     expect(router.choose(clear, new Date(NOW.getTime() + 3_600_000))).toEqual({ ok: true, agent: "codex" });
     // Saving again tries every agent afresh.
-    expect(save(api, ["codex"]).agents.available.map((agent) => agent.limitedUntil)).toEqual([null, null]);
+    expect(save(api, ["codex"]).agents.available.every((agent) => agent.limitedUntil === null)).toBe(true);
   });
 
   it("takes turns, and sets aside an agent whose account already reports a used-up window", () => {

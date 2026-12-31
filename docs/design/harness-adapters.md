@@ -65,9 +65,76 @@ syntax. Each adapter turns it into the harness's own mechanism:
   `onFailure: "block"`, so a broken hook blocks the command instead of letting
   it through.
 
-Shared pieces both harnesses use unchanged: the notes hook
+Shared pieces the harnesses reuse: the notes hook
 (`scripts/loop-notes-hook.mjs`, Codex's PostToolUse/Stop hook format matches
 Claude's), the asks folder and its cards (`permit.ts`), the outcome line.
+
+## OpenCode workers
+
+Arcadia supports stable OpenCode **1.x from 1.19.3**. Earlier releases,
+prereleases and **2.x** are refused. The adapter uses the 1.x JSON config
+and local plugin API. It runs `opencode run --format json`, which rejects
+unanswered native permission prompts in headless 1.x unless auto approval
+is requested. Arcadia omits auto approval. The plugin waits on
+Arcadia's approval card inside `tool.execute.before`, then allows the call
+or throws. An unanswered card follows the same deadline and refusal policy
+as Codex. OpenCode 2 moves terminal settings to `cli.json`, supports an
+ordered server `permissions` array and uses a new plugin API. Its
+noninteractive runner rejects unanswered prompts, including required
+permission requests when auto approval is enabled. Arcadia needs a
+separate conformance pass before supporting it.
+[1.19.3 run source](https://github.com/anomalyco/opencode/blob/v1.19.3/packages/opencode/src/cli/cmd/run.ts) ·
+[1.19.3 config docs](https://github.com/anomalyco/opencode/blob/v1.19.3/packages/web/src/content/docs/config.mdx) ·
+[1.19.3 plugin docs](https://github.com/anomalyco/opencode/blob/v1.19.3/packages/web/src/content/docs/plugins.mdx) ·
+[2.x migration](https://opencode.ai/v2/docs/migrate-v1/) ·
+[2.x runner](https://github.com/anomalyco/opencode/blob/a131618/packages/cli/src/run/noninteractive.ts)
+
+- The launcher generates a config and plugin inside the run folder. Native
+  config starts with all tools denied and no usable model provider. The
+  plugin installs the shared guard and opens the supported tools and
+  OpenCode Go provider. The launcher refuses the outcome if the plugin
+  never initializes. Each tool call passes through the shared worker
+  policy before execution. OpenCode adds no OS sandbox.
+- The adapter refuses managed configuration and well-known auth entries
+  that can introduce remote plugins. Its dedicated worker session database
+  keeps resumes available without loading an active Console organization's
+  config. The native Go sign-in stays in OpenCode's existing auth store.
+- The plugin uses the existing notes folder and tool log. A pending note
+  reaches the model with the next completed tool result or its next system
+  prompt.
+- OpenCode assigns a `ses_…` ID. Resume passes `--session <id>` with the
+  new brief on stdin in the original working directory. The plugin keeps
+  a live session transcript under
+  `$XDG_DATA_HOME/opencode/arcadia-worker-sessions/<id>.jsonl` (default
+  `~/.local/share`). It records prompts, completed assistant text and
+  tool results, including TodoWrite. The reader folds tools and applies
+  the shared display cleaning. The final outcome comes from the CLI's
+  assistant text events.
+- OpenCode is off until saved under **Settings → Coding agents**. It uses
+  the existing Go subscription spend check with the pinned standard-tier
+  model. The adapter scopes OpenCode's
+  config to the run and disables automatic updates. The host supplies
+  the binary and its existing sign-in. Keep Claude Code or Codex enabled
+  for Rowan's chat.
+
+### First local model trial
+
+Keep the same plugin and permission rules. Add an explicitly approved
+OpenAI-compatible provider using `@ai-sdk/openai-compatible`, with its
+`baseURL` set to Arcadia Intelligence's existing
+`ARCADIA_LITELLM_BASE_URL` plus `/v1` (default
+`http://127.0.0.1:4000/v1`). Pin
+`ARCADIA_LITELLM_LOCAL_TEXT_ROUTE` (default `arcadia-default`) after
+verifying that alias supports tool calls and has a local-only backend.
+Supply the existing proxy credential through the host's secret mechanism.
+The launch allowlist and spend check must explicitly accept that local
+route before the trial. See the [LiteLLM route registry](../intelligence/LITELLM_CONFIGURATION.md)
+and [OpenCode custom providers](https://opencode.ai/docs/providers/#custom-provider).
+
+Start with read-only documentation questions in a fixture repo, then a
+documentation correction and a deterministic unit test in a throwaway
+worktree. Verify denial, an unanswered ask, note delivery, resume,
+checklist and outcome before trying broader code changes.
 
 ## Codex specifics (checked against openai/codex main, 2026-12-12)
 
@@ -211,4 +278,5 @@ and one secrets seed in its own format).
 1. Claude Code becomes the first adapter. No behavior change (argv pinned by tests).
 2. Codex adapter, guard hook, conformance suite.
 3. `--harness` switch; custom commands need the unguarded opt-in.
-4. Later: OpenCode, harness per project/task in the app, a smoke test on the Mac.
+4. OpenCode as an opt-in worker. Run the shared suite and a Mac smoke test
+   before using it for daily work.

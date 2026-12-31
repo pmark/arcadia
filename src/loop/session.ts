@@ -133,7 +133,7 @@ function cachedSession(sessionId: string, source: SessionSource): { file: string
   const harness = source.harness ?? claudeHarness;
   if (!harness.session) return null;
   const env = source.env ?? process.env;
-  const key = `${harness.id}\0${env.CLAUDE_CONFIG_DIR ?? ""}\0${env.CODEX_HOME ?? ""}\0${sessionId}`;
+  const key = `${harness.id}\0${env.CLAUDE_CONFIG_DIR ?? ""}\0${env.CODEX_HOME ?? ""}\0${env.XDG_DATA_HOME ?? env.HOME ?? ""}\0${sessionId}`;
   const known = transcriptPaths.get(key);
   if (known && existsSync(known)) return { file: known, reader: harness.session };
   const found = sessionFile(sessionId, source);

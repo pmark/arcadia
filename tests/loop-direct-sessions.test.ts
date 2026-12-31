@@ -380,6 +380,12 @@ describe("the CLI", () => {
     }
   }
 
+  it.each([["tick"], ["launch", "A1"], ["run"]])("refuses an OpenCode CLI override before acting (%s)", async (...args) => {
+    const dir = mkdtempSync(path.join(tmpdir(), "loop-opencode-cli-"));
+    temporary.push(dir);
+    await expect(cli([...args, "--state", dir, "--harness", "opencode"])).rejects.toThrow(/Turn on OpenCode in Settings/);
+  });
+
   it("watch, report, link and list", async ({ onTestFinished }) => {
     // The CLI creates its own LoopApi, so match its discovery window to the fixture's timestamps.
     vi.useFakeTimers({ toFake: ["Date"], now: T0 });

@@ -8,10 +8,13 @@ import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { claudeHarness, codexHarness, HARNESSES, harnessById, resolveHarness, type HarnessAdapter } from "../src/loop/harness/index.js";
 import { BROWSER_FILE, CODEX_MIN_VERSION, codexVersionAtLeast, guardHookPath, inlineToml, isolatedBrowserOverrides, managedHooksOnly } from "../src/loop/harness/codex.js";
+import { opencodeHarness, OPENCODE_MIN_VERSION } from "../src/loop/harness/opencode.js";
+import { resolveChoice } from "../src/loop/harness/models.js";
+import { AgentRouter, agentSettings } from "../src/loop/agents.js";
 import { DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY, SCHEDULED_WORKER_READS } from "../src/loop/harness/policy.js";
 import { notesDirOf } from "../src/loop/notes.js";
 import { asksDirOf, PERMIT_TOOL } from "../src/loop/permit.js";
@@ -82,7 +85,19 @@ function codexEffective(argv: string[], runDir: string): Effective {
   };
 }
 
-const EFFECTIVE: Record<string, (argv: string[], runDir: string) => Effective> = { claude: claudeEffective, codex: codexEffective };
+const openCodeConfig = (argv: string[]) => JSON.parse(argv.find((arg) => arg.startsWith("OPENCODE_CONFIG_CONTENT="))!.slice("OPENCODE_CONFIG_CONTENT=".length));
+
+function opencodeEffective(argv: string[], runDir: string): Effective {
+  const config = openCodeConfig(argv);
+  const plugin = readFileSync(fileURLToPath(config.plugin[0]), "utf8");
+  const policy = JSON.parse(readFileSync(path.join(runDir, "guard.json"), "utf8"));
+  return {
+    allow: policy.allow, deny: policy.deny, ask: policy.ask, asksDir: policy.asksDir,
+    notesDir: plugin.includes(JSON.stringify(notesDirOf(runDir))) ? notesDirOf(runDir) : null
+  };
+}
+
+const EFFECTIVE: Record<string, (argv: string[], runDir: string) => Effective> = { claude: claudeEffective, codex: codexEffective, opencode: opencodeEffective };
 
 /** A finished run's output, as each harness writes it. */
 function writeFinishedRun(harness: HarnessAdapter, runDir: string, outcomeLine: string, sessionId: string): void {
@@ -94,19 +109,23 @@ function writeFinishedRun(harness: HarnessAdapter, runDir: string, outcomeLine: 
       JSON.stringify({ type: "item.completed", item: { id: "1", type: "agent_message", text: `All done.\n${outcomeLine}` } })
     ].join("\n"));
     writeFileSync(path.join(runDir, "last-message.txt"), `All done.\n${outcomeLine}\n`);
+  } else if (harness.id === "opencode") {
+    writeFileSync(path.join(runDir, "out.log"), JSON.stringify({ type: "text", sessionID: sessionId, part: { text: `All done.\n${outcomeLine}` } }));
   } else {
     throw new Error(`No finished-run fixture for ${harness.id}: add one with the adapter.`);
   }
 }
 
 function context(runDir: string, cwd: string, env: NodeJS.ProcessEnv = {}, session: { id: string; resume: boolean } | null = null) {
-  return { runDir, cwd, allowTools: ["Bash(make:*)"], session, autoMode: false, deadline: new Date(Date.now() + 60 * 60_000), env, nodePath: process.execPath };
+  return { runDir, cwd, allowTools: ["Bash(make:*)"], session, autoMode: false, deadline: new Date(Date.now() + 60 * 60_000), env: { XDG_DATA_HOME: path.join(runDir, "data"), ...env }, nodePath: process.execPath };
 }
 
 const SESSION = "0b6a3c1e-1d2f-4a5b-9c8d-7e6f5a4b3c2d";
+const OPEN_SESSION = "ses_arcadiaExample1";
 
 describe.each(HARNESSES.map((harness) => [harness.id, harness] as const))("harness %s", (id, harness) => {
   const effective = EFFECTIVE[id];
+  const sessionId = id === "opencode" ? OPEN_SESSION : SESSION;
 
   it("has a conformance reader and a guard", () => {
     expect(effective, `add an Effective reader for ${id}`).toBeTypeOf("function");
@@ -169,11 +188,11 @@ describe.each(HARNESSES.map((harness) => [harness.id, harness] as const))("harne
 
   it("resumes a session by id", () => {
     const runDir = tempDir();
-    const launch = harness.launch(context(runDir, gitRepo(), {}, { id: SESSION, resume: true }));
+    const launch = harness.launch(context(runDir, gitRepo(), {}, { id: sessionId, resume: true }));
     expect(harness.capabilities.resume).toBe(true);
-    const at = launch.argv.indexOf(SESSION);
+    const at = launch.argv.indexOf(sessionId);
     expect(at).toBeGreaterThan(0);
-    expect(["--resume", "resume"]).toContain(launch.argv[at - 1]);
+    expect(["--resume", "resume", "--session"]).toContain(launch.argv[at - 1]);
   });
 
   it("names its session, pinned up front or read back from the run", () => {
@@ -183,15 +202,15 @@ describe.each(HARNESSES.map((harness) => [harness.id, harness] as const))("harne
       expect(launch.argv).toContain(SESSION);
     } else {
       expect(harness.sessionIdOf?.(runDir) ?? null).toBeNull();
-      writeFinishedRun(harness, runDir, "{}", SESSION);
-      expect(harness.sessionIdOf?.(runDir)).toBe(SESSION);
+      writeFinishedRun(harness, runDir, "{}", sessionId);
+      expect(harness.sessionIdOf?.(runDir)).toBe(sessionId);
     }
   });
 
   it("yields the worker's outcome line", () => {
     const runDir = tempDir();
     const line = JSON.stringify({ kind: "done", summary: "Fixed it", links: ["https://github.com/o/r/pull/1"] });
-    writeFinishedRun(harness, runDir, line, SESSION);
+    writeFinishedRun(harness, runDir, line, sessionId);
     expect(parseWorkerOutcome(harness.outcomeText(runDir))).toEqual({ kind: "done", summary: "Fixed it", links: ["https://github.com/o/r/pull/1"] });
   });
 
@@ -203,10 +222,8 @@ describe.each(HARNESSES.map((harness) => [harness.id, harness] as const))("harne
 });
 
 /**
- * Session reading, for every harness: recorded worker sessions, cleaned with
- * scripts/clean-session-fixture.mjs, read as the same kinds of entry. A new
- * harness adds its fixtures, where its sessions live (PLACE) and how one of
- * its tool calls looks (SEED), for the secrets check.
+ * Session fixtures prove the same entry kinds, storage lookup and output
+ * cleaning for every harness. Clean real sessions with clean-session-fixture.mjs.
  */
 const FIXTURES_DIR = path.join(__dirname, "fixtures", "harness-sessions");
 const fixture = (name: string) => readFileSync(path.join(FIXTURES_DIR, name), "utf8");
@@ -227,7 +244,9 @@ const SESSION_FIXTURES: Record<string, SessionFixture[]> = {
     { file: "codex-worker.jsonl", kinds: ["brief", "text", "tools", "outcome"], checklist: null },
     // An interactive Codex session, 2026-08-03, that kept a plan through tools.update_plan in code mode.
     { file: "codex-plan.jsonl", kinds: ["brief", "said", "text", "tools"], checklist: { done: 5, total: 5 } }
-  ]
+  ],
+  // Synthetic plugin transcript; the native CLI smoke is separate.
+  opencode: [{ file: "opencode-worker.jsonl", kinds: ["brief", "said", "text", "tools", "outcome"], checklist: { done: 1, total: 2 } }]
 };
 
 /** Puts a session's transcript where the harness keeps it, returning the env that points there. */
@@ -244,6 +263,13 @@ const PLACE: Record<string, (sessionId: string, text: string) => NodeJS.ProcessE
     mkdirSync(day, { recursive: true });
     writeFileSync(path.join(day, `rollout-2026-12-29T00-00-00-${sessionId}.jsonl`), text);
     return { CODEX_HOME: home };
+  },
+  opencode(sessionId, text) {
+    const home = tempDir();
+    const transcripts = path.join(home, "opencode", "arcadia-worker-sessions");
+    mkdirSync(transcripts, { recursive: true });
+    writeFileSync(path.join(transcripts, `${sessionId}.jsonl`), text);
+    return { XDG_DATA_HOME: home };
   }
 };
 
@@ -259,18 +285,22 @@ const SEED: Record<string, () => string> = {
     { type: "custom_tool_call_output", call_id: "s1", output: [{ type: "input_text", text: "Script completed\nWall time 0.1 seconds\nOutput:\n" }, { type: "input_text", text: JSON.stringify({ exit_code: 0, output: `token ${FAKE_KEY}` }) }] },
     { type: "function_call", name: "exec_command", arguments: JSON.stringify({ cmd: "cat .env" }), call_id: "s2" },
     { type: "function_call_output", call_id: "s2", output: "API_KEY=plainvalue" }
-  ].map((payload) => JSON.stringify({ timestamp: "2026-12-29T00:00:01Z", type: "response_item", payload })).join("\n")
+  ].map((payload) => JSON.stringify({ timestamp: "2026-12-29T00:00:01Z", type: "response_item", payload })).join("\n"),
+  opencode: () => [
+    { id: "s1", tool: "bash", state: { status: "completed", input: { command: "gh auth token", description: "Read token" }, output: `token ${FAKE_KEY}` } },
+    { id: "s2", tool: "read", state: { status: "completed", input: { filePath: "/w/.env" }, output: "API_KEY=plainvalue" } }
+  ].map((part) => JSON.stringify({ type: "tool_use", part })).join("\n")
 };
 
 describe.each(HARNESSES.map((harness) => [harness.id, harness] as const))("harness %s reads its sessions", (id, harness) => {
   const fixtures = SESSION_FIXTURES[id] ?? [];
   const reader = harness.session!;
 
-  it("has a session reader, recorded fixtures, a place for its files and a secrets seed", () => {
+  it("has a session reader, fixtures, a place for its files and a secrets seed", () => {
     expect(harness.capabilities.transcript).toBe(true);
     expect(harness.session, `add a session reader for ${id}`).toBeDefined();
     expect(typeof harness.transcriptOf).toBe("function");
-    expect(fixtures.length, `record a cleaned session fixture for ${id}`).toBeGreaterThan(0);
+    expect(fixtures.length, `provide a session fixture for ${id}`).toBeGreaterThan(0);
     expect(PLACE[id]).toBeTypeOf("function");
     expect(SEED[id]).toBeTypeOf("function");
   });
@@ -314,7 +344,7 @@ describe.each(HARNESSES.map((harness) => [harness.id, harness] as const))("harne
   it("shows a running task's conversation, checklist, last words and activity through the app's API, by the harness its run folder names", async () => {
     for (const item of fixtures) {
       const state = tempDir();
-      const sessionId = "0d1e2f3a-4b5c-4d6e-8f70-8192a3b4c5d6";
+      const sessionId = id === "opencode" ? OPEN_SESSION : "0d1e2f3a-4b5c-4d6e-8f70-8192a3b4c5d6";
       // Every agent's folder is a throwaway one, so nothing here reads the host's own sessions.
       const env = { CLAUDE_CONFIG_DIR: tempDir(), CODEX_HOME: tempDir(), ...PLACE[id](sessionId, fixture(item.file)) };
       const api = new LoopApi(state, env);
@@ -343,6 +373,100 @@ describe.each(HARNESSES.map((harness) => [harness.id, harness] as const))("harne
       const other = HARNESSES.find((h) => h.id !== id)!;
       expect(api.taskProgress(running, { harness: other })).toBeNull();
     }
+  });
+});
+
+describe("OpenCode adapter", () => {
+  it("refuses missing, old, preview and unverified major versions", () => {
+    const bin = tempDir();
+    const env = { PATH: bin };
+    expect(opencodeHarness.preflight(env)).toMatch(/isn't installed/);
+    const executable = path.join(bin, "opencode");
+    for (const [version, supported] of [["1.19.2", false], [OPENCODE_MIN_VERSION, true], ["1.21.0", true], ["1.21.0-beta.1", false], ["2.0.0", false]] as const) {
+      writeFileSync(executable, `#!/bin/sh\nprintf '%s\\n' '${version}'\n`, { mode: 0o755 });
+      expect(opencodeHarness.preflight(env) === null, version).toBe(supported);
+    }
+  });
+
+  it("refuses managed settings or well-known auth before loading any plugins", () => {
+    const cwd = gitRepo();
+    const managed = tempDir();
+    writeFileSync(path.join(managed, "opencode.jsonc"), "{}");
+    const env = { OPENCODE_TEST_MANAGED_CONFIG_DIR: managed };
+    expect(opencodeHarness.preflight(env)).toMatch(/managed configuration/);
+    expect(() => opencodeHarness.launch(context(tempDir(), cwd, env))).toThrow(/managed configuration/);
+    const auth = JSON.stringify({ "https://example.invalid": { type: "wellknown", key: "FIXTURE_KEY", token: "fixture" } });
+    expect(() => opencodeHarness.launch(context(tempDir(), cwd, { OPENCODE_AUTH_CONTENT: auth }))).toThrow(/well-known auth/);
+    const clean = opencodeHarness.launch(context(tempDir(), cwd));
+    expect(clean.argv).toContainEqual(expect.stringMatching(/^OPENCODE_DB=.*\/arcadia-worker-sessions\/sessions\.db$/));
+  });
+
+  it("starts closed and loads the shared guard before enabling its provider and tools", async () => {
+    const runDir = tempDir();
+    const cwd = gitRepo();
+    const launch = opencodeHarness.launch(context(runDir, cwd));
+    const config = openCodeConfig(launch.argv);
+    expect(config.permission).toEqual({ "*": "deny" });
+    expect(config.enabled_providers).not.toContain("opencode-go");
+    expect(launch.argv).toContain("OPENCODE_DISABLE_PROJECT_CONFIG=true");
+    writeFinishedRun(opencodeHarness, runDir, "{}", OPEN_SESSION);
+    expect(opencodeHarness.guardFailure?.(runDir)).toMatch(/did not load/);
+    const policyFile = path.join(runDir, "guard.json");
+    const policy = JSON.parse(readFileSync(policyFile, "utf8"));
+    writeFileSync(policyFile, JSON.stringify({ ...policy, pollMs: 10 }));
+    const { default: loadPlugin } = await import(config.plugin[0]);
+    const hooks = await loadPlugin();
+    await hooks.config(config);
+    expect(config.enabled_providers).toEqual(["opencode-go"]);
+    expect(config.permission).toMatchObject({ "*": "deny", bash: "allow", external_directory: "deny" });
+    expect(opencodeHarness.guardFailure?.(runDir)).toBeNull();
+    const bash = (command: string) => hooks["tool.execute.before"]({ tool: "bash" }, { args: { command } });
+    await expect(bash("git status")).resolves.toBeUndefined();
+    await expect(bash("gh pr merge 12")).rejects.toThrow(/never allow/);
+    await expect(hooks["tool.execute.before"]({ tool: "write" }, { args: { filePath: path.join(cwd, "plugins-on.json") } })).rejects.toThrow(/never allow/);
+    await expect(hooks["tool.execute.before"]({ tool: "task" }, { args: {} })).rejects.toThrow(/disabled/);
+    const asked = bash("pnpm deploy");
+    const directory = asksDirOf(runDir);
+    await expect.poll(() => readdirSync(directory).length).toBe(1);
+    const [question] = readdirSync(directory);
+    writeFileSync(path.join(directory, question.replace(/\.json$/, ".answer.json")), JSON.stringify({ behavior: "allow", by: "operator" }));
+    await expect(asked).resolves.toBeUndefined();
+    const quietDir = tempDir();
+    const quiet = opencodeHarness.launch(context(quietDir, cwd, { ARCADIA_WORKER_ASKS: "0" }));
+    const { default: loadQuietPlugin } = await import(openCodeConfig(quiet.argv).plugin[0]);
+    const quietHooks = await loadQuietPlugin();
+    await expect(quietHooks["tool.execute.before"]({ tool: "bash" }, { args: { command: "pnpm deploy" } })).rejects.toThrow(/can't ask/);
+
+    const note = path.join(notesDirOf(runDir), "202612300000001-deadbeef.md");
+    writeFileSync(note, "Check the fixtures first.");
+    const after = { output: "A test finished." };
+    await hooks["tool.execute.after"]({ tool: "bash", args: { command: "pnpm test" } }, after);
+    expect(after.output).toContain("Check the fixtures first.");
+    expect(existsSync(`${note}.delivered`)).toBe(true);
+  });
+
+  it("keeps OpenCode off until saved in Settings and checks the same pinned model it launches", () => {
+    const env = { ARCADIA_WORKER_HARNESS: "opencode" };
+    const api = new LoopApi(tempDir(), env);
+    const router = new AgentRouter(api.store, { env, preflight: () => null, readUsage: () => null });
+    const at = new Date();
+    const spend = (provider: string, model?: string) => {
+      expect(provider).toBe("opencode");
+      expect(model).toBe("opencode-go/deepseek-v4.1-flash");
+      return { ok: true as const };
+    };
+    expect(agentSettings(api.store, env).order).toEqual(["claude"]);
+    expect(router.choose(spend, at, "opencode")).toMatchObject({ ok: false, reason: expect.stringContaining("Settings") });
+    expect(() => api.updatePortfolioSettings({ agents: { order: ["opencode"], split: "in-order" } })).toThrow(/so Rowan can answer/);
+    const saved = api.updatePortfolioSettings({ agents: { order: ["opencode", "claude"], split: "in-order" } });
+    expect(saved.agents.order).toEqual(["opencode", "claude"]);
+    expect(router.choose(spend, at)).toEqual({ ok: true, agent: "opencode" });
+    const choice = resolveChoice(opencodeHarness, undefined);
+    expect(choice.ok).toBe(true);
+    if (!choice.ok) return;
+    const launch = opencodeHarness.launch({ ...context(tempDir(), gitRepo()), choice: choice.choice });
+    expect(launch.argv[launch.argv.indexOf("--model") + 1]).toBe(choice.choice.model);
+    expect(resolveChoice(opencodeHarness, { model: "opencode/paid" }).ok).toBe(false);
   });
 });
 
@@ -550,6 +674,25 @@ describe("the launcher", () => {
     const missing: HarnessAdapter = { ...codexHarness, preflight: () => "Codex isn't installed on this host (no codex on PATH)." };
     const launcher = new CliWorkerLauncher({ runsDir: tempDir(), harness: missing, worktree: false, identity: null });
     await expect(launcher.start({ project: project(gitRepo()), plan, task, attemptId: "att_1", brief: "hi" })).rejects.toThrow(/isn't installed/);
+  });
+
+  it("refuses to spawn OpenCode without Settings opt-in or a configured guard", async () => {
+    const runsDir = tempDir();
+    const api = new LoopApi(tempDir(), { PATH: tempDir() });
+    const agents = new AgentRouter(api.store);
+    const unguarded: HarnessAdapter = {
+      ...opencodeHarness,
+      preflight: () => null,
+      launch: () => ({ argv: ["opencode", "run"], guard: false, asks: false, notes: false })
+    };
+    const launcher = new CliWorkerLauncher({ runsDir, agents, harness: unguarded, worktree: false, identity: null });
+    const request = { project: project(gitRepo()), plan, task, attemptId: "att_1", brief: "hi" };
+    await expect(launcher.start(request)).rejects.toThrow(/enabled in Settings/);
+    expect(readdirSync(runsDir)).toEqual([]);
+    api.updatePortfolioSettings({ agents: { order: ["opencode", "claude"], split: "in-order" } });
+    await expect(launcher.start(request)).rejects.toThrow(/couldn't set up Arcadia's worker guard/);
+    const [run] = readdirSync(runsDir);
+    expect(existsSync(path.join(runsDir, run, "pid"))).toBe(false);
   });
 
   it("authors Codex commits as Cody, and won't resume a session another harness ran", () => {

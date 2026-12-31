@@ -198,6 +198,9 @@ export class CliWorkerLauncher implements WorkerLauncher {
     const agent = (resume && this.agents ? this.agentOf({ id: resume.workerId ?? "" }) : null) ?? request.agent;
     const harness = agent ? harnessById(agent) : this.harness;
     if (!this.options.command) {
+      if (harness.requiresOptIn && !this.agents?.optedIn(harness.id)) {
+        throw new Error(`${harness.label} workers must be enabled in Settings → Coding agents and started through that setting.`);
+      }
       const refusal = harness.preflight(base);
       if (refusal) throw new Error(refusal);
       if (resume) {

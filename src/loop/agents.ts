@@ -28,7 +28,10 @@ export function agentSettings(store: LoopStore, env: NodeJS.ProcessEnv = process
   const saved = store.readConfig().agents;
   const models = savedModels(saved?.models);
   const order = (saved?.order ?? []).filter((id) => HARNESSES.some((harness) => harness.id === id));
-  if (!saved || order.length === 0) return { order: [resolveHarness(undefined, env).id], split: "in-order", ...(models ? { models } : {}) };
+  if (!saved || order.length === 0) {
+    const fallback = resolveHarness(undefined, env);
+    return { order: [fallback.requiresOptIn ? "claude" : fallback.id], split: "in-order", ...(models ? { models } : {}) };
+  }
   return { order, split: saved.split, ...(models ? { models } : {}) };
 }
 
@@ -75,6 +78,7 @@ export function checkAgentSettings(value: AgentSettings): AgentSettings {
   const order = Array.isArray(value.order) ? value.order.map((id) => harnessById(String(id)).id) : [];
   if (order.length === 0) throw new Error("Keep at least one coding agent on.");
   if (new Set(order).size !== order.length) throw new Error("Each coding agent goes in the order once.");
+  if (!order.some((id) => id === "claude" || id === "codex")) throw new Error("Keep Claude Code or Codex on so Rowan can answer.");
   if (!AGENT_SPLITS.includes(value.split)) throw new Error(`The split is one of: ${AGENT_SPLITS.join(", ")}.`);
   const models = checkModels(value.models);
   return { order, split: value.split, ...(models ? { models } : {}) };
@@ -157,6 +161,12 @@ export class AgentRouter {
     private readonly options: { env?: NodeJS.ProcessEnv; preflight?: (agent: string) => string | null; readUsage?: ReadUsage } = {}
   ) {}
 
+  /** Whether the operator explicitly turned this harness on in Coding agents. */
+  optedIn(agent: string): boolean {
+    const order = this.store.readConfig().agents?.order;
+    return Array.isArray(order) && order.includes(agent);
+  }
+
   /**
    * The agent the next worker runs on, or why none can start. `only` asks about one agent (a session resumes where it
    * ran); `avoid` goes last, so a task stuck on one agent tries another when it can. `choice` is the task's own model
@@ -203,6 +213,7 @@ export class AgentRouter {
 
   private refusal(id: string, spendCheck: SpendCheck, at: Date, own?: ModelChoice): string | null {
     const harness = harnessById(id);
+    if (harness.requiresOptIn && !this.optedIn(id)) return `Turn on ${harness.label} in Settings → Coding agents before starting it.`;
     const chosen = taskChoice(this.store, id, own, this.options.env);
     if (!chosen.ok) return chosen.reason;
     const resting = () => {
