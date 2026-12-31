@@ -289,7 +289,7 @@ function Preview({ preview, live, busy, publish }: { preview: ProjectSitePreview
       </div>
       {preview.tag && (
         <p className="t-small">
-          {preview.tag.own ? "The build counts its own visits, so nothing was added." : preview.tag.added ? `Cloudflare's counting tag was added to ${preview.tag.added} ${preview.tag.added === 1 ? "page" : "pages"}; this preview leaves it out, so looking is never counted.` : "No counting tag was added."}
+          {preview.tag.own ? `The build counts its own visits, so nothing was added.${preview.tag.uncounted ? ` It leaves ${preview.tag.uncounted} ${preview.tag.uncounted === 1 ? "page" : "pages"} uncounted.` : ""}` : preview.tag.added ? `Cloudflare's counting tag was added to ${preview.tag.added} ${preview.tag.added === 1 ? "page" : "pages"}; this preview leaves it out, so looking is never counted.` : "No counting tag was added."}
           {preview.tag.skip.length > 0 && ` Left out: ${preview.tag.skip.join(", ")}.`}
         </p>
       )}

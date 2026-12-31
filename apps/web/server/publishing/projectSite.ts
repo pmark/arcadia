@@ -69,7 +69,8 @@ export interface ProjectSites {
   publish(slug: string, input: { build: string; press: string }): Promise<ProjectSitePublished>;
   /** Serves a preview under SITE_PREVIEW_PREFIX; false when the path isn't one. */
   serve(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean>;
-  publishing(): boolean;
+  /** A save, preview or publish is under way; the app's own restart would cut it off, so it waits. */
+  active(): boolean;
 }
 
 /** What a build keeps beside its clean copy, as build.json. */
@@ -87,7 +88,7 @@ interface BuildRecord {
   changes: ProjectSiteChanges;
   missing: string[];
   refused?: string[];
-  tag?: { added: number; own: boolean; skip: string[] } | null;
+  tag?: { added: number; own: boolean; uncounted?: number; skip: string[] } | null;
   press: string | null;
 }
 
@@ -202,10 +203,13 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
   const tokenFor = (slug: string, id: string) => createHmac("sha256", secret).update(`${slug}/${id}`).digest("base64url");
   const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
   let sending = false;
+  /** Saves, previews and publishes running or waiting their turn. */
+  let pending = 0;
   let queue: Promise<unknown> = Promise.resolve();
   /** One preview or publish at a time on this host. */
   const serial = <T,>(work: () => Promise<T>): Promise<T> => {
-    const next = queue.then(work, work);
+    pending += 1;
+    const next = queue.then(work, work).finally(() => { pending -= 1; });
     queue = next.catch(() => undefined);
     return next;
   };
@@ -365,7 +369,7 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
       const files = siteFiles(outDir, settings);
       // Cloudflare's tag goes in before the files are fixed, so Publish sends exactly what Preview checked.
       const tag = choice?.choice === "counted" ? { ...addTag(outDir, files, details), skip: details.skip ?? [] } : null;
-      const refused = countingRefusals(outDir, files, choice, details);
+      const refused = countingRefusals(outDir, files, choice, details, tag?.own);
       const hashes = Object.fromEntries(files.map((file) => [file, sha256(readFileSync(join(outDir, file)))]));
       const missing = missingFrom(outDir, settings);
       const changes = await changesSince(found.repoPath, sha, readSitePublish(opts.stateDir, slug), hashes);
@@ -547,6 +551,6 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
     preview: (slug) => serial(() => makePreview(slug)),
     publish: (slug, input) => serial(() => publish(slug, input)),
     serve,
-    publishing: () => sending
+    active: () => pending > 0
   };
 }

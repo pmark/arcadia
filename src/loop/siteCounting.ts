@@ -92,6 +92,8 @@ export interface TagResult {
   added: number;
   /** The build already counts itself, so nothing was added. */
   own: boolean;
+  /** In a build that counts itself, the pages it leaves uncounted; absent when there are none. */
+  uncounted?: number;
 }
 
 /**
@@ -101,7 +103,8 @@ export interface TagResult {
 export function addTag(outDir: string, files: string[], details: SiteCountDetails): TagResult {
   const pages = countedPages(files, details.skip);
   const scripts = beaconScripts(outDir, files);
-  if (pages.some((page) => hasTag(readFileSync(path.join(outDir, page), "utf8"), page, scripts))) return { added: 0, own: true };
+  const tagged = pages.filter((page) => hasTag(readFileSync(path.join(outDir, page), "utf8"), page, scripts)).length;
+  if (tagged) return { added: 0, own: true, ...(tagged < pages.length ? { uncounted: pages.length - tagged } : {}) };
   if (!details.token) return { added: 0, own: false };
   const tag = tagFor(details.token);
   for (const page of pages) {
@@ -137,14 +140,43 @@ export function policyBlocks(policy: string): string[] {
   return out;
 }
 
-/** The security policies a build sets: in _headers, and in a page's own meta tag. */
+/** The addresses a built page answers at: a folder's index at the folder, any other page with and without its ending. */
+function addressesOf(page: string): string[] {
+  const at = `/${page}`;
+  if (/\/index\.html?$/i.test(at)) return [at.replace(/index\.html?$/i, "")];
+  return [at, at.replace(/\.html?$/i, "")];
+}
+
+/** Whether a `_headers` rule's path covers an address: `*` is anything, `:name` one part of the path. */
+function ruleCovers(rule: string, address: string): boolean {
+  const bare = rule.replace(/^https?:\/\/[^/]+/i, "");
+  const pattern = bare.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/:[a-z]\w*/gi, "[^/]+")).join(".*");
+  return new RegExp(`^${pattern}$`).test(address);
+}
+
+/** The security policies `_headers` gives one page: every rule that covers it, in order, less the ones a later rule takes off. */
+function headerPolicies(text: string, page: string): string[] {
+  const addresses = addressesOf(page);
+  let covered = false;
+  let kept: string[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (/^\s*(#|$)/.test(line)) continue;
+    if (!/^\s/.test(line)) covered = addresses.some((address) => ruleCovers(line.trim(), address));
+    else if (covered && /^\s+!\s*content-security-policy\s*$/i.test(line)) kept = [];
+    else if (covered) {
+      const m = /^\s+content-security-policy\s*:\s*(.+)$/i.exec(line);
+      if (m) kept.push(m[1]);
+    }
+  }
+  return kept;
+}
+
+/** The security policies these pages get: from _headers, and from a page's own meta tag. */
 function policies(outDir: string, files: string[], pages: string[]): { where: string; policy: string }[] {
   const out: { where: string; policy: string }[] = [];
   if (files.includes("_headers")) {
-    for (const line of readFileSync(path.join(outDir, "_headers"), "utf8").split(/\r?\n/)) {
-      const m = /^\s+content-security-policy\s*:\s*(.+)$/i.exec(line);
-      if (m) out.push({ where: "_headers", policy: m[1] });
-    }
+    const text = readFileSync(path.join(outDir, "_headers"), "utf8");
+    for (const policy of new Set(pages.flatMap((page) => headerPolicies(text, page)))) out.push({ where: "_headers", policy });
   }
   for (const page of pages) {
     for (const meta of readFileSync(path.join(outDir, page), "utf8").match(/<meta\b[^>]*>/gi) ?? []) {
@@ -158,9 +190,11 @@ function policies(outDir: string, files: string[], pages: string[]): { where: st
 
 /**
  * Why Publish is refused for counting, a line each: no choice made; a counted site whose pages lack the tag,
- * or whose security policy blocks it; an uncounted site that carries it. Folders left out aren't looked at.
+ * or whose security policy blocks it where the tag is; an uncounted site that carries it. Folders left out aren't
+ * looked at. A build that counts itself (`own`) decides which of its pages count, such as leaving out the frames
+ * other sites embed: only its front page must carry the tag, and Preview says how many pages don't.
  */
-export function countingRefusals(outDir: string, files: string[], choice: CountingChoice | null, details: SiteCountDetails): string[] {
+export function countingRefusals(outDir: string, files: string[], choice: CountingChoice | null, details: SiteCountDetails, own = false): string[] {
   if (!choice) return ["Choose whether this site's visits are counted, in its settings"];
   if (choice.choice === "counted-elsewhere") return [];
   const pages = countedPages(files, details.skip);
@@ -171,14 +205,14 @@ export function countingRefusals(outDir: string, files: string[], choice: Counti
     return tagged.length ? [`This site is marked not counted, but Cloudflare's counting tag is in ${list(tagged)}. Take it out, or choose counted`] : [];
   }
   const out: string[] = [];
-  const without = pages.filter((page) => !tagged.includes(page));
+  const without = pages.filter((page) => !tagged.includes(page) && (!own || page === "index.html"));
   if (without.length) {
     out.push(details.token || tagged.length
       ? `Visits are counted, but ${list(without)} ${without.length === 1 ? "has" : "have"} no Cloudflare tag. Add it there, or leave the folder out of counting`
       : "Visits are counted, but the build has no Cloudflare tag and no public token to add one. Add the token in the site's settings");
   }
   if (tagged.length) {
-    for (const { where, policy } of policies(outDir, files, pages)) {
+    for (const { where, policy } of policies(outDir, files, tagged)) {
       const blocks = policyBlocks(policy);
       if (blocks.length) out.push(`The site's security policy in ${where} blocks Cloudflare's tag: ${blocks.join(", and ")}`);
     }
