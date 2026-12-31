@@ -35,7 +35,9 @@ import { fileURLToPath } from "node:url";
 import { OPERATOR_API_PREFIX, OperatorError, type LoopTask, type OperatorSource } from "../src/contract/operator.ts";
 import { PICTURE_EXT } from "../src/contract/ask.ts";
 import type { Picture } from "./pictures.ts";
-import { EXPERIMENT_NAME, LAB_NOTES_DIR, askTitle, experimentBranch, experimentRef, experimentsChanged, namesExperiment, parseExperimentRef, type GraduateRequest, type LabAskRequest, type LabCopy, type LabExperiment, type LabReport, type LabSetUpRequest, type LabPull, type LabTask, type LabView, type NewExperimentRequest, type PreviewRequest } from "../src/contract/lab.ts";
+import { EXPERIMENT_NAME, LAB_NOTES_DIR, PROJECT_STARTERS_DIR, askTitle, experimentBranch, experimentRef, experimentsChanged, namesExperiment, parseExperimentRef, type ExperimentsSwitchRequest, type GraduateRequest, type KeepRequest, type LabAskRequest, type LabCopy, type LabExperiment, type LabReport, type LabSetUpRequest, type LabPull, type LabTask, type LabView, type NewExperimentRequest, type PreviewRequest, type ProjectExperimentsState, type RepoVisibility, type StarterChoice } from "../src/contract/lab.ts";
+import { outputProblem, projectsWithExperiments, setExperimentsOn } from "./experimentsOn.ts";
+import { readSitePublish, siteSettingsFor } from "../../../src/loop/sitePublish.ts";
 import { LAB_SITE_COVER_PREFIX, SITE_RESERVED, pageIdFrom, type LabSiteView, type SiteChange, type SiteChangeReport, type SitePreview, type SitePublished, type SitePublishReview } from "../src/contract/labSite.ts";
 import { applyChange, bringUpToDate, checkLook, chromiumCapture, coverOf, COVER_TYPES, deployRisk, labSiteOn, readDoc, readPostFile, siteIrisChange, siteIrisPrompt, siteView, upToDatePlan, writeDoc, writePostFile, writeWhole, type Capture, type SiteIris } from "./labSite.ts";
 import { LAB_ADDRESS_HINT, buildDigest, buildDir, labWorker, legacyPieces, makeBuild, parsePlayCounts, servePreview, workerName, type Build } from "./labSitePublish.ts";
@@ -47,7 +49,7 @@ import { coordinatorName } from "../../../src/loop/personas.ts";
 
 export const LAB_ENV = "ARCADIA_LAB";
 /** In the host's state folder: { "projects": [<slug>, …] }, the projects whose Experiments are on. None by default. */
-export const EXPERIMENTS_ON_FILE = "experiments-on.json";
+export { EXPERIMENTS_ON_FILE } from "./experimentsOn.ts";
 /** What marks a folder as a Lab: lab.json with this kind. */
 export const LAB_KIND = "arcadia-lab";
 export const LAB_ACCENT = "#7c5cff";
@@ -136,6 +138,8 @@ export interface LabOptions {
   /** How the host reads another site's page (publicFetch.ts); tests stand in for the network. */
   fetch?: FetchOptions;
   wrangler?: Wrangler;
+  /** The loop's state folder, where each project's site settings and last publish are kept (sitePublish.ts). Default: the folder above stateDir. */
+  loopStateDir?: string;
 }
 
 export interface ExperimentContext {
@@ -171,6 +175,12 @@ export interface Lab {
   context(name: string): Promise<ExperimentContext>;
   /** A project's experiments (each named "@<project>/<name>"); refused while its Experiments are off. */
   experiments(project: string): Promise<LabExperiment[]>;
+  /** A project's Experiments switch, why it can't be on, who can read its repository and its starters. */
+  experimentsState(project: string): Promise<ProjectExperimentsState>;
+  /** Turns a project's Experiments on (refused with the reason while its published folder could include them) or off (hides them, deletes nothing). */
+  switchExperiments(req: ExperimentsSwitchRequest): Promise<ProjectExperimentsState>;
+  /** Keep it: starts one ordinary task in the project naming the experiment and the revision tried; a second press links the same task. */
+  keep(req: KeepRequest): Promise<LabReport>;
   /** Opening Your site brings an older Lab up to date and commits the changes like a new experiment. */
   site(): Promise<LabSiteView>;
   changeSite(change: SiteChange): Promise<SiteChangeReport>;
@@ -683,6 +693,18 @@ export function createLab(opts: LabOptions): Lab {
   /** A new experiment's files under root/experiments/<name>/: its starter, experiment.json and the operator's pictures (their paths returned). */
   function makeFiles(root: string, req: NewExperimentRequest): string[] {
     const dir = join(root, "experiments", req.name);
+    if (req.starter && req.starter !== "page" && req.starter !== "game") {
+      // One of the project's own starters, as its main has it.
+      const own = join(root, PROJECT_STARTERS_DIR, req.starter);
+      if (!EXPERIMENT_NAME.test(req.starter) || !existsSync(join(own, "index.html"))) throw new OperatorError("not_found", `This project has no starter called ${req.starter} on its main (${PROJECT_STARTERS_DIR}/${req.starter}/index.html).`);
+      mkdirSync(dir, { recursive: true });
+      copyTemplate(own, dir);
+      rmSync(join(dir, "starter.json"), { force: true });
+      const page = join(dir, "index.html");
+      writeFileSync(page, readFileSync(page, "utf8").replace(/__TITLE__/g, () => escapeHtml(req.title)), "utf8");
+      writeFileSync(join(dir, "experiment.json"), `${JSON.stringify({ title: req.title, about: req.idea.split(/(?<=[.!?])\s/)[0]?.slice(0, 200) ?? "" }, null, 2)}\n`, "utf8");
+      return savePictures(root, req.name, heldPictures(req.pictures));
+    }
     const game = req.starter === "game";
     const starterDir = join(startersDir, "game");
     if (game && !existsSync(join(starterDir, "index.html"))) throw new OperatorError("unavailable", "This Arcadia checkout has no game starter (templates/lab-starters/game). Update it.");
@@ -703,10 +725,68 @@ export function createLab(opts: LabOptions): Lab {
   // ---- experiments in other projects ----
 
   /** The projects whose Experiments are on: none until the operator turns them on. Read every time, so turning off is at once. */
-  const onFile = join(opts.stateDir, EXPERIMENTS_ON_FILE);
-  const projectsOn = (): Set<string> => {
-    const saved = readJson<{ projects?: unknown }>(onFile)?.projects;
-    return new Set(Array.isArray(saved) ? saved.filter((p): p is string => typeof p === "string" && EXPERIMENT_NAME.test(p)) : []);
+  const projectsOn = (): Set<string> => projectsWithExperiments(opts.stateDir);
+  const loopState = opts.loopStateDir ?? dirname(opts.stateDir);
+  /** Why this project's published output could include its experiments, or null (experimentsOn.ts). */
+  const outputRisk = (h: Home): string | null =>
+    outputProblem({ title: h.title, repoPath: h.path, site: siteSettingsFor(loopState, h.slug), published: Object.keys(readSitePublish(loopState, h.slug)?.hashes ?? {}) });
+  /** A registered project (not the Lab) with a folder here, whether or not its Experiments are on. */
+  async function anyHome(slug: string): Promise<Home> {
+    if (!EXPERIMENT_NAME.test(slug)) throw new OperatorError("invalid", "That isn't a project's short name.");
+    const project = await opts.source.project(slug).catch(() => null);
+    if (!project) throw new OperatorError("not_found", `There's no project called ${slug}.`);
+    if (!project.repoPath || !existsSync(project.repoPath)) throw new OperatorError("unavailable", `${project.title ?? slug} has no folder on this host for its experiments.`);
+    if (isLabFolder(project.repoPath)) throw new OperatorError("invalid", "That's the Lab: its experiments are always on.");
+    return { slug, title: project.title ?? slug, path: project.repoPath };
+  }
+  /** Who can read the project's repository, looked up on GitHub at most once a minute. */
+  const seenVisibility = new Map<string, { at: number; is: RepoVisibility }>();
+  async function visibility(h: Home): Promise<RepoVisibility> {
+    const seen = seenVisibility.get(h.slug);
+    if (seen && Date.now() - seen.at < 60_000) return seen.is;
+    const github = await origin(h.path);
+    let is: RepoVisibility = "local";
+    if (github) {
+      const got = await run("gh", ["repo", "view", github, "--json", "visibility", "--jq", ".visibility"], h.path);
+      const word = got.ok ? got.out.trim().toUpperCase() : "";
+      is = word === "PUBLIC" ? "public" : word === "PRIVATE" || word === "INTERNAL" ? "private" : "unknown";
+    }
+    // An answer GitHub couldn't give is asked again next time.
+    if (is !== "unknown") seenVisibility.set(h.slug, { at: Date.now(), is });
+    return is;
+  }
+  /** The starters a project offers: experiments/_starters/<id>/ with an index.html, titled by its starter.json. */
+  function ownStarters(root: string): StarterChoice[] {
+    const dir = join(root, PROJECT_STARTERS_DIR);
+    try {
+      return readdirSync(dir, { withFileTypes: true })
+        .filter((d) => d.isDirectory() && EXPERIMENT_NAME.test(d.name) && d.name !== "page" && d.name !== "game" && existsSync(join(dir, d.name, "index.html")))
+        .map((d) => {
+          const title = readJson<{ title?: unknown }>(join(dir, d.name, "starter.json"))?.title;
+          return { id: d.name, title: typeof title === "string" && title.trim() ? title.trim().slice(0, 60) : d.name, own: true as const };
+        })
+        .sort((a, b) => a.title.localeCompare(b.title));
+    } catch {
+      return [];
+    }
+  }
+  async function stateOf(h: Home): Promise<ProjectExperimentsState> {
+    const on = projectsOn().has(h.slug);
+    return {
+      project: h.slug,
+      title: h.title,
+      on,
+      refused: outputRisk(h),
+      // GitHub is asked only once they are on: every project's page reads this for its Views menu.
+      visibility: on ? await visibility(h) : "unknown",
+      starters: [{ id: "page", title: "A page" }, { id: "game", title: "A game 🎮" }, ...ownStarters(h.path)]
+    };
+  }
+  /** Kept experiments: "@<project>/<name>" → the ordinary task Keep it started. */
+  const keptFile = join(opts.stateDir, "experiments-kept.json");
+  const keptAll = (): Record<string, { task: string; title: string; sha: string; at: string }> => {
+    const saved = readJson<Record<string, unknown>>(keptFile) ?? {};
+    return Object.fromEntries(Object.entries(saved).filter((e): e is [string, { task: string; title: string; sha: string; at: string }] => !!e[1] && typeof (e[1] as { task?: unknown }).task === "string"));
   };
   const homesSeen = new Map<string, { at: number; home: Promise<Home> }>();
   /** A project with Experiments on, and its folder; never the Lab, whose experiments go by their names alone. */
@@ -748,13 +828,16 @@ export function createLab(opts: LabOptions): Lab {
     return namesOf(h).map((name) => {
       const meta = readJson<{ title?: unknown; about?: unknown }>(join(rootFor(h, name) ?? h.path, "experiments", name, "experiment.json")) ?? {};
       const ref = experimentRef(slug, name);
+      const became = graduations().get(ref);
+      const kept = keptAll()[ref];
       return {
         name: ref,
         title: typeof meta.title === "string" && meta.title.trim() ? meta.title.trim().slice(0, 80) : name,
         about: typeof meta.about === "string" ? meta.about.trim().slice(0, 200) : "",
         href: `/lab/${ref}/`,
         share: null,
-        graduated: null,
+        graduated: became ? { slug: became, title: became } : null,
+        ...(kept ? { kept: { task: kept.task, title: kept.title } } : {}),
         tasks: open.filter((o) => namesExperiment(o.words, name)).map((o) => o.task)
       };
     });
@@ -767,6 +850,12 @@ export function createLab(opts: LabOptions): Lab {
    */
   async function newProjectExperiment(req: NewExperimentRequest, slug: string): Promise<LabReport> {
     const h = await home(slug);
+    // Checked again on every new one: the project's site settings may have changed since Experiments went on.
+    const risk = outputRisk(h);
+    if (risk) throw new OperatorError("conflict", `Nothing was started: ${risk}`);
+    const seen = await visibility(h);
+    if (seen === "unknown") throw new OperatorError("unavailable", `Couldn't tell from GitHub whether ${h.title}'s repository is public, so nothing was sent. Your words are kept; try again in a moment.`);
+    if (seen === "public" && !req.publicSeen) throw new OperatorError("conflict", `${h.title}'s repository is public: anyone can read this experiment once it is pushed. Nothing was sent.`);
     const did: string[] = [];
     const ref = experimentRef(h.slug, req.name);
     const branch = experimentBranch(req.name);
@@ -814,7 +903,8 @@ export function createLab(opts: LabOptions): Lab {
       await undo();
       throw new OperatorError("conflict", `Couldn't commit the new experiment, so it was taken back out: ${saved.err}`);
     }
-    did.push(`Made experiments/${req.name}/ in ${h.title} on its own branch, ${branch}, with ${req.starter === "game" ? "the game starter" : "a starter page"} you can open now. ${h.title}'s main is untouched.`);
+    const starterWords = req.starter === "game" ? "the game starter" : !req.starter || req.starter === "page" ? "a starter page" : `${h.title}'s ${req.starter} starter`;
+    did.push(`Made experiments/${req.name}/ in ${h.title} on its own branch, ${branch}, with ${starterWords} you can open now. ${h.title}'s main is untouched.`);
     if (pictured.length) did.push(`Saved your ${pictured.length === 1 ? "picture" : `${pictured.length} pictures`} in its ${LAB_NOTES_DIR}/ folder.`);
     let pr: string | null = null;
     if (github) {
@@ -835,7 +925,7 @@ export function createLab(opts: LabOptions): Lab {
       try {
         const task = await opts.source.startTask(h.slug, {
           title: `Build the ${req.title} experiment`,
-          ask: `${picturesNote(pictured)}${req.idea.trim() || "Make it match the pictures I added."}\n\nBuild it as the experiment experiments/${req.name}/ on the branch ${branch}${pr ? ` (its pull request: ${pr})` : ""}, where its ${req.starter === "game" ? "game starter (read its GAME.md first)" : "starter page"} is. Work on that branch and push only to it, never to main. It is a trial, not part of the product: leave the rest of the project alone.`,
+          ask: `${picturesNote(pictured)}${req.idea.trim() || "Make it match the pictures I added."}\n\nBuild it as the experiment experiments/${req.name}/ on the branch ${branch}${pr ? ` (its pull request: ${pr})` : ""}, where its ${req.starter === "game" ? "game starter (read its GAME.md first)" : !req.starter || req.starter === "page" ? "starter page" : `${req.starter} starter (from ${PROJECT_STARTERS_DIR}/${req.starter}/; read its README.md first if it has one)`} is. Work on that branch and push only to it, never to main. It is a trial, not part of the product: leave the rest of the project alone.`,
           acceptance: [
             `experiments/${req.name}/index.html is the working experiment and works on a phone`,
             `experiments/${req.name}/experiment.json has the title "${req.title}" and a one-line about`,
@@ -1736,6 +1826,56 @@ export function createLab(opts: LabOptions): Lab {
 
     experiments: (project) => projectExperiments(project),
 
+    async experimentsState(project) {
+      return stateOf(await anyHome(project));
+    },
+
+    switchExperiments(req) {
+      return serial(async () => {
+        const h = await anyHome(req.project);
+        if (req.on && !projectsOn().has(h.slug)) {
+          const risk = outputRisk(h);
+          if (risk) throw new OperatorError("conflict", `Experiments stay off: ${risk}`);
+        }
+        // Off only takes the project out of the list: its experiments, branches, saves and ideas stay.
+        setExperimentsOn(opts.stateDir, h.slug, req.on);
+        homesSeen.delete(h.slug);
+        return stateOf(h);
+      });
+    },
+
+    keep(req) {
+      return serial(async () => {
+        const ref = parseExperimentRef(req.name);
+        if (!ref?.project) throw new OperatorError("invalid", "Keep it is for a project's experiment.");
+        const h = await home(ref.project);
+        const root = rootFor(h, ref.name);
+        if (!root) throw new OperatorError("not_found", `No experiment called ${ref.name} in ${h.title}.`);
+        const already = keptAll()[req.name];
+        if (already) return { did: [`Already kept: ${already.title} (task ${already.task}) works it into ${h.title}.`], href: `#/p/${encodeURIComponent(h.slug)}/task/${encodeURIComponent(already.task)}` };
+        const meta = readJson<{ title?: unknown }>(join(root, "experiments", ref.name, "experiment.json")) ?? {};
+        const title = typeof meta.title === "string" && meta.title.trim() ? meta.title.trim().slice(0, 80) : ref.name;
+        const head = await run("git", ["-C", root, "rev-parse", "HEAD"], root);
+        const sha = head.ok && /^[0-9a-f]{40,64}$/.test(head.out) ? head.out : "";
+        const branched = root !== h.path;
+        const branch = experimentBranch(ref.name);
+        const taskTitle = `Work the ${title} experiment into ${h.title}`;
+        const task = await opts.source.startTask(h.slug, {
+          title: taskTitle,
+          ask: `The operator tried the experiment ${req.name} (experiments/${ref.name}/${branched ? `, on the branch ${branch}` : ""}${sha ? `, at ${sha.slice(0, 12)}` : ""}) and wants to keep it. Make what it does part of ${h.title} itself, as ordinary work in this project: build it where the product's own code lives, with the product's tests and checks. The experiment's folder is the reference; leave it as it is.`,
+          acceptance: [`What experiments/${ref.name}/ does at ${sha ? sha.slice(0, 12) : "its latest revision"} works in ${h.title} itself, outside experiments/`, `${h.title}'s own tests and checks pass`, `experiments/${ref.name}/ is left as it is`],
+          persona: null
+        });
+        const saved = keptAll();
+        mkdirSync(opts.stateDir, { recursive: true });
+        writeFileSync(keptFile, `${JSON.stringify({ ...saved, [req.name]: { task: task.id, title: task.title || taskTitle, sha, at: new Date().toISOString() } }, null, 2)}\n`, "utf8");
+        return {
+          did: [`${coordinatorName()}'s crew has ordinary work in ${h.title} to make it part of the product: ${task.title || taskTitle} (task ${task.id}), naming ${req.name}${sha ? ` at ${sha.slice(0, 12)}` : ""}.`],
+          href: `#/p/${encodeURIComponent(h.slug)}/task/${encodeURIComponent(task.id)}`
+        };
+      });
+    },
+
     preview(req) {
       if ("copy" in req) return need().then((lab) => previewCopy(lab, req.copy));
       return serial(async () => {
@@ -1772,43 +1912,60 @@ export function createLab(opts: LabOptions): Lab {
 
     graduate(req) {
       return serial(async () => {
-        const lab = await need();
         const did: string[] = [];
-        const from = join(lab.path, "experiments", req.name);
-        const branch = await run("git", ["-C", lab.path, "rev-parse", "--abbrev-ref", "HEAD"], lab.path);
-        if (!branch.ok || branch.out !== "main") throw new OperatorError("conflict", branch.ok ? `The Lab's folder is on branch ${branch.out}, not main. Switch it back to main first.` : `Couldn't tell which branch the Lab's folder is on: ${branch.err}`);
-        const behind = await sync(lab.path, true);
-        if (behind) did.push(behind);
-        if (!existsSync(join(from, "experiment.json"))) throw new OperatorError("not_found", `There's no experiment called ${req.name}.`);
-        if (graduations().has(req.name)) throw new OperatorError("conflict", `${req.name} is already a project.`);
+        const ref = parseExperimentRef(req.name);
+        if (!ref) throw new OperatorError("invalid", "That isn't an experiment's name.");
+        // Where it is graduated from: the Lab's folder, or a project's (its own folder once merged, else its branch's checkout).
+        let src: { root: string; parent: string; label: string };
+        if (ref.project) {
+          const h = await home(ref.project);
+          const root = rootFor(h, ref.name);
+          if (!root) throw new OperatorError("not_found", `No experiment called ${ref.name} in ${h.title}.`);
+          if (root === h.path) {
+            const on = await run("git", ["-C", h.path, "rev-parse", "--abbrev-ref", "HEAD"], h.path);
+            if (!on.ok || on.out !== "main") throw new OperatorError("conflict", on.ok ? `${h.title}'s folder is on branch ${on.out}, not main. Switch it back to main first.` : `Couldn't tell which branch ${h.title}'s folder is on: ${on.err}`);
+          }
+          src = { root, parent: dirname(h.path), label: h.title };
+        } else {
+          const lab = await need();
+          const branch = await run("git", ["-C", lab.path, "rev-parse", "--abbrev-ref", "HEAD"], lab.path);
+          if (!branch.ok || branch.out !== "main") throw new OperatorError("conflict", branch.ok ? `The Lab's folder is on branch ${branch.out}, not main. Switch it back to main first.` : `Couldn't tell which branch the Lab's folder is on: ${branch.err}`);
+          const behind = await sync(lab.path, true);
+          if (behind) did.push(behind);
+          src = { root: lab.path, parent: dirname(lab.path), label: "the Lab" };
+        }
+        const name = ref.name;
+        const from = join(src.root, "experiments", name);
+        if (!existsSync(join(from, "experiment.json"))) throw new OperatorError("not_found", `There's no experiment called ${name}.`);
+        if (graduations().has(req.name)) throw new OperatorError("conflict", `${name} is already a project.`);
         const problem = folderNameProblem(req.folder);
         if (problem) throw new OperatorError("invalid", problem);
-        const folder = join(dirname(lab.path), req.folder);
+        const folder = join(src.parent, req.folder);
         if (existsSync(folder)) throw new OperatorError("conflict", `${shownPath(folder)} already exists. Pick another name.`);
         const meta = readJson<{ title?: string; about?: string }>(join(from, "experiment.json")) ?? {};
-        const title = (typeof meta.title === "string" && meta.title.trim()) || req.name;
+        const title = (typeof meta.title === "string" && meta.title.trim()) || name;
 
         // Only what is committed graduates: edits still lying in the folder would be left behind.
-        const dirty = await run("git", ["-C", lab.path, "status", "--porcelain", "--", `experiments/${req.name}`], lab.path);
+        const dirty = await run("git", ["-C", src.root, "status", "--porcelain", "--", `experiments/${name}`], src.root);
         if (!dirty.ok) throw new OperatorError("unavailable", `git couldn't check the experiment: ${dirty.err}`);
-        if (dirty.out) throw new OperatorError("conflict", `experiments/${req.name} has changes that aren't committed yet. Commit them (or let the crew finish) and graduate it again.`);
+        if (dirty.out) throw new OperatorError("conflict", `experiments/${name} has changes that aren't committed yet. Commit them (or let the crew finish) and graduate it again.`);
         // Its history: the experiment's folder as its own line of commits, through a short-lived branch.
-        const split = await run("git", ["-C", lab.path, "subtree", "split", "-q", `--prefix=experiments/${req.name}`, "HEAD"], lab.path);
-        const init = await run("git", ["init", "-q", "-b", "main", folder], dirname(lab.path));
+        const split = await run("git", ["-C", src.root, "subtree", "split", "-q", `--prefix=experiments/${name}`, "HEAD"], src.root);
+        const init = await run("git", ["init", "-q", "-b", "main", folder], src.parent);
         if (!init.ok) throw new OperatorError("unavailable", `git couldn't start a repository there: ${init.err}`);
         let registered = false;
         try {
           let kept = false;
           if (split.ok && /^[0-9a-f]{40,64}$/.test(split.out)) {
-            const temp = `arcadia-graduate-${req.name}`;
-            await run("git", ["-C", lab.path, "branch", "-f", temp, split.out], lab.path);
-            const pulled = await run("git", ["-C", folder, "pull", "-q", lab.path, temp], folder);
-            await run("git", ["-C", lab.path, "branch", "-D", temp], lab.path);
+            const temp = `arcadia-graduate-${name}`;
+            await run("git", ["-C", src.root, "branch", "-f", temp, split.out], src.root);
+            const pulled = await run("git", ["-C", folder, "pull", "-q", src.root, temp], folder);
+            await run("git", ["-C", src.root, "branch", "-D", temp], src.root);
             kept = pulled.ok;
           }
           if (!kept) {
             copyTree(from, folder);
-            const saved = await commit(folder, `${title}, graduated from the Lab`, ["."]);
+            const saved = await commit(folder, `${title}, graduated from ${src.label}`, ["."]);
             if (!saved.ok) throw new OperatorError("unavailable", `git couldn't commit it: ${saved.err}`);
             did.push(`Made ${shownPath(folder)} from the experiment (its history couldn't come along: ${split.err || "git subtree isn't available"}).`);
           } else did.push(`Made ${shownPath(folder)} from the experiment, with its history.`);

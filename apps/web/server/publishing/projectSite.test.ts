@@ -18,6 +18,7 @@ import type { CountingChoice, UsageSource } from "../../../../src/loop/productUs
 import type { FetchOptions } from "../publicFetch.ts";
 import { createProjectSites, guessSite, type ProjectSitesOptions } from "./projectSite.ts";
 import type { Wrangler } from "./site.ts";
+import { setExperimentsOn } from "../experimentsOn.ts";
 
 const OLD = "11111111-1111-4111-8111-111111111111";
 const NEW = "22222222-2222-4222-8222-222222222222";
@@ -162,6 +163,18 @@ describe("Preview (criterion 2)", () => {
     const css = await fetchPreview(made, `${preview.href}site.css`);
     expect(css.body).toContain(`url(${preview.href}sky.png)`);
     expect((await fetchPreview(made, preview.href.replace(/\.[^./]+\/$/, ".wrongtokenwrongtokenwrongtokenwrongtokenxyz/"))).status).toBe(404);
+  });
+
+  it("refuses a build holding experiments/ while the project's Experiments are on, and builds it as before while off", async () => {
+    const repo = project();
+    mkdirSync(join(repo, "experiments/maze"), { recursive: true });
+    commit(repo, "experiments/maze/index.html", "<p>a trial</p>", "Start the maze");
+    const { sites: made, stateDir } = sites(repo, cloud());
+    // A build that copies everything, experiments/ included.
+    await made.save("rover", { ...SETTINGS, build: "mkdir -p dist && cp src/index.html src/site.css dist/ && cp -R experiments dist/" });
+    expect((await made.preview("rover")).preview!.missing).toEqual([]);
+    setExperimentsOn(join(stateDir, "web"), "rover", true);
+    await expect(made.preview("rover")).rejects.toThrow(/experiments\/maze\/index.html.*never go live by themselves/);
   });
 
   it("gives each page storage of its own where the browser refuses it, and leaves the real one alone", async () => {

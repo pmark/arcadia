@@ -5,7 +5,7 @@
  * Lab is deployed, and makes one a project of its own when it earns it.
  */
 import { useState, type FormEvent } from "react";
-import { EXPERIMENT_NAME, experimentName, type LabCopy, type LabExperiment, type LabStarter, type LabPull, type LabReport, type LabView } from "../contract/lab.ts";
+import { EXPERIMENT_NAME, experimentName, parseExperimentRef, type LabCopy, type LabExperiment, type LabPull, type LabReport, type LabView, type StarterChoice, type StarterId } from "../contract/lab.ts";
 import { useLab, type LabClient } from "../client/lab.ts";
 import { href } from "../client/router.ts";
 import { Reading } from "../components/Reading.tsx";
@@ -206,16 +206,33 @@ function PutOnGithub({ client, owner, onDone }: { client: LabClient; owner: stri
   );
 }
 
-function NewExperiment({ client, names, onDone }: { client: LabClient; names: string[]; onDone: () => void }) {
-  const { text: idea, setText: setIdea } = useKeptText("lab:new");
+/** The Lab's own starters, as the form offers them. */
+export const LAB_STARTER_CHOICES: StarterChoice[] = [
+  { id: "page", title: "A page" },
+  { id: "game", title: "A game 🎮" }
+];
+
+/** In a project rather than the Lab: whose it is, its starters, and whether anyone can read its repository. */
+export interface ExperimentHome {
+  slug: string;
+  title: string;
+  starters: StarterChoice[];
+  /** Its repository is public: said before the form's fields, and sent along as seen. */
+  publicRepo: boolean;
+}
+
+export function NewExperiment({ client, names, onDone, home }: { client: LabClient; names: string[]; onDone: () => void; home?: ExperimentHome }) {
+  // A project's draft is its own, so an idea for the arcade never turns up in the Lab.
+  const { text: idea, setText: setIdea } = useKeptText(home ? `lab:new:@${home.slug}` : "lab:new");
   const [title, setTitle] = useState("");
-  const [starter, setStarter] = useState<LabStarter>("page");
+  const [starter, setStarter] = useState<StarterId>("page");
+  const starters = home?.starters ?? LAB_STARTER_CHOICES;
   const name = experimentName(title);
-  const taken = !!title.trim() && names.includes(name);
+  const taken = !!title.trim() && names.some((n) => (parseExperimentRef(n)?.name ?? n) === name);
   const pictures = usePictures();
   const action = useAction(async () => {
     const sent = pictures.ready;
-    const report = await client.newExperiment({ name, title: title.trim(), idea: idea.trim(), starter, ...(sent.length ? { pictures: sent } : {}) });
+    const report = await client.newExperiment({ name, title: title.trim(), idea: idea.trim(), starter, ...(sent.length ? { pictures: sent } : {}), ...(home ? { project: home.slug } : {}), ...(home?.publicRepo ? { publicSeen: true as const } : {}) });
     setIdea("");
     setTitle("");
     pictures.clear(sent);
@@ -234,14 +251,19 @@ function NewExperiment({ client, names, onDone }: { client: LabClient; names: st
       <h2 className="t-heading" id="lab-new-head">
         Try something new
       </h2>
+      {home?.publicRepo && (
+        <p className="panel-sunken t-small lab-note lab-public" role="note">
+          <strong>{home.title}'s repository is public.</strong> Anyone can read an experiment you start here, and what you write about it, once it is pushed.
+        </p>
+      )}
       <div className="stack" role="group" aria-labelledby="lab-starter-label">
         <span className="t-label" id="lab-starter-label">
           Start from
         </span>
-        <span className="seg">
-          {(["page", "game"] as const).map((s) => (
-            <button key={s} type="button" aria-pressed={starter === s} onClick={() => setStarter(s)} disabled={action.busy}>
-              {s === "page" ? "A page" : "A game 🎮"}
+        <span className="seg lab-starters">
+          {starters.map((s) => (
+            <button key={s.id} type="button" aria-pressed={starter === s.id} onClick={() => setStarter(s.id)} disabled={action.busy}>
+              {s.title}
             </button>
           ))}
         </span>
@@ -259,8 +281,10 @@ function NewExperiment({ client, names, onDone }: { client: LabClient; names: st
         <p className="t-small lab-note" role={taken ? "alert" : undefined}>
           {taken
             ? `There's already an experiment called ${name}.`
-            : `It goes in experiments/${name}/. ${
-                starter === "game"
+            : `It goes in experiments/${name}/${home ? ` on its own branch, experiment/${name}, with a pull request; ${home.title}'s main is untouched` : ""}. ${
+                starter !== "page" && starter !== "game"
+                  ? `It starts from ${home?.title ?? "the project"}'s ${starters.find((s) => s.id === starter)?.title ?? starter} starter${idea.trim() ? `, and ${coordinatorName()}'s crew changes it to match your words` : ""}.`
+                  : starter === "game"
                   ? `A little game you can play opens at once${idea.trim() ? `, and ${coordinatorName()}'s crew changes it to match your words` : ""}. Its game-settings.js is the file to tweak together.`
                   : idea.trim() || pictures.ready.length
                     ? `${coordinatorName()}'s crew builds it from your ${idea.trim() ? "words" : "pictures"}; a starter page opens at once.`
@@ -332,11 +356,13 @@ function NowAProject({ graduated }: { graduated: NonNullable<LabExperiment["grad
 }
 
 /** Make it a project: the experiment's folder, with its history, becomes a Project beside the Lab. Once made, the link to it. */
-export function Graduate({ experiment: x, owner, client, onDone }: { experiment: LabExperiment; owner: string | null; client: LabClient; onDone: () => void }) {
+export function Graduate({ experiment: x, owner, client, onDone, beside = "the Lab" }: { experiment: LabExperiment; owner: string | null; client: LabClient; onDone: () => void; beside?: string }) {
+  // A project's experiment is "@<project>/<name>": its folder takes the plain name.
+  const plain = parseExperimentRef(x.name)?.name ?? x.name;
   const [open, setOpen] = useState(false);
-  const [folder, setFolder] = useState(x.name);
+  const [folder, setFolder] = useState(plain);
   const [onGithub, setOnGithub] = useState(!!owner);
-  const [repo, setRepo] = useState(owner ? `${owner}/${x.name}` : "");
+  const [repo, setRepo] = useState(owner ? `${owner}/${plain}` : "");
   const action = useAction(() => client.graduate({ name: x.name, folder: folder.trim(), github: onGithub && repo.trim() ? repo.trim() : null }), onDone);
   return (
     <div className="stack">
@@ -353,7 +379,9 @@ export function Graduate({ experiment: x, owner, client, onDone }: { experiment:
         </div>
       ) : (
         <form className="stack" onSubmit={(e) => void action.go(e)} aria-label={`Make ${x.title} a project`}>
-          <p className="t-small lab-note">Its folder, with its history, becomes a new project beside the Lab. The experiment stays in the Lab as it is.</p>
+          <p className="t-small lab-note">
+            Its folder, with its history, becomes a new project beside {beside}. The experiment stays in {beside} as it is.
+          </p>
           <label className="stack">
             <span className="t-label">New folder's name</span>
             <input className="field" value={folder} onChange={(e) => setFolder(e.target.value)} autoComplete="off" spellCheck={false} />

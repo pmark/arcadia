@@ -21,6 +21,7 @@ import { useRead, useSource, useWrite } from "../client/data.tsx";
 import { fieldDomId, portfolioSettingsHref, resolveField, resolveRow, ROOM_ROWS, ROW_FIELDS, rowDomId, settingsHref, type RoomRow } from "../design/settingsRows.ts";
 import type { FullProject } from "./Project.tsx";
 import { PlacesEditor, placesWords } from "../components/Places.tsx";
+import { ExperimentsSetting } from "./ProjectExperiments.tsx";
 
 /** How long Undo stays on a row after a save (DESIGN.md §6.7). */
 export const UNDO_MS = 5_000;
@@ -217,6 +218,8 @@ export function SettingsView({ project, row, field }: { project: FullProject; ro
             </li>
           );
         })}
+        {/* Off for every project until turned on here (views/ProjectExperiments.tsx). */}
+        <ExperimentsSetting slug={slug} />
       </ul>
       <a className="ref t-small settings-shared" href={portfolioSettingsHref()}>
         Shared by every project: Autopilot, push channels, how often pings go out, the app address <span aria-hidden="true">›</span>

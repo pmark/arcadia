@@ -7,7 +7,7 @@ question: Should any project be able to run Lab experiments, with the arcade mov
 
 # The Lab in any project, and the arcade in its own repository
 
-Status: plan written 2026-12-30. The operator said yes to the split that night: the Lab as a feature any project can switch on, the Lab repository for ideas without a project, the arcade in its own repository, and publishing in Arcadia's core. The operator then made the arcade's repository. Step 1's machinery is built (2026-12-31; how it works: the Experiments section of [apps/web/README.md](../../apps/web/README.md)), except that the Lab's code hasn't moved into one folder (`docs/not-built.json`, NB-lab-code-one-folder). Steps 2 to 5 are not built. It grants no authority to publish. Why the Lab exists: [docs/lab/README.md](../lab/README.md).
+Status: plan written 2026-12-30. The operator said yes to the split that night: the Lab as a feature any project can switch on, the Lab repository for ideas without a project, the arcade in its own repository, and publishing in Arcadia's core. The operator then made the arcade's repository. Step 1's machinery is built (2026-12-31; how it works: the Experiments section of [apps/web/README.md](../../apps/web/README.md)), except that the Lab's code hasn't moved into one folder (`docs/not-built.json`, NB-lab-code-one-folder). Step 2 is built (2026-12-31; the project's switch and page, in the same section): it hasn't yet been tried in the installed app on a real project. Steps 3 to 5 are not built. It grants no authority to publish. Why the Lab exists: [docs/lab/README.md](../lab/README.md).
 
 ## What the operator asked
 

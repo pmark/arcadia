@@ -8,6 +8,7 @@
  * on a merge, a plan or an agent's word: the handler calls preview and publish only for the verified
  * operator, and publish needs the one-use press this module gave for that build.
  */
+import { experimentsOnFor } from "../experimentsOn.ts";
 import { execFile } from "node:child_process";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -367,6 +368,9 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
       if (!existsSync(outDir) || !lstatSync(outDir).isDirectory() || !realpathSync(outDir).startsWith(realpathSync(copy))) throw fail(`The build left no ${settings.out} folder. Check the site's folder in its settings.`);
       if (!existsSync(join(outDir, "index.html"))) throw fail(`${settings.out}/index.html isn't there, so the build isn't a site Publish can check.`);
       const files = siteFiles(outDir, settings);
+      // An experiment never reaches customers by itself: while the project's Experiments are on, a build holding them isn't sent.
+      const trial = experimentsOnFor(opts.webState, slug) ? files.find((file) => file.startsWith("experiments/")) : undefined;
+      if (trial) throw fail(`The build has ${trial} in it, and experiments never go live by themselves. Change the build or the site's folder so it leaves experiments/ out.`);
       // Cloudflare's tag goes in before the files are fixed, so Publish sends exactly what Preview checked.
       const { tag, refused } = prepareCounting(outDir, files, choice, details, settings.address);
       const hashes = Object.fromEntries(files.map((file) => [file, sha256(readFileSync(join(outDir, file)))]));
