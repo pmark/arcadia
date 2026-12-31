@@ -109,7 +109,8 @@ it("answers a read still waiting when the app closes", async () => {
   // An answer already on its way may still arrive; otherwise the read fails. Either way it doesn't hang.
   const [ended] = await Promise.allSettled([reading]);
   if (ended.status === "rejected") expect(String(ended.reason)).toMatch(/exited|closing/);
-  await expect(queued).rejects.toThrow("closing");
+  // Its turn may have come already, when the first was answered just before the close.
+  await expect(queued).rejects.toThrow(/exited|closing/);
   await expect(thread.priority()).rejects.toThrow("closing");
 });
 
@@ -224,4 +225,15 @@ it("reads the portfolio and its weather as in place, Agent Ask cards counted, an
   expect(await gone.portfolio()).toBeNull();
   const source = createLoopSource(shown, { conversationsDir: dir, sessions: true, reads: { ...gone, board: gone.board, cards: gone.cards } });
   expect(await source.portfolio()).toEqual(await inPlace.portfolio());
+});
+
+it("leads the brief with the home screen's own order, without calculating it on the app's thread", async () => {
+  const { api, dir, thread } = fixture();
+  const at = new Date("2026-12-19T12:00:00.000Z");
+  const options = { conversationsDir: join(dir, "conversations"), now: () => at };
+  const expected = await createLoopSource(api, options).brief!({ timeZone: "UTC" });
+  const snapshot = vi.spyOn(api, "workSnapshot");
+  const source = createLoopSource(api, { ...options, reads: thread });
+  expect(await source.brief!({ timeZone: "UTC" })).toEqual(expected);
+  expect(snapshot).not.toHaveBeenCalled();
 });
