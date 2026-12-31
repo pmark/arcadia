@@ -72,13 +72,27 @@ export const countedPages = (files: string[], skip?: string[]) => files.filter((
 
 /** The usual loader used by the analytics package, including minified and inline copies. */
 export function loadsBeacon(script: string): boolean {
-  const tokens = /\/\/[^\r\n]*|\/\*[\s\S]*?(?:\*\/|$)|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|`(?:[^`\\]|\\[\s\S])*`|(?:\.src\s*=\s*|\.setAttribute\(\s*["']src["']\s*,\s*)(["'`])((?:https?:)?\/\/static\.cloudflareinsights\.com\/[^"'`]+)\1/gi;
-  for (const [, , value] of script.matchAll(tokens)) {
-    if (!value) continue;
-    const url = URL.parse(value, BEACON_SRC);
-    if (url && isBeacon(url)) return true;
+  const quoted = /"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|`(?:[^`\\]|\\[\s\S])*`/.source;
+  const name = /[$a-zA-Z_][\w$]*/.source;
+  const assign = /\.src\s*=\s*|\.setAttribute\(\s*["']src["']\s*,\s*/.source;
+  const comment = /\/\/[^\r\n]*|\/\*[\s\S]*?(?:\*\/|$)/.source;
+  // Match source assignments and simple constants before consuming other strings and comments.
+  const tokens = new RegExp(`${comment}|\\bconst\\s+(${name})\\s*=\\s*(${quoted})|(?:${assign})(${quoted}|${name})|${quoted}`, "g");
+  const beaconNames = new Set<string>();
+  const sourceNames = new Set<string>();
+  const beaconLiteral = (value: string) => {
+    if (!/^["'`](?:https:)?\/\//i.test(value)) return false;
+    const url = URL.parse(value.slice(1, -1), BEACON_SRC);
+    return url !== null && isBeacon(url);
+  };
+  for (const [, constant, literal, source] of script.matchAll(tokens)) {
+    if (constant && beaconLiteral(literal)) beaconNames.add(constant);
+    if (source) {
+      if (beaconLiteral(source)) return true;
+      sourceNames.add(source);
+    }
   }
-  return false;
+  return [...sourceNames].some((source) => beaconNames.has(source));
 }
 
 /** One entry per script element. The data-cf-beacon attribute configures a tag and doesn't load another one. */

@@ -505,7 +505,7 @@ describe("counting a new site from its first Publish", () => {
     const { sites: made } = sites(plainSite({
       "site/index.html": tagFor(TOKEN),
       "site/about/index.html": tagFor(TOKEN) + second,
-      "site/analytics.js": `const tag = document.createElement("script"); tag.src = "${BEACON_SRC}"; document.body.append(tag);`
+      "site/analytics.js": `const beaconURL = "${BEACON_SRC}"; const tag = document.createElement("script"); tag.src = beaconURL; document.body.append(tag);`
     }), fake);
     await made.save("rover", COUNTED());
     const preview = (await made.preview("rover")).preview!;
@@ -526,7 +526,7 @@ describe("counting a new site from its first Publish", () => {
       body: (async function* () { yield Buffer.from(tag + tag); })()
     }));
     const { sites: made } = sites(plainSite({
-      "site/index.html": `<!-- ${tag} --><template>${tag}</template><script>// example.src = "${BEACON_SRC}";\n</script>${tag}`,
+      "site/index.html": `<!-- ${tag} --><template>${tag}</template><script>// example.src = "${BEACON_SRC}";\nconst x = "/logo.png"; document.querySelector("img").src = x;</script>${tag}`,
       "site/about/index.html": `<script>const tag = document.createElement("script"); tag.src = "${BEACON_SRC}"; document.body.append(tag);</script>`
     }), fake);
     await made.save("rover", COUNTED());
