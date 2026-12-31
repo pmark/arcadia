@@ -57,6 +57,18 @@
     gap: var(--space-gap-tight);
   }
 }
+@media (max-width: 390px) {
+  /* On narrow phones the picture and microphone controls can both be present. */
+  .ask-composer:has(.ask-attach):has(.ask-talk) {
+    flex-wrap: wrap;
+  }
+  .ask-composer:has(.ask-attach):has(.ask-talk) textarea {
+    flex-basis: calc(100% - 2 * var(--size-target-min) - 3 * var(--space-gap-tight));
+  }
+  .ask-composer:has(.ask-attach):has(.ask-talk) .ask-mention-button {
+    margin-inline-start: auto;
+  }
+}
 /* No connection (components/OfflineBar.tsx). */
 .offline-bar {
   margin: 0 0 var(--space-gap-related);

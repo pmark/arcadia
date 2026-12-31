@@ -162,6 +162,14 @@ describe("4. the phone keyboard, scroll and floating buttons leave the field cle
     await act(async () => mention.click());
     expect(options()).toHaveLength(9);
     expect(field.value).toBe("@");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "@zzzzzz");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(composer.querySelector(".ask-mention-empty")?.textContent).toBe("No matching agents");
+    await act(async () => void field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+    expect(field.value).toBe("@zzzzzz");
+    expect(await source.conversation("ppn")).toEqual(thread);
     for (const word of ["code", "coding", "program", "programming"]) {
       await act(async () => {
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, `Can @${word} help?`);
