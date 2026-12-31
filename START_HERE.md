@@ -33,10 +33,11 @@ up when you need it.
   went, and which sessions took over from which. The List finds, sorts and
   groups sessions; the Map draws them by the work they share. There is nothing
   to manage there. See [every agent session](docs/loop.md#every-agent-session).
-- **Mentioning an agent.** Tap **@** in the project message box or type `@`
-  followed by a name or the kind of work, such as `@programming` or
-  `@review code`. Each choice shows the agent’s name and specialty. Pick an
-  agent to add their name to your draft, then finish your message and send it.
+- **Mentioning an agent.** Tap **@** in the project message box and search by
+  name or task, such as “programming” or “review code”. Each choice shows the
+  agent’s name and specialty. Pick an agent to add their name to your draft.
+  If you know the name, you can also type it directly, as in `@Iris`.
+  As you write, Operator can suggest agents from names and tasks in your draft.
 - **Answering a Decision in the Operator app.** In Focus or the project room,
   check what will happen, where, who can see it, and the exact request.
   **Allow once** covers the current request. **Allow for this run** covers

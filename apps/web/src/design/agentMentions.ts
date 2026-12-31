@@ -1,48 +1,60 @@
 import type { PersonaId } from "../contract/operator.ts";
 
 // These are chooser labels and search examples. They do not assign work.
-const specialties: Record<PersonaId, { label: string; terms: readonly string[] }> = {
+const specialties: Record<PersonaId, { label: string; cues: readonly string[]; terms: readonly string[] }> = {
   rowan: {
     label: "Coordinator",
-    terms: ["coordinate", "assign work", "delegate", "handoff", "triage", "prioritize", "prioritise", "queue", "dispatch", "organize", "project management", "check progress"]
+    cues: ["coordinate", "assign work", "delegate", "handoff", "triage", "project management", "check progress"],
+    terms: ["prioritize", "prioritise", "queue", "dispatch", "organize"]
   },
   iris: {
     label: "Designer",
-    terms: ["design", "review design", "design review", "mockup", "mock up", "wireframe", "prototype", "sketch", "UX", "UI", "user experience", "interface", "layout", "visuals", "usability", "accessibility"]
+    cues: ["design", "review design", "design review", "mockup", "mock up", "wireframe", "prototype", "user experience"],
+    terms: ["sketch", "UX", "UI", "interface", "layout", "visuals", "usability", "accessibility"]
   },
   mira: {
     label: "Investigator",
-    terms: ["investigate", "investigation", "research", "look into", "look up", "find out", "diagnose", "diagnosis", "root cause", "trace", "analyze", "analyse", "evidence", "proposal", "compare", "findings"]
+    cues: ["investigate", "research", "look into", "look up", "find out", "diagnose", "root cause", "write a proposal"],
+    terms: ["investigation", "diagnosis", "trace", "analyze", "analyse", "evidence", "proposal", "compare", "findings"]
   },
   ellis: {
     label: "Engineer",
-    terms: ["code", "coding", "coder", "program", "programming", "programmer", "software", "developer", "develop", "build", "implement", "implementation", "plan", "fix", "bug fix", "repair", "refactor", "automate", "integrate", "configure", "configuration", "set up", "script", "API", "frontend", "backend"]
+    cues: ["code", "coding", "program", "programming", "programmer", "build", "implement", "create a plan", "bug fix", "refactor", "configure"],
+    terms: ["coder", "software", "developer", "develop", "implementation", "plan", "fix", "repair", "automate", "integrate", "configuration", "set up", "script", "API", "frontend", "backend"]
   },
   nadia: {
     label: "Plan critic",
-    terms: ["challenge a plan", "review plan", "critique", "challenge", "assumptions", "adversarial review", "red team", "devil's advocate", "poke holes", "stress test", "counterexample", "premortem", "review proposal", "risk assessment"]
+    cues: ["challenge a plan", "challenge this plan", "review plan", "review the plan", "adversarial review", "red team", "poke holes", "stress test"],
+    terms: ["critique", "challenge", "assumptions", "devil's advocate", "counterexample", "premortem", "review proposal", "risk assessment"]
   },
   sage: {
     label: "Code reviewer",
-    terms: ["code review", "review code", "review a diff", "inspect changes", "pull request", "PR", "diff", "regressions", "bugs", "defects", "audit code"]
+    cues: ["code review", "review code", "review the code", "review this code", "review a diff", "review this diff", "review pull request", "audit code"],
+    terms: ["inspect changes", "pull request", "PR", "diff", "regressions", "bugs", "defects"]
   },
   quinn: {
     label: "Acceptance verifier",
-    terms: ["verify", "verification", "test", "testing", "QA", "quality assurance", "acceptance criteria", "check behavior", "check behaviour", "validate", "validation", "smoke test", "reproduce", "end to end", "manual test", "check result"]
+    cues: ["verify", "acceptance criteria", "check behavior", "check behaviour", "smoke test", "manual test", "QA"],
+    terms: ["verification", "test", "testing", "quality assurance", "validate", "validation", "reproduce", "end to end", "check result"]
   },
   clara: {
     label: "Technical writer",
-    terms: ["write", "writing", "article", "blog post", "draft", "copy", "copywriting", "documentation", "docs", "readme", "guide", "tutorial", "edit", "release notes", "prose", "content"]
+    cues: ["write", "blog post", "copywriting", "documentation", "readme", "tutorial", "release notes"],
+    terms: ["writing", "article", "draft", "copy", "docs", "guide", "edit", "prose", "content"]
   },
   vida: {
     label: "Health assessor",
-    terms: ["check health", "system health", "service health", "status", "monitor", "monitoring", "uptime", "availability", "reliability", "incident", "outage", "degraded", "operations", "performance"]
+    cues: ["check health", "system health", "service health", "monitor", "uptime", "outage"],
+    terms: ["status", "monitoring", "availability", "reliability", "incident", "degraded", "operations", "performance"]
   }
 };
 const personas = Object.keys(specialties) as PersonaId[];
 const filler = new Set(["a", "an", "the", "this", "my", "to", "for", "at", "can", "you", "please", "who", "should", "someone", "agent"]);
 const wordsOf = (words: string) => words.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 const taskWords = (words: string) => wordsOf(words).filter((word) => !filler.has(word));
+const taskCues = personas.flatMap((persona) =>
+  specialties[persona].cues.map((cue) => ({ persona, words: wordsOf(cue) }))
+).sort((a, b) => b.words.length - a.words.length);
 
 function oneTypo(query: string, word: string): boolean {
   if (query.length < 5 || Math.abs(word.length - query.length) > 1) return false;
@@ -54,18 +66,21 @@ function oneTypo(query: string, word: string): boolean {
   return shorter[i] === longer[i + 1] && shorter[i + 1] === longer[i] && shorter.slice(i + 2) === longer.slice(i + 2);
 }
 
-export function agentsMatching(query: string, nameOf: (persona: PersonaId) => string) {
-  const queryWords = taskWords(query);
+export function agentsMatching(query: string, nameOf: (persona: PersonaId) => string, mode: "name" | "task" = "task") {
+  const queryWords = mode === "name" ? wordsOf(query) : taskWords(query);
   const phrase = queryWords.join(" ");
   const candidates = personas.map((persona) => {
     const name = nameOf(persona);
-    const { label, terms } = specialties[persona];
+    const { label, cues, terms } = specialties[persona];
     const names = wordsOf(name);
-    const aliases = terms.map(taskWords);
+    const aliases = [...cues, ...terms].map(taskWords);
     const words = new Set([...names, ...wordsOf(label), ...aliases.flat()]);
     return { persona, name, label, names, aliases, words };
   });
 
+  if (mode === "name") {
+    return candidates.filter(({ names }) => queryWords.every((word) => names.some((name) => name.startsWith(word))));
+  }
   const ranked = candidates.flatMap((agent) => {
     if (agent.names.join(" ") === phrase) return [{ agent, rank: 4 }];
     if (agent.aliases.some((alias) => alias.join(" ") === phrase)) return [{ agent, rank: 3 }];
@@ -77,4 +92,27 @@ export function agentsMatching(query: string, nameOf: (persona: PersonaId) => st
   return candidates.filter(({ words }) => queryWords.every((word) =>
     words.has(word) || [...words].some((candidate) => oneTypo(word, candidate))
   ));
+}
+
+const phraseAt = (words: readonly string[], phrase: readonly string[], start: number) =>
+  phrase.length > 0 && phrase.every((word, i) => word === words[start + i]);
+
+/** Local cues while writing. A name wins within its clause; longer work phrases win over overlapping words. */
+export function draftAgentSuggestions(text: string, nameOf: (persona: PersonaId) => string) {
+  const names = personas.map((persona) => ({ persona, words: wordsOf(nameOf(persona)) }));
+  const ids = new Set<PersonaId>();
+  for (const clause of text.split(/[.!?;\n]+|\bseparately\b/i)) {
+    const words = wordsOf(clause);
+    const named = names.filter(({ words: name }) => words.some((_, i) => phraseAt(words, name, i)));
+    if (named.length) {
+      named.forEach(({ persona }) => ids.add(persona));
+      continue;
+    }
+    for (let i = 0; i < words.length;) {
+      const cue = taskCues.find(({ words: phrase }) => phraseAt(words, phrase, i));
+      if (cue) ids.add(cue.persona);
+      i += cue?.words.length ?? 1;
+    }
+  }
+  return [...ids].map((persona) => ({ persona, name: nameOf(persona), label: specialties[persona].label }));
 }
