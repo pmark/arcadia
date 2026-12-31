@@ -1270,24 +1270,22 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       }),
     // The morning brief: read-only, composed on demand, so it is ready whenever the operator opens it.
     // The greeting and clock times are in the operator's zone (sent by their device); the host's when absent.
-    brief: (opts) =>
-      Promise.resolve().then(() => {
-        const at = now();
-        const projects = guard(() => api.listProjects()).map((p) => project(p.slug));
-        // What stopped at the operator, and the first thing in the host's one shared work order (never a second ranking).
-        let first: BriefFirst | null = null;
-        let order: BriefFirst[] | null = null;
-        try {
-          order = readPriority()?.ranked ?? null;
-          first = order?.[0] ?? null;
-        } catch {
-          // Without the order, the brief leads with the first open card, as before.
-        }
-        const brief = composeBrief(projects, guard(() => api.listCards({ open: true })), briefSince(visits.read(), at), at, opts?.timeZone, { steps: stops(), first, order });
-        const judgments = api.visionCheckpoints?.judgmentLines(brief.since) ?? [];
-        if (judgments.length === 0) return brief;
-        return { ...brief, lines: [...brief.lines, ...judgments], spoken: [brief.spoken, ...judgments].join(" ") };
-      }),
+    brief: async (opts) => {
+      // The first thing in the host's one shared work order (never a second ranking), calculated where the home screen's is.
+      let order: BriefFirst[] | null = null;
+      try {
+        order = (await workPriority())?.ranked ?? null;
+      } catch {
+        // Without the order, the brief leads with the first open card, as before.
+      }
+      const at = now();
+      const projects = guard(() => api.listProjects()).map((p) => project(p.slug));
+      // What stopped at the operator goes beside it.
+      const brief = composeBrief(projects, guard(() => api.listCards({ open: true })), briefSince(visits.read(), at), at, opts?.timeZone, { steps: stops(), first: order?.[0] ?? null, order });
+      const judgments = api.visionCheckpoints?.judgmentLines(brief.since) ?? [];
+      if (judgments.length === 0) return brief;
+      return { ...brief, lines: [...brief.lines, ...judgments], spoken: [brief.spoken, ...judgments].join(" ") };
+    },
     seen: (input) => Promise.resolve().then(() => visits.write(markSeen(visits.read(), now(), input?.ack === true, input?.through))),
 
     milestoneRecap: (slug, since) => api.visionCheckpoints?.milestoneRecap(slug, since) ?? [],

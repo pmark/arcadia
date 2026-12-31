@@ -1601,23 +1601,30 @@ export async function pollWorkers(deps: TickDeps): Promise<ProjectTickReport[] |
   const release = deps.store.acquireTickLock(now());
   if (!release) return null;
   const reports: ProjectTickReport[] = [];
+  // The operator app runs this beside its pages: let waiting requests through between projects, and between the checks of one,
+  // which each read the records afresh.
+  const breathe = () => new Promise<void>((resolve) => setImmediate(resolve));
   let batch: CardBatch | null = null;
   let returns: ReturnPing[];
   try {
     const watchingSince = deps.store.observeWatch(now());
     for (const slug of deps.store.listProjectSlugs()) {
-      // The operator app runs this beside its pages: let waiting requests through between projects.
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await breathe();
       const report: ProjectTickReport = { project: slug, polled: [], started: null, skipped: null };
       reports.push(report);
       try {
         await pollRunning(deps, slug, report, now, watchingSince);
+        await breathe();
         closeOrphanAsks(deps, slug, now());
+        await breathe();
         await resolveMerges(deps, slug, report, now);
+        await breathe();
         await resolveMergedFailures(deps, slug, now);
+        await breathe();
         flagStrandedPlans(deps.store, slug, now());
         // Waking starts nothing; it only takes the plan off the shelf. Runs while the loop is off too.
         wakeProjectPlans(deps.store, slug, now());
+        await breathe();
         await settleStuck(deps, slug, now);
         // Clearing a stuck task is the loop's own work, so it needs every loop switch on, unlike the watching above.
         if (loopGate(deps.store, deps.env).state === "on") {
