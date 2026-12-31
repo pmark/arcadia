@@ -110,7 +110,7 @@ export interface ProjectSitePreview {
   /** Why counting refuses Publish (no tag on a counted site, a policy that blocks it, a tag on an uncounted one). */
   refused: string[];
   /** What Preview did about Cloudflare's tag; null when the site isn't counted here. */
-  tag: { added: number; own: boolean; skip: string[] } | null;
+  tag: { added: number; own: boolean; uncounted?: number; skip: string[] } | null;
   /** One press of Publish for this build. Null once used or while something is missing. */
   press: string | null;
 }

@@ -469,6 +469,42 @@ describe("counting a new site from its first Publish", () => {
     expect(preview.press).toBeTruthy();
   });
 
+  it("lets a build that counts itself leave frames uncounted, with their own strict policy, and still wants its front page counted", async () => {
+    const own = '<script defer src="/analytics.js" data-token="x"></script>';
+    const files = {
+      "site/index.html": `<!doctype html><body><h1>Rover</h1>${own}</body>`,
+      "site/about/index.html": `<!doctype html><body><p>About</p>${own}</body>`,
+      "site/embed/rover/index.html": "<!doctype html><body>A frame for other sites</body>",
+      "site/analytics.js": "const b=document.createElement('script');b.src='https://static.cloudflareinsights.com/beacon.min.js';",
+      "site/_headers": "/*\n  Content-Security-Policy: frame-ancestors 'self'\n/embed/*\n  ! Content-Security-Policy\n  Content-Security-Policy: default-src 'none'; script-src 'self'\n"
+    };
+    const { sites: made } = sites(plainSite(files), cloud({ out: "site" }));
+    await made.save("rover", COUNTED());
+    const preview = (await made.preview("rover")).preview!;
+    expect(preview.tag).toEqual({ added: 0, own: true, uncounted: 1, skip: ["games"] });
+    expect(preview.refused).toEqual([]);
+    expect(preview.press).toBeTruthy();
+
+    const blocked = sites(plainSite({ ...files, "site/_headers": "/about/\n  Content-Security-Policy: default-src 'self'\n" }), cloud({ out: "site" })).sites;
+    await blocked.save("rover", COUNTED());
+    expect((await blocked.preview("rover")).preview!.refused).toEqual([expect.stringContaining("The site's security policy in _headers blocks Cloudflare's tag")]);
+    const front = sites(plainSite({ ...files, "site/index.html": "<!doctype html><body>Uncounted</body>" }), cloud({ out: "site" })).sites;
+    await front.save("rover", COUNTED());
+    expect((await front.preview("rover")).preview!.refused).toEqual([expect.stringContaining("Visits are counted, but index.html has no Cloudflare tag")]);
+  });
+
+  it("is active from a Preview's press until its build ends, so the app's own restart waits for it", async () => {
+    const { sites: made } = sites(plainSite(), cloud({ out: "site" }));
+    await made.save("rover", COUNTED());
+    expect(made.active()).toBe(false);
+    const building = made.preview("rover");
+    expect(made.active()).toBe(true);
+    await building;
+    expect(made.active()).toBe(false);
+    await expect(made.publish("rover", { build: "000000000000", press: "x" })).rejects.toThrow();
+    expect(made.active()).toBe(false);
+  });
+
   it("refuses Publish, with the reason, when a counted site lacks the tag, its security policy blocks it, or an uncounted site has one", async () => {
     const fake = cloud({ out: "site" });
     const { sites: made } = sites(plainSite(), fake);
