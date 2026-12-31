@@ -64,10 +64,11 @@ function readHolder(file: string): ServeLockHolder | null {
   }
 }
 
-/** The port the Operator app was last started on for this state, or null. */
+/** The port the Operator app runs on for this state, or null when it isn't running: another program may have its port by then. */
 export function operatorPort(stateDir: string): number | null {
-  const port = readHolder(path.join(stateDir, SERVE_LOCK_FILE))?.port;
-  return Number.isInteger(port) && port! > 0 ? port! : null;
+  const holder = readHolder(path.join(stateDir, SERVE_LOCK_FILE));
+  const port = holder?.port;
+  return Number.isInteger(port) && port! > 0 && port! <= 65_535 && processAlive(holder!.pid) ? port! : null;
 }
 
 function writeAtomic(file: string, holder: ServeLockHolder): void {
