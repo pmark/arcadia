@@ -18,6 +18,53 @@ export const LAB_ASK_PATH = "/lab/ask";
 export const LAB_PAGES_PREFIX = "/lab/";
 /** GET answers { on: true } while the Lab is on this host; 503 when ARCADIA_LAB=0 turned it off. */
 export const LAB_ON_PATH = "/lab/on";
+/**
+ * A project's Experiments switch (docs/proposals/lab-in-any-project.md, step 2): GET ?project=<slug>
+ * reads it, POST { project, on } turns it on (refused, with the reason, while the project's published
+ * folder could include experiments) or off (hides them; deletes nothing).
+ */
+export const LAB_EXPERIMENTS_ON_PATH = "/lab/experiments-on";
+/** Keep it: one ordinary task in the project, naming the experiment and the revision tried. */
+export const LAB_KEEP_PATH = "/lab/keep";
+
+/** Where a project keeps starters of its own: experiments/_starters/<id>/ with an index.html and a starter.json ({ "title" }). */
+export const PROJECT_STARTERS_DIR = "experiments/_starters";
+
+/** Who can read a project's repository, as GitHub says: anyone ("public"), only those let in ("private"), nobody else ("local", not on GitHub), or not known just now. */
+export type RepoVisibility = "public" | "private" | "local" | "unknown";
+
+/** A starter a new experiment can begin from: the Lab's page or game, or one the project offers. */
+export interface StarterChoice {
+  id: string;
+  title: string;
+  /** True for one from the project's own experiments/_starters/. */
+  own?: true;
+}
+
+export interface ProjectExperimentsState {
+  project: string;
+  title: string;
+  on: boolean;
+  /**
+   * Why Experiments can't be on now, or null: the project's published folder (or its deploy
+   * settings) could include them. While off, turning on is refused for it; while on, nothing new starts.
+   */
+  refused: string | null;
+  /** Who can read what an experiment commits. "public" is said before the first one. */
+  visibility: RepoVisibility;
+  /** The page, the game and the project's own starters. */
+  starters: StarterChoice[];
+}
+
+export interface ExperimentsSwitchRequest {
+  project: string;
+  on: boolean;
+}
+
+export interface KeepRequest {
+  /** "@<project>/<name>": Keep it is for a project's experiment. */
+  name: string;
+}
 
 /** An experiment's folder name, and the store's name for it. */
 export const EXPERIMENT_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -58,6 +105,8 @@ export interface LabExperiment {
   share: string | null;
   /** The Project it became, when graduated. */
   graduated: { slug: string; title: string } | null;
+  /** A project's experiment the operator kept: the ordinary task that works it into the project. */
+  kept?: { task: string; title: string } | null;
   /**
    * The Lab Project's open tasks for it: those whose title, words or checks
    * name its folder (experiments/<name>/), as the tasks a new experiment
@@ -159,17 +208,22 @@ export interface NewExperimentRequest {
   title: string;
   /** The operator's idea, in their words. Empty makes only the starter page. */
   idea: string;
-  /** What it starts from: a plain page (the default) or the game starter (templates/lab-starters/game). */
-  starter?: LabStarter;
+  /** What it starts from: a plain page (the default), the game starter (templates/lab-starters/game) or, in a project, one of its own starters. */
+  starter?: StarterId;
   /** Pictures held on the host (contract/ask.ts), saved with the experiment as the operator's references. */
   pictures?: string[];
+  /** In a project whose repository is public: the operator was told that anyone can read it. */
+  publicSeen?: true;
 }
 
 /** The starters a new experiment can begin from, beside the plain page. */
 export const LAB_STARTERS = ["page", "game"] as const;
 export type LabStarter = (typeof LAB_STARTERS)[number];
+/** The Lab's own starters, or a project's (its starter's folder name). */
+export type StarterId = LabStarter | (string & {});
 
 export interface GraduateRequest {
+  /** The experiment's reference: its name in the Lab, or "@<project>/<name>" (its new folder goes beside that project's). */
   name: string;
   /** owner/name for the new private repository, or null to keep it on this host only. */
   github: string | null;
@@ -272,12 +326,14 @@ export function checkNewExperiment(input: unknown): NewExperimentRequest | strin
     const title = text(body, "title", 80, true);
     const name = text(body, "name", 63, false) || experimentName(title);
     if (!EXPERIMENT_NAME.test(name) || name === "_lab") return "A short name is small letters, numbers and dashes.";
-    const starter = text(body, "starter", 20, false) || "page";
-    if (!(LAB_STARTERS as readonly string[]).includes(starter)) return "A starter is a page or a game.";
-    const pictures = pictureIds(body);
+    const starter = text(body, "starter", 63, false) || "page";
     const project = text(body, "project", 63, false);
     if (project && !EXPERIMENT_NAME.test(project)) return "That isn't a project's short name.";
-    return { name, title, idea: text(body, "idea", 4000, false), ...(starter === "game" ? { starter: "game" as const } : {}), ...(pictures.length ? { pictures } : {}), ...(project ? { project } : {}) };
+    // A project may offer starters of its own; the Lab has the page and the game.
+    if (!(LAB_STARTERS as readonly string[]).includes(starter) && !(project && EXPERIMENT_NAME.test(starter))) return project ? "That isn't one of this project's starters." : "A starter is a page or a game.";
+    const pictures = pictureIds(body);
+    if (body.publicSeen !== undefined && body.publicSeen !== true) return "publicSeen is invalid";
+    return { name, title, idea: text(body, "idea", 4000, false), ...(starter !== "page" ? { starter } : {}), ...(pictures.length ? { pictures } : {}), ...(project ? { project } : {}), ...(project && body.publicSeen === true ? { publicSeen: true as const } : {}) };
   } catch (error) {
     return (error as Error).message;
   }
@@ -286,8 +342,9 @@ export function checkNewExperiment(input: unknown): NewExperimentRequest | strin
 export function checkGraduate(input: unknown): GraduateRequest | string {
   try {
     const body = (input ?? {}) as Body;
-    const name = text(body, "name", 63, true);
-    if (!EXPERIMENT_NAME.test(name)) return "That isn't an experiment's name.";
+    // A Lab experiment's name, or a project's "@<project>/<name>".
+    const name = text(body, "name", 128, true);
+    if (!EXPERIMENT_REF.test(name)) return "That isn't an experiment's name.";
     const folder = text(body, "folder", 100, true);
     if (!REPO_NAME.test(folder)) return "The folder name can use letters, numbers, dots, dashes and underscores.";
     return { name, github: github(body), folder };
@@ -320,4 +377,18 @@ export function checkPreview(input: unknown): PreviewRequest | string {
   if (body.copy !== undefined) return typeof body.copy === "string" && COPY_ID.test(body.copy) ? { copy: body.copy } : "Say which worker's copy (its id).";
   const pr = body.pr;
   return typeof pr === "number" && Number.isInteger(pr) && pr > 0 && pr < 10_000_000 ? { pr } : "Say which pull request (its number).";
+}
+
+export function checkExperimentsSwitch(input: unknown): ExperimentsSwitchRequest | string {
+  const body = (input ?? {}) as { project?: unknown; on?: unknown };
+  if (typeof body.project !== "string" || !EXPERIMENT_NAME.test(body.project)) return "That isn't a project's short name.";
+  if (typeof body.on !== "boolean") return "Say on or off.";
+  return { project: body.project, on: body.on };
+}
+
+export function checkKeep(input: unknown): KeepRequest | string {
+  const body = (input ?? {}) as { name?: unknown };
+  const ref = typeof body.name === "string" ? parseExperimentRef(body.name) : null;
+  if (!ref?.project) return "Keep it is for a project's experiment (@<project>/<name>).";
+  return { name: experimentRef(ref.project, ref.name) };
 }

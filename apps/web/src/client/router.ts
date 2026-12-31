@@ -14,6 +14,7 @@
  *   #/p/:slug                  Project (conversation + map)
  *   #/p/:slug/:tab             map | docs | crew | learned | history (the whole conversation) | velocity | settings
  *   #/p/:slug/settings/:row[/:field]  one Settings row open (design/settingsRows.ts), optionally one field
+ *   #/p/:slug/experiments[/:name]     the project's Experiments (once turned on in its Settings), or one experiment's page
  *   #/settings[/:row[/:field]] the portfolio's Settings, shared by every project (design/settingsRows.ts)
  *   #/velocity                 the portfolio's velocity, and each Project's
  *   #/releases                 releases that reached customers by week and product, and finished work still waiting
@@ -39,14 +40,14 @@ import { useEffect, useState } from "react";
 /** A Vision selection lives in the route, including the stop opened from a synthesis citation. */
 export type VisionPlace = { name: "vision"; project?: string; landmark?: string; intention?: string; suggestion?: string };
 
-export type Tab = "map" | "docs" | "crew" | "learned" | "library" | "history" | "velocity" | "settings" | "site";
+export type Tab = "map" | "docs" | "crew" | "learned" | "library" | "history" | "velocity" | "settings" | "site" | "experiments";
 export type Sheet = { kind: "task" | "plan" | "proposal" | "doc"; id: string; session?: boolean } | ThreadSheet | null;
 /** A sheet the room draws itself (views/ThreadView.tsx), not the record sheet: a thread, or a card's thread. */
 export type ThreadSheet = { kind: "thread" | "card"; id: string; session?: undefined };
 export const isThreadSheet = (sheet: Sheet | undefined): sheet is ThreadSheet => sheet?.kind === "thread" || sheet?.kind === "card";
 /** What the Focus Board's stage holds when the operator chose it; null means the board's own pick. */
 export type BoardFocus = { kind: "step" | "card"; id: string };
-export type Place = VisionPlace | { name: "board"; step: string | null; focus?: BoardFocus | null; home?: "zen" | "full" | "start" } | { name: "portfolio" } | { name: "display" } | { name: "new" } | { name: "remote" } | { name: "pair"; code: string | null } | { name: "learned" } | { name: "plugins" } | { name: "lab"; experiment?: string | null } | { name: "health" } | { name: "velocity" } | { name: "releases" } | { name: "scheduled" } | { name: "voice-menu" } | { name: "activity" } | { name: "brief" } | { name: "settings"; row: string | null; field: string | null } | { name: "project"; slug: string; tab: Tab; sheet: Sheet; row?: string | null; field?: string | null };
+export type Place = VisionPlace | { name: "board"; step: string | null; focus?: BoardFocus | null; home?: "zen" | "full" | "start" } | { name: "portfolio" } | { name: "display" } | { name: "new" } | { name: "remote" } | { name: "pair"; code: string | null } | { name: "learned" } | { name: "plugins" } | { name: "lab"; experiment?: string | null } | { name: "health" } | { name: "velocity" } | { name: "releases" } | { name: "scheduled" } | { name: "voice-menu" } | { name: "activity" } | { name: "brief" } | { name: "settings"; row: string | null; field: string | null } | { name: "project"; slug: string; tab: Tab; sheet: Sheet; row?: string | null; field?: string | null; experiment?: string | null };
 
 export function parse(hash: string): Place {
   let parts: string[];
@@ -91,6 +92,8 @@ export function parse(hash: string): Place {
     }
     // Settings keeps the row and field as written: the view says plainly when a link names one it doesn't have.
     if (a === "settings") return { name: "project", slug, tab: "settings", sheet: null, row: b ?? null, field: (b && parts[4]) || null };
+    // A project's Experiments, or one of them by its name: the view says plainly when it has no such experiment.
+    if (a === "experiments") return { name: "project", slug, tab: "experiments", sheet: null, experiment: b ?? null };
     const tab: Tab = a === "docs" || a === "crew" || a === "learned" || a === "library" || a === "history" || a === "velocity" || a === "site" ? a : "map";
     return { name: "project", slug, tab, sheet: null };
   }
@@ -137,6 +140,7 @@ export function href(place: Place): string {
   const base = `#/p/${encodeURIComponent(place.slug)}`;
   if (place.sheet) return `${base}/${place.sheet.kind}/${encodeURIComponent(place.sheet.id)}${place.sheet.kind === "task" && place.sheet.session ? "/session" : ""}`;
   if (place.tab === "settings" && place.row) return `${base}/settings/${encodeURIComponent(place.row)}${place.field ? `/${encodeURIComponent(place.field)}` : ""}`;
+  if (place.tab === "experiments" && place.experiment) return `${base}/experiments/${encodeURIComponent(place.experiment)}`;
   return place.tab === "map" ? base : `${base}/${place.tab}`;
 }
 

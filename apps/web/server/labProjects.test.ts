@@ -11,7 +11,8 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OPERATOR_API_PREFIX, OperatorError, type OperatorSource } from "../src/contract/operator.ts";
-import { LAB_EXPERIMENTS_PATH, LAB_ON_PATH, checkLabAsk, checkNewExperiment, experimentBranch, parseExperimentRef } from "../src/contract/lab.ts";
+import { LAB_EXPERIMENTS_ON_PATH, LAB_EXPERIMENTS_PATH, LAB_KEEP_PATH, LAB_ON_PATH, checkGraduate, checkKeep, checkLabAsk, checkNewExperiment, experimentBranch, parseExperimentRef } from "../src/contract/lab.ts";
+import { recordSitePublish, saveSiteSettings } from "../../../src/loop/sitePublish.ts";
 import { PROJECT_SITE_PATH } from "../src/contract/projectSite.ts";
 import { EXPERIMENTS_ON_FILE, LAB_KIND, LAB_PAGE_CSP, createLab, runCommand, type Run } from "./lab.ts";
 import { createLabIdeas } from "./labIdeas.ts";
@@ -44,6 +45,7 @@ function host(on: string[] = ["alpha", "beta"]) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "labp-root-")));
   const bare = realpathSync(mkdtempSync(join(tmpdir(), "labp-gh-")));
   const stateDir = realpathSync(mkdtempSync(join(tmpdir(), "labp-state-")));
+  const loopStateDir = realpathSync(mkdtempSync(join(tmpdir(), "labp-loop-")));
   const projects = new Map<string, { title: string; repoPath: string }>([
     ["lab", { title: "Lab", repoPath: repo(root, bare, "lab", true) }],
     ["alpha", { title: "Alpha", repoPath: repo(root, bare, "alpha") }],
@@ -52,11 +54,15 @@ function host(on: string[] = ["alpha", "beta"]) {
   ]);
   writeFileSync(join(stateDir, EXPERIMENTS_ON_FILE), JSON.stringify({ projects: on }));
   const calls: { cmd: string; args: string[] }[] = [];
+  const visibility = new Map<string, string>();
   const tasks: { slug: string; input: Parameters<OperatorSource["startTask"]>[1] }[] = [];
+  const made: { path: string; title: string; slug: string }[] = [];
   const run: Run = async (cmd, args, cwd) => {
     calls.push({ cmd, args });
     if (cmd === "gh") {
       if (args[0] === "pr" && args[1] === "create") return { ok: true, out: `https://github.com/${args[args.indexOf("--repo") + 1]}/pull/1`, err: "" };
+      // Who can read each repository (step 2 says so before a public one's first experiment).
+      if (args[0] === "repo" && args[1] === "view") return { ok: true, out: visibility.get(args[2]) ?? "PRIVATE", err: "" };
       return { ok: true, out: "[]", err: "" };
     }
     return runCommand(cmd, args, cwd);
@@ -73,10 +79,15 @@ function host(on: string[] = ["alpha", "beta"]) {
     async startTask(slug: string, input: Parameters<OperatorSource["startTask"]>[1]) {
       tasks.push({ slug, input });
       return { id: `T${tasks.length}`, status: "ready" };
+    },
+    async createProject(input: { path: string; title: string; slug: string }) {
+      made.push(input);
+      projects.set(input.slug, { title: input.title, repoPath: input.path });
+      return { slug: input.slug, did: [`Registered ${input.title}.`] };
     }
   } as unknown as OperatorSource;
-  const lab = createLab({ source, stateDir, env: { ARCADIA_PROJECTS_ROOT: root }, run });
-  return { root, bare, stateDir, projects, calls, tasks, lab, source };
+  const lab = createLab({ source, stateDir, loopStateDir, env: { ARCADIA_PROJECTS_ROOT: root }, run });
+  return { root, bare, stateDir, loopStateDir, projects, calls, tasks, lab, source, visibility, made };
 }
 
 async function serve(h: ReturnType<typeof host>) {
@@ -313,6 +324,190 @@ describe("with the Lab switched off", () => {
     } finally {
       on.close();
       off.close();
+    }
+  });
+});
+
+// ---- step 2: Experiments in a project's page ----
+
+/** Commits files on a project's main and pushes them, as if made there by hand. */
+function onMain(folder: string, files: Record<string, string>, message = "change"): void {
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(join(folder, file, ".."), { recursive: true });
+    writeFileSync(join(folder, file), text);
+  }
+  git(folder, "add", ".");
+  git(folder, "commit", "-q", "-m", message);
+  git(folder, "push", "-q", "origin", "main");
+}
+
+describe("a project's Experiments switch", () => {
+  it("is off until turned on; off hides them and deletes nothing; on again brings the same ones back", async () => {
+    const h = host([]);
+    expect(await h.lab.experimentsState("alpha")).toMatchObject({ project: "alpha", title: "Alpha", on: false, refused: null });
+    // While off, GitHub isn't asked anything.
+    expect(h.calls.filter((c) => c.cmd === "gh")).toEqual([]);
+    await expect(h.lab.experiments("alpha")).rejects.toThrow(/off/);
+    expect(await h.lab.switchExperiments({ project: "alpha", on: true })).toMatchObject({ on: true, visibility: "private" });
+    await h.lab.newExperiment({ project: "alpha", name: "maze", title: "Maze", idea: "" });
+    const branchDir = join(h.stateDir, "lab-branches", "alpha", "maze");
+    // A save and an idea board, standing in for the operator's, to show they outlive the switch.
+    const save = join(h.stateDir, "lab-kv", "@alpha", "maze.json");
+    const ideas = join(h.stateDir, "lab-ideas", "@alpha", "maze.json");
+    for (const file of [save, ideas]) {
+      mkdirSync(join(file, ".."), { recursive: true });
+      writeFileSync(file, `{"score":7}`);
+    }
+    const off = await h.lab.switchExperiments({ project: "alpha", on: false });
+    expect(off.on).toBe(false);
+    await expect(h.lab.experiments("alpha")).rejects.toThrow(/off/);
+    await expect(h.lab.ask({ name: "@alpha/maze", words: "faster" })).rejects.toThrow(/off/);
+    // Nothing deleted: the checkout, its branch here and on GitHub, the save and the idea board are all still there.
+    expect(existsSync(join(branchDir, "experiments", "maze", "index.html"))).toBe(true);
+    expect(git(h.projects.get("alpha")!.repoPath, "branch", "--list", experimentBranch("maze"))).toContain(experimentBranch("maze"));
+    expect(git(join(h.bare, "octo", "alpha.git"), "branch", "--list", experimentBranch("maze"))).toContain(experimentBranch("maze"));
+    expect([readFileSync(save, "utf8"), readFileSync(ideas, "utf8")]).toEqual([`{"score":7}`, `{"score":7}`]);
+    await h.lab.switchExperiments({ project: "alpha", on: true });
+    expect((await h.lab.experiments("alpha")).map((x) => x.name)).toEqual(["@alpha/maze"]);
+    // The Lab itself has no switch.
+    await expect(h.lab.experimentsState("lab")).rejects.toThrow(/Lab/);
+  });
+
+  it("is refused, with the reason, while the project's published folder could include them", async () => {
+    const h = host([]);
+    const alpha = h.projects.get("alpha")!.repoPath;
+    const refuses = async (pattern: RegExp) => {
+      await expect(h.lab.switchExperiments({ project: "alpha", on: true })).rejects.toThrow(pattern);
+      const state = await h.lab.experimentsState("alpha");
+      expect(state.on).toBe(false);
+      expect(state.refused).toMatch(pattern);
+    };
+    const site = (out: string) => saveSiteSettings(h.loopStateDir, "alpha", { build: "", out, address: "https://alpha.example.com/", must: [] });
+    site(".");
+    await refuses(/publishes its whole folder/);
+    site("experiments");
+    await refuses(/publishes experiments/);
+    site("dist");
+    // The last publish shipped experiments/ from the build: the build copies them.
+    recordSitePublish(h.loopStateDir, "alpha", { sha: "a".repeat(40), buildId: "b1", address: "https://alpha.example.com/", worker: "alpha", at: "2026-12-31T00:00:00Z", hashes: { "index.html": "x", "experiments/old/index.html": "y" } });
+    await refuses(/last published site had experiments\/old\/index.html/);
+    recordSitePublish(h.loopStateDir, "alpha", { sha: "a".repeat(40), buildId: "b2", address: "https://alpha.example.com/", worker: "alpha", at: "2026-12-31T00:00:00Z", hashes: { "index.html": "x" } });
+    writeFileSync(join(alpha, "wrangler.jsonc"), `{ "name": "alpha", "assets": { "directory": "./" } }`);
+    await refuses(/wrangler.jsonc serves its whole folder/);
+    writeFileSync(join(alpha, "wrangler.jsonc"), `{ "name": "alpha", "assets": { "directory": "./dist" } }`);
+    mkdirSync(join(alpha, ".github", "workflows"), { recursive: true });
+    writeFileSync(join(alpha, ".github", "workflows", "deploy.yml"), "on:\n  pull_request:\njobs:\n  go:\n    steps:\n      - run: npx wrangler deploy\n");
+    await refuses(/deploy.yml deploys on pull requests/);
+    writeFileSync(join(alpha, ".github", "workflows", "deploy.yml"), "on:\n  push:\njobs:\n  go:\n    steps:\n      - run: npx wrangler deploy\n");
+    await refuses(/push to any branch/);
+    writeFileSync(join(alpha, ".github", "workflows", "deploy.yml"), "on:\n  push:\n    branches: [main]\njobs:\n  go:\n    steps:\n      - run: npx wrangler deploy\n");
+    // Built into dist, served from dist, deployed only from main: experiments can't go live.
+    expect((await h.lab.switchExperiments({ project: "alpha", on: true })).on).toBe(true);
+    // Checked again before each new one.
+    site(".");
+    await expect(h.lab.newExperiment({ project: "alpha", name: "maze", title: "Maze", idea: "" })).rejects.toThrow(/Nothing was started: .*whole folder/);
+    expect(existsSync(join(h.stateDir, "lab-branches", "alpha", "maze"))).toBe(false);
+  });
+
+  it("for a public repository, says so before the first one and sends nothing until the operator has seen it", async () => {
+    const h = host(["gamma"]);
+    h.visibility.set("octo/gamma", "PUBLIC");
+    expect((await h.lab.experimentsState("gamma")).visibility).toBe("public");
+    await expect(h.lab.newExperiment({ project: "gamma", name: "maze", title: "Maze", idea: "" })).rejects.toThrow(/public: anyone can read this experiment/);
+    const origin = join(h.bare, "octo", "gamma.git");
+    expect(git(origin, "branch", "--list")).not.toContain("experiment/");
+    expect((await h.lab.newExperiment({ project: "gamma", name: "maze", title: "Maze", idea: "", publicSeen: true })).did.join(" ")).toMatch(/pull request/);
+    expect(git(origin, "branch", "--list")).toContain(experimentBranch("maze"));
+    // Not known just now: held, never sent.
+    const k = host(["alpha"]);
+    k.visibility.set("octo/alpha", "");
+    expect((await k.lab.experimentsState("alpha")).visibility).toBe("unknown");
+    await expect(k.lab.newExperiment({ project: "alpha", name: "maze", title: "Maze", idea: "", publicSeen: true })).rejects.toThrow(/Couldn't tell from GitHub/);
+    expect(checkNewExperiment({ title: "Maze", project: "gamma", publicSeen: true })).toMatchObject({ publicSeen: true });
+  });
+
+  it("offers the project's own starters, and a new experiment can start from one", async () => {
+    const h = host(["alpha"]);
+    const alpha = h.projects.get("alpha")!.repoPath;
+    onMain(alpha, { "experiments/_starters/dsl-game/index.html": "<title>__TITLE__</title><script type=module src=game.js></script>", "experiments/_starters/dsl-game/game.js": "// a Web Game DSL game", "experiments/_starters/dsl-game/starter.json": JSON.stringify({ title: "A Web Game DSL game" }) });
+    const state = await h.lab.experimentsState("alpha");
+    expect(state.starters).toEqual([{ id: "page", title: "A page" }, { id: "game", title: "A game 🎮" }, { id: "dsl-game", title: "A Web Game DSL game", own: true }]);
+    const report = await h.lab.newExperiment(checkNewExperiment({ project: "alpha", title: "Rocket <Run>", starter: "dsl-game", idea: "dodge rocks" }) as Exclude<ReturnType<typeof checkNewExperiment>, string>);
+    expect(report.did[0]).toMatch(/Alpha's dsl-game starter/);
+    const made = join(h.stateDir, "lab-branches", "alpha", "rocket-run", "experiments", "rocket-run");
+    expect(readFileSync(join(made, "index.html"), "utf8")).toContain("<title>Rocket &lt;Run&gt;</title>");
+    expect(readFileSync(join(made, "game.js"), "utf8")).toContain("Web Game DSL");
+    expect(existsSync(join(made, "starter.json"))).toBe(false);
+    expect(h.tasks.at(-1)!.input.ask).toMatch(/dsl-game starter/);
+    // The Lab has only the page and the game; a project's unknown starter is refused before anything is made.
+    expect(checkNewExperiment({ title: "X", starter: "dsl-game" })).toMatch(/page or a game/);
+    await expect(h.lab.newExperiment({ project: "alpha", name: "nope", title: "Nope", idea: "", starter: "nothing-here" })).rejects.toThrow(/no starter called nothing-here/);
+    expect(existsSync(join(h.stateDir, "lab-branches", "alpha", "nope"))).toBe(false);
+  });
+});
+
+describe("Keep it and Make it a project", () => {
+  it("Keep it starts one ordinary task in the project, naming the experiment and the revision tried", async () => {
+    const h = host(["alpha"]);
+    await h.lab.newExperiment({ project: "alpha", name: "maze", title: "Maze", idea: "" });
+    const sha = git(join(h.stateDir, "lab-branches", "alpha", "maze"), "rev-parse", "HEAD");
+    const first = await h.lab.keep({ name: "@alpha/maze" });
+    expect(h.tasks).toHaveLength(1);
+    const task = h.tasks[0];
+    expect(task.slug).toBe("alpha");
+    expect(task.input.title).toBe("Work the Maze experiment into Alpha");
+    expect(task.input.ask).toContain("@alpha/maze");
+    expect(task.input.ask).toContain("experiments/maze/");
+    expect(task.input.ask).toContain(sha.slice(0, 12));
+    expect(first.href).toBe("#/p/alpha/task/T1");
+    // A second press links the same task.
+    const again = await h.lab.keep({ name: "@alpha/maze" });
+    expect(h.tasks).toHaveLength(1);
+    expect(again.href).toBe(first.href);
+    expect(again.did[0]).toMatch(/Already kept/);
+    expect((await h.lab.experiments("alpha"))[0].kept).toEqual({ task: "T1", title: "Work the Maze experiment into Alpha" });
+    expect(checkKeep({ name: "maze" })).toMatch(/project's experiment/);
+  });
+
+  it("Make it a project turns a project's experiment into a project beside it, with its history; the Lab's still works", async () => {
+    const h = host(["alpha"]);
+    await h.lab.newExperiment({ project: "alpha", name: "maze", title: "Maze", idea: "" });
+    const report = await h.lab.graduate({ name: "@alpha/maze", folder: "maze-app", github: null });
+    const folder = join(h.root, "maze-app");
+    expect(report.href).toBe("#/p/maze-app");
+    expect(readFileSync(join(folder, "experiment.json"), "utf8")).toContain("Maze");
+    expect(git(folder, "log", "--format=%s")).toContain("Start the Maze experiment");
+    expect(h.made.map((m) => [m.slug, m.title])).toEqual([["maze-app", "Maze"]]);
+    expect((await h.lab.experiments("alpha"))[0].graduated).toEqual({ slug: "maze-app", title: "maze-app" });
+    // The Lab's own maze graduates as before, by its plain name.
+    const lab = await h.lab.graduate({ name: "maze", folder: "lab-maze", github: null });
+    expect(lab.href).toBe("#/p/lab-maze");
+    expect(readFileSync(join(h.root, "lab-maze", "index.html"), "utf8")).toContain("the Lab's maze");
+    expect(checkGraduate({ name: "@alpha/maze", folder: "x", github: null })).toEqual({ name: "@alpha/maze", folder: "x", github: null });
+  });
+});
+
+describe("the switch and Keep it over HTTP", () => {
+  it("reads, refuses with the reason, turns on and keeps", async () => {
+    const h = host([]);
+    saveSiteSettings(h.loopStateDir, "alpha", { build: "", out: ".", address: "https://alpha.example.com/", must: [] });
+    const s = await serve(h);
+    try {
+      const api = `${s.url}${OPERATOR_API_PREFIX}`;
+      const read = await get(`${api}${LAB_EXPERIMENTS_ON_PATH}?project=alpha`);
+      expect(read.status).toBe(200);
+      expect(JSON.parse(read.body)).toMatchObject({ on: false, refused: expect.stringMatching(/whole folder/) });
+      const refused = await get(`${api}${LAB_EXPERIMENTS_ON_PATH}`, { method: "POST", body: JSON.stringify({ project: "alpha", on: true }) });
+      expect(refused.status).toBe(409);
+      expect(JSON.parse(refused.body).message).toMatch(/Experiments stay off: .*whole folder/);
+      const on = await get(`${api}${LAB_EXPERIMENTS_ON_PATH}`, { method: "POST", body: JSON.stringify({ project: "beta", on: true }) });
+      expect([on.status, JSON.parse(on.body).on]).toEqual([200, true]);
+      await get(`${api}${LAB_EXPERIMENTS_PATH}`, { method: "POST", body: JSON.stringify({ project: "beta", title: "Maze" }) });
+      const kept = await get(`${api}${LAB_KEEP_PATH}`, { method: "POST", body: JSON.stringify({ name: "@beta/maze" }) });
+      expect([kept.status, JSON.parse(kept.body).href]).toEqual([200, "#/p/beta/task/T1"]);
+      expect((await get(`${api}${LAB_EXPERIMENTS_ON_PATH}`, { method: "POST", body: JSON.stringify({ project: "beta", on: "yes" }) })).status).toBe(400);
+    } finally {
+      s.close();
     }
   });
 });

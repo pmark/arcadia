@@ -138,7 +138,7 @@ function Head({ experiment: x, line }: { experiment: LabExperiment; line: string
 }
 
 /** The message box: the operator's words go to Rowan as a task about this experiment, which then shows under Being worked on. */
-function TellRowan({ experiment: x, client, onDone }: { experiment: LabExperiment; client: LabClient; onDone: () => void }) {
+export function TellRowan({ experiment: x, client, onDone, reminder }: { experiment: LabExperiment; client: LabClient; onDone: () => void; reminder?: string }) {
   const { text: words, setText: setWords } = useKeptText(`lab:${x.name}`);
   const pictures = usePictures();
   const action = useAction(async () => {
@@ -161,6 +161,11 @@ function TellRowan({ experiment: x, client, onDone }: { experiment: LabExperimen
       <h2 className="t-heading" id="x-ask-head">
         Tell {coordinatorName()} what to change
       </h2>
+      {reminder && (
+        <p className="t-small lab-note lab-public" role="note">
+          {reminder}
+        </p>
+      )}
       <label className="stack">
         <span className="t-label">Your words about {x.title}</span>
         <textarea className="field" rows={3} value={words} onChange={(e) => setWords(e.target.value)} onPaste={pictures.onPaste} placeholder="Make it…" maxLength={LAB_ASK_MAX} readOnly={action.busy} />
@@ -180,7 +185,7 @@ function TellRowan({ experiment: x, client, onDone }: { experiment: LabExperimen
 export const REPLIES_SHOWN = 3;
 
 /** A task's newest replies: its thread in the Lab's room, as plain lines. Nothing while there are none or they can't be read. */
-function Replies({ slug, task }: { slug: string; task: LabTask }) {
+export function Replies({ slug, task }: { slug: string; task: LabTask }) {
   const read = useRead(`lab-replies:${slug}:${task.id}`, (s) => s.conversation(slug, { about: `task:${task.id}`, limit: 20 }));
   const lines = replyLines(read.data ?? []);
   if (lines.length === 0) return null;

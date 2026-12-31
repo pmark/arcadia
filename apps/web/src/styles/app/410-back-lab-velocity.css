@@ -432,3 +432,19 @@
 .site-connect code { overflow-wrap: anywhere; }
 /* A long switch label wraps instead of widening a narrow phone. */
 .site-page .switch { white-space: normal; text-align: start; max-inline-size: 100%; }
+/* A project's Experiments (views/ProjectExperiments.tsx): the Lab's pieces, one column on a phone, two side by side where there is room. */
+.project-experiments-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--space-measure) / 2)), 1fr));
+  gap: var(--space-gap-related);
+  align-items: start;
+}
+.project-experiments-grid > .panel,
+.project-experiments-grid > .stack > .panel {
+  padding: var(--space-inset-card);
+  border-radius: var(--radius-card);
+}
+.lab-public {
+  padding: var(--space-gap-tight) var(--space-inset-control);
+  border-radius: var(--radius-card);
+}

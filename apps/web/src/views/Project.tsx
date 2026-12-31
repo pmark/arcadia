@@ -26,6 +26,8 @@ import { LibraryList } from "./Library.tsx";
 import { SettingsView } from "./Settings.tsx";
 import { ProjectSite } from "./ProjectSite.tsx";
 import { ProductUsage } from "./Usage.tsx";
+import { ProjectExperiments } from "./ProjectExperiments.tsx";
+import { useProjectExperiments } from "../client/lab.ts";
 
 export type FullProject = LoopProject & { brand: Brand | null; icon?: string | null };
 
@@ -38,7 +40,7 @@ export const PAUSE_EFFECT = "Pause stops Autopilot starting new steps in this pr
 export const PAUSED_EFFECT = "Paused: Autopilot starts no new steps here and restarts none. Steps already running finish; talking and answering still work.";
 
 /** Views that a route opens straight into the views pane (Plans opens only when chosen). */
-const inPane = (tab: Tab) => tab === "docs" || tab === "crew" || tab === "learned" || tab === "library" || tab === "history" || tab === "velocity" || tab === "settings" || tab === "site";
+const inPane = (tab: Tab) => tab === "docs" || tab === "crew" || tab === "learned" || tab === "library" || tab === "history" || tab === "velocity" || tab === "settings" || tab === "site" || tab === "experiments";
 
 /** Where the room and a view show one at a time (app.css hides .pane-talk below this width). */
 export const NARROW = "(max-width: 56.25em)"; // app.css writes it in px: 56.25 × 16
@@ -52,7 +54,7 @@ export const threadShowsRoom = (sheet: Sheet, narrow: boolean): boolean => narro
  * what has been learned and the whole conversation (History) open from the
  * room's views menu, beside the room on a desk and in its place on a phone.
  */
-export function Project({ slug, tab, sheet, row = null, field = null }: { slug: string; tab: Tab; sheet: Sheet; row?: string | null; field?: string | null }) {
+export function Project({ slug, tab, sheet, row = null, field = null, experiment = null }: { slug: string; tab: Tab; sheet: Sheet; row?: string | null; field?: string | null; experiment?: string | null }) {
   const project = useRead(`project:${slug}`, (s) => s.project(slug));
   const people = useRead("personas", (s) => s.personas());
   // The same read as the room's: a request waiting here folds Active work above it.
@@ -168,6 +170,7 @@ export function Project({ slug, tab, sheet, row = null, field = null }: { slug: 
           {tab === "velocity" && <ProductUsage slug={slug} />}
           {tab === "settings" && <SettingsView project={p} row={row} field={field} />}
           {tab === "site" && <ProjectSite slug={slug} />}
+          {tab === "experiments" && <ProjectExperiments slug={slug} title={p.title} experiment={experiment} />}
         </aside>
       )}
 
@@ -223,6 +226,7 @@ function MemoryChip({ slug, people, onOpen }: { slug: string; people: Persona[];
  */
 function ViewTabs({ slug, tab }: { slug: string; tab: Tab }) {
   const strip = useRef<HTMLElement>(null);
+  const views = shownViews(useProjectExperiments(slug, false).state?.on ?? false, tab);
   useEffect(() => {
     const el = strip.current;
     if (!el) return;
@@ -248,7 +252,7 @@ function ViewTabs({ slug, tab }: { slug: string; tab: Tab }) {
   }, [tab]);
   return (
     <nav ref={strip} className="seg tabs grow" role="tablist" aria-label="Views">
-      {VIEWS.map((t) => (
+      {views.map((t) => (
         <a key={t} role="tab" className="seg-item" aria-selected={tab === t} href={href({ name: "project", slug, tab: t, sheet: null })}>
           {VIEW_WORD[t]}
         </a>
@@ -257,16 +261,23 @@ function ViewTabs({ slug, tab }: { slug: string; tab: Tab }) {
   );
 }
 
-/** Every room's views, in menu order. Site is the project's own website: its settings, Preview and Publish. Velocity shows by default, with no address parameter or browser flag. */
-export const VIEWS: Tab[] = ["map", "docs", "crew", "learned", "library", "history", "site", "settings", "velocity"];
-const VIEW_WORD: Record<Tab, string> = { map: "Plans", docs: "Docs", crew: "Crew", learned: "Learned", library: "Library", history: "History", velocity: "Velocity", settings: "Settings", site: "Site" };
+/**
+ * Every room's views, in menu order. Site is the project's own website: its settings, Preview and Publish.
+ * Experiments shows only once turned on in the project's Settings. Velocity shows by default, with no address parameter or browser flag.
+ */
+export const VIEWS: Tab[] = ["map", "docs", "crew", "learned", "library", "history", "site", "experiments", "settings", "velocity"];
+const VIEW_WORD: Record<Tab, string> = { map: "Plans", docs: "Docs", crew: "Crew", learned: "Learned", library: "Library", history: "History", velocity: "Velocity", settings: "Settings", site: "Site", experiments: "Experiments" };
+
+/** The views a room shows: Experiments only while on, or while a link has it open (its page says it is off). */
+export const shownViews = (experimentsOn: boolean, tab?: Tab): Tab[] => VIEWS.filter((t) => t !== "experiments" || experimentsOn || tab === "experiments");
 
 /** The room's other views, one button away: the plans, the docs, the crew, what has been learned, what it made (Library), the whole conversation, its Settings. */
 export function ViewsMenu({ slug, onOpen }: { slug: string; onOpen: () => void }) {
   const { open, setOpen, close, button, panel, id } = useMenu();
+  const views = shownViews(useProjectExperiments(slug, false).state?.on ?? false);
   return (
     <div className="more">
-      <button ref={button} type="button" className="btn btn-quiet views-button" aria-expanded={open} aria-controls={id} aria-label="Views: plans, docs, crew, learned, library, history, site, settings and velocity" onClick={() => setOpen(!open)}>
+      <button ref={button} type="button" className="btn btn-quiet views-button" aria-expanded={open} aria-controls={id} aria-label={`Views: ${views.map((t) => VIEW_WORD[t].toLowerCase()).join(", ").replace(/, ([^,]+)$/, " and $1")}`} onClick={() => setOpen(!open)}>
         <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
           <rect x="2" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />
           <rect x="9" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />
@@ -277,7 +288,7 @@ export function ViewsMenu({ slug, onOpen }: { slug: string; onOpen: () => void }
       </button>
       {open && (
         <div ref={panel} id={id} className="more-panel panel stack views-panel" role="group" aria-label="Views">
-          {VIEWS.map((t) => (
+          {views.map((t) => (
             <a
               key={t}
               className="btn btn-quiet menu-item"
