@@ -5,7 +5,7 @@
  * Each edit is committed to the Lab's site/ files on the host. Publish reviews
  * the exact preview before asking for confirmation.
  */
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { LAYOUT_NAME, LAYOUT_OFFERS, SITE_LAYOUTS, SITE_SIZES, borrowNotice, changeLines, type BorrowableSite, type LabSiteView, type SiteChangeReport, type SitePreview, type PieceStatus, type SiteChange, type SiteLayout, type SitePage, type SitePiece, type SitePlace, type SitePlayCount, type SitePublishReview, type SiteSize } from "../contract/labSite.ts";
 import { useLab } from "../client/lab.ts";
 import { fixtureLabSite, httpLabSite, type LabSiteClient } from "../client/labSite.ts";
@@ -14,6 +14,8 @@ import { useOverHttp } from "../client/data.tsx";
 import { href } from "../client/router.ts";
 import { Reading } from "../components/Reading.tsx";
 import { ExperimentPage } from "./ExperimentPage.tsx";
+import type { ProjectSiteClient } from "../client/projectSite.ts";
+import type { ProjectPiecesView } from "../contract/projectSite.ts";
 
 const STATUS: Record<PieceStatus, string> = { live: "On your site", up: "Goes up when you publish", down: "Comes down when you publish", you: "Only you" };
 let fixture: LabSiteClient | null = null;
@@ -31,6 +33,17 @@ export function LabSite() {
 function SiteScreen() {
   const overHttp = useOverHttp();
   const [client] = useState<LabSiteClient>(() => (overHttp ? httpLabSite() : (fixture ??= fixtureLabSite())));
+  return <SiteEditor client={client} />;
+}
+
+export function ProjectSiteEditor({ client, slug, back }: { client: ProjectSiteClient; slug: string; back: () => void }) {
+  const editor = useMemo(() => ({ open: () => client.pieces!(slug), change: (change: SiteChange) => client.changePieces!(slug, change) }), [client, slug]);
+  return <SiteEditor client={editor} project={{ back, reset: () => client.resetPieces!(slug) }} />;
+}
+
+type SiteEditorClient = Pick<LabSiteClient, "open" | "change"> & Partial<LabSiteClient>;
+
+function SiteEditor({ client, project }: { client: SiteEditorClient; project?: { back: () => void; reset: () => Promise<ProjectPiecesView> } }) {
   const [view, setView] = useState<LabSiteView | null>(null);
   const [did, setDid] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -74,12 +87,28 @@ function SiteScreen() {
     }
   };
   const makePreview = async () => {
-    if (busy) return;
+    if (busy || !client.preview) return;
     setBusy(true);
     setError(null);
     try {
       setReview(null);
       setPreview(await client.preview());
+    } catch (e) {
+      why(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const resetPieces = async () => {
+    if (!project || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await project.reset();
+      setView((previous) => ({ ...next, plays: previous?.plays }));
+      setUndo(null);
+      setScreen({ kind: "site" });
+      setDid(["Restored the repository's site settings."]);
     } catch (e) {
       why(e);
     } finally {
@@ -117,18 +146,26 @@ function SiteScreen() {
       setSending(false);
     }
   };
-  if (!view) return error ? <p className="panel lab-error" role="alert">{error}</p> : <Reading what="your site" />;
+  if (!view) return error ? <div className="panel stack">
+    <p className="lab-error" role="alert">{error}</p>
+    {project && <button type="button" className="btn btn-quiet" onClick={project.back}>Back to Site</button>}
+  </div> : <Reading what="your site" />;
+  const editing = busy || (!!project && !!view.risk);
   return (
     <div className="lab-page stack site-page">
       <header className="panel stack lab-head">
         <div className="row">
           <h1 className="t-title grow">{screen.kind === "arrange" ? "Arrange a page" : screen.kind === "add" ? "Add to your site" : "Your site"}</h1>
-          {screen.kind === "site" ? <button type="button" className="btn" onClick={() => setScreen({ kind: "add" })}>Add to your site</button> : null}
-          {screen.kind === "site" ? <a className="btn btn-quiet" href={href({ name: "lab" })}>Lab</a> : <button type="button" className="btn btn-quiet" onClick={() => setScreen({ kind: "site" })}>Your site</button>}
+          {screen.kind === "site" && !project && <button type="button" className="btn" onClick={() => setScreen({ kind: "add" })}>Add to your site</button>}
+          {screen.kind === "site" ? project ? <button type="button" className="btn btn-quiet" disabled={busy} onClick={project.back}>Back to Site</button> : <a className="btn btn-quiet" href={href({ name: "lab" })}>Lab</a> : <button type="button" className="btn btn-quiet" onClick={() => setScreen({ kind: "site" })}>Your site</button>}
         </div>
-        <p className="t-small lab-note">Nothing is public until you switch it on and press Publish.</p>
+        <p className="t-small lab-note">{project ? "Changes are saved here. Preview and publish them from the project's Site page." : "Nothing is public until you switch it on and press Publish."}</p>
       </header>
       {view.risk && <p className="panel lab-error" role="alert">{view.risk}</p>}
+      {project && "draft" in view && view.draft === true && <div className="panel row row-wrap">
+        <span className="t-small grow">Use the repository version to discard the changes made here.</span>
+        <button type="button" className="btn" disabled={busy} onClick={() => void resetPieces()}>Use repository version</button>
+      </div>}
       {view.publicAddress && <p className="panel"><a href={view.publicAddress} target="_blank" rel="noopener noreferrer">Open your public site</a></p>}
       {(did.length > 0 || error || undo) && (
         <div className="panel row site-said" role="status">
@@ -136,22 +173,22 @@ function SiteScreen() {
             {did.map((line, i) => <li key={i}>{line}</li>)}
             {error && <li className="lab-error">{error}</li>}
           </ul>
-          {undo && <button type="button" className="btn" disabled={busy} onClick={() => void change(undo)}>Undo</button>}
+          {undo && <button type="button" className="btn" disabled={editing} onClick={() => void change(undo)}>Undo</button>}
         </div>
       )}
-      {screen.kind === "arrange" && <Arrange view={view} pageId={screen.page} busy={busy} change={change} undo={undo} words={words} setWords={setWords} />}
+      {screen.kind === "arrange" && <Arrange view={view} pageId={screen.page} busy={editing} change={change} undo={undo} words={words} setWords={setWords} />}
       {screen.kind === "add" && <AddScreen view={view} busy={busy} change={change} />}
-      {screen.kind === "site" && <Pages pages={view.pages} busy={busy} change={change} arrange={(page) => setScreen({ kind: "arrange", page })} />}
-      {screen.kind === "site" && <SitePlays view={view} busy={busy} change={change} />}
+      {screen.kind === "site" && <Pages pages={view.pages} busy={editing} change={change} arrange={(page) => setScreen({ kind: "arrange", page })} />}
+      {screen.kind === "site" && <SitePlays view={view} busy={editing} change={change} />}
       {screen.kind === "site" && (
         <section className="panel stack lab-list" aria-labelledby="site-pieces-head">
-          <h2 className="t-heading" id="site-pieces-head">Experiments</h2>
+          <h2 className="t-heading" id="site-pieces-head">{project ? "Pieces" : "Experiments"}</h2>
           <ul className="stack lab-rows">
-            {view.pieces.filter((p) => p.kind === "experiment").map((p) => <PieceRow key={p.id} piece={p} busy={busy} change={change} />)}
+            {view.pieces.filter((p) => project || p.kind === "experiment").map((p) => <PieceRow key={p.id} piece={p} busy={editing} change={change} pictures={!project} />)}
           </ul>
         </section>
       )}
-      {screen.kind === "site" && view.pieces.some((p) => p.kind === "borrowed") && (
+      {!project && screen.kind === "site" && view.pieces.some((p) => p.kind === "borrowed") && (
         <section className="panel stack lab-list" aria-labelledby="site-borrowed-head">
           <h2 className="t-heading" id="site-borrowed-head">Borrowed from other sites</h2>
           <ul className="stack lab-rows">{view.pieces.filter((p) => p.kind === "borrowed").map((p) => <BorrowedRow key={p.id} piece={p} busy={busy} change={change} />)}</ul>
@@ -178,11 +215,11 @@ function SiteScreen() {
           </label>
         </section>
       )}
-      <div className="panel row site-bar">
+      {!project && <div className="panel row site-bar">
         <span className="grow" role="status">{sending ? "Sending your site and checking it is live…" : view.pending === 0 ? "There are no site settings waiting to go up." : `${view.pending} ${view.pending === 1 ? "change" : "changes"} only you can see`}</span>
         <button type="button" className="btn" disabled={busy} onClick={() => void makePreview()}>Preview</button>
         <button type="button" className="btn btn-primary" disabled={busy || !!review || !client.reviewPublish || !!view.risk} onClick={(event) => { if (event.nativeEvent.isTrusted) void reviewPublish(); }}>Publish</button>
-      </div>
+      </div>}
     </div>
   );
 }
@@ -217,6 +254,7 @@ export function SitePlays({ view, busy, change }: { view: Pick<LabSiteView, "pla
       <h2 className="t-heading" id="site-plays-head">Plays this week</h2>
       <p className="t-small lab-note">Approximate plays and minutes since Monday (UTC). A new player is a browser that hadn't played the piece before.</p>
       {view.plays === "publish" ? <p>Play counts start after you publish an update.</p> :
+        view.plays === "own-worker" ? <p>This site's Worker manages its own play counts.</p> :
         view.plays === null ? <p>Couldn't read this week's plays.</p> :
         view.plays === undefined && view.publicAddress ? <p>Reopen Your site to read this week's plays.</p> :
         !byPiece.size ? <p>No plays this week.</p> :
@@ -345,7 +383,7 @@ function UsePicture({ piece, busy, change }: { piece: string; busy: boolean; cha
   );
 }
 
-function PieceRow({ piece: p, busy, change }: { piece: SitePiece; busy: boolean; change: Change }) {
+function PieceRow({ piece: p, busy, change, pictures }: { piece: SitePiece; busy: boolean; change: Change; pictures: boolean }) {
   return (
     <li className="panel-sunken stack lab-row">
       <div className="row site-piece">
@@ -358,9 +396,9 @@ function PieceRow({ piece: p, busy, change }: { piece: SitePiece; busy: boolean;
       </div>
       {p.shown && (
         <div className="stack">
-          <Switch on={p.embed} label="Others can put it on their sites" shown busy={busy} onFlip={() => void change({ op: "embed", piece: p.id, embed: !p.embed })} />
-          <p className="t-small lab-note">Plays show here once it has been published.</p>
-          {p.kind === "experiment" && (
+          {p.kind !== "borrowed" && <Switch on={p.embed} label="Others can put it on their sites" shown busy={busy} onFlip={() => void change({ op: "embed", piece: p.id, embed: !p.embed })} />}
+          {p.kind === "experiment" && <p className="t-small lab-note">Plays show here once it has been published.</p>}
+          {pictures && p.kind === "experiment" && (
             <div className="row site-links">
               <button type="button" className="btn" disabled={busy} onClick={() => void change({ op: "capture", piece: p.id })}>Take a new picture</button>
               <UsePicture piece={p.id} busy={busy} change={change} />

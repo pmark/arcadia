@@ -4,7 +4,9 @@
  * preview starts. Shown in the Project's Site view and linked from its deploy step.
  */
 
-/** POST: { op: "open" | "save" | "preview" | "publish", project, ... }. Everything but "open" needs the verified operator. */
+import type { LabSiteView } from "./labSite.ts";
+
+/** Project site settings, pieces, preview and publish. Mutations need the verified operator. */
 export const PROJECT_SITE_PATH = "/project-site";
 /** Where a preview is served, outside the API: /site-preview/<project>/<build>.<token>/ */
 export const SITE_PREVIEW_PREFIX = "/site-preview/";
@@ -132,8 +134,17 @@ export interface ProjectSiteView {
   live: ProjectSiteLive | null;
   preview: ProjectSitePreview | null;
   counting: ProjectSiteCountingView;
+  /** The project has a piece manifest that can be opened in Your site. */
+  pieces?: boolean;
+  /** The Lab keeps its existing address and publishing controls. */
+  lab?: boolean;
   /** A Publish is under way on this host. */
   sending: boolean;
+}
+
+export const PROJECT_SITE_COVER_PREFIX = "/project-site/cover/";
+export interface ProjectPiecesView extends LabSiteView {
+  draft: boolean;
 }
 
 export interface ProjectSitePublished {

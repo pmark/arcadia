@@ -8,6 +8,8 @@ import { shortSha, type ProjectSiteCounting, type ProjectSiteCountingView, type 
 import { fixtureProjectSite, httpProjectSite, type ProjectSiteClient } from "../client/projectSite.ts";
 import { useOverHttp } from "../client/data.tsx";
 import { Reading } from "../components/Reading.tsx";
+import { href } from "../client/router.ts";
+import { ProjectSiteEditor } from "./LabSite.tsx";
 
 let fixture: ProjectSiteClient | null = null;
 
@@ -24,6 +26,7 @@ export function ProjectSite({ slug, client: given }: { slug: string; client?: Pr
   const [client] = useState<ProjectSiteClient>(() => given ?? (overHttp ? httpProjectSite() : (fixture ??= fixtureProjectSite())));
   const [view, setView] = useState<ProjectSiteView | null>(null);
   const [editing, setEditing] = useState(false);
+  const [arranging, setArranging] = useState(false);
   const [busy, setBusy] = useState<"save" | "preview" | "publish" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [said, setSaid] = useState<string[]>([]);
@@ -47,6 +50,14 @@ export function ProjectSite({ slug, client: given }: { slug: string; client?: Pr
     }
   };
   if (!view) return error ? <p className="panel lab-error" role="alert">{error}</p> : <Reading what="the site" />;
+  if (view.lab) return <a className="btn" href={href({ name: "lab", experiment: "site" })}>Your site in the Lab</a>;
+  if (view.pieces && client.pieces && client.changePieces && client.resetPieces && arranging) {
+    return <ProjectSiteEditor client={client} slug={slug} back={() => {
+      setView({ ...view, preview: null });
+      setArranging(false);
+      void client.open(slug).then(setView, why);
+    }} />;
+  }
   const live = view.live;
   return (
     <section className="stack project-site" aria-labelledby={`site-head-${slug}`}>
@@ -57,6 +68,7 @@ export function ProjectSite({ slug, client: given }: { slug: string; client?: Pr
             <>Live: {shortSha(live.sha)} since {when(live.at)} at <a href={live.address} target="_blank" rel="noopener noreferrer">{new URL(live.address).host}</a>.</>
           ) : view.settings ? "Not published from Operator yet." : "Nothing goes public until you preview it and press Publish on that version."}
         </p>
+        {view.pieces && client.pieces && <div><button type="button" className="btn" disabled={!!busy} onClick={() => setArranging(true)}>Your site</button></div>}
       </header>
       {(said.length > 0 || error) && (
         <div className="panel" role={error ? "alert" : "status"}>

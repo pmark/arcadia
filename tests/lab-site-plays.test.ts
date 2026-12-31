@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import worker, { LabStore } from "../templates/lab/worker/index.js";
 import { parsePlayCounts } from "../apps/web/server/labSitePublish.ts";
 
-function fixture(hotFile = true) {
+function fixture(hotFile = true, site?: string, key = "test-only") {
   const db = new DatabaseSync(":memory:");
   const sql = { exec: (query: string, ...args: (string | number)[]) => ({
     toArray: () => db.prepare(query).all(...args)
@@ -17,19 +17,46 @@ function fixture(hotFile = true) {
   const forwarded = vi.fn((request: Request) => store.fetch(request));
   const env = {
     ASSETS: { fetch: (request: Request) => new URL(request.url).pathname === "/hot.json" && hotFile ? Response.json({ pieces: [{ id: "game", title: "Game" }, { id: "quiet", title: "Quiet" }] }) : ["/play/game/", "/play/quiet/", "/play/gone/"].includes(new URL(request.url).pathname) ? new Response("<p>game</p>", { headers: { "content-type": "text/html" } }) : new Response(null, { status: 404 }) },
-    STORE: { idFromName: (name: string) => name, get: () => ({ fetch: forwarded }) },
-    PLAY_READ_KEY: "test-only"
+    STORE: { idFromName: (name: string) => name, get: (_name: string) => ({ fetch: forwarded }) },
+    PLAY_READ_KEY: key,
+    ...(site ? { PLAY_SITE: site } : {})
   };
-  const url = "https://maker.test/_lab/plays";
+  const origin = `https://${site ?? "maker.test"}`;
+  const url = `${origin}/_lab/plays`;
   const post = (fields: string, signal = "1") => worker.fetch(new Request(`${url}?${fields}`, {
     method: "POST", headers: { "x-lab-play": signal, cookie: "visitor=1", "user-agent": "browser details", "cf-connecting-ip": "192.0.2.1", referer: "https://borrower.test/private" }
   }), env);
   const read = (key: string) => worker.fetch(new Request(url, { headers: { authorization: `Bearer ${key}` } }), env);
-  const hot = () => worker.fetch(new Request("https://maker.test/hot.json"), env);
-  return { db, post, read, hot, forwarded };
+  const hot = () => worker.fetch(new Request(`${origin}/hot.json`), env);
+  return { db, post, read, hot, forwarded, env };
 }
 
 describe("Lab Worker play totals", () => {
+  it("keeps private totals and Hot now separate for the same piece on two sites and keeps the Lab's original object", async () => {
+    const key = "arcadia:site-plays:v1";
+    const lab = fixture();
+    const alpha = fixture(true, "alpha.test", "alpha-key");
+    const beta = fixture(true, "beta.test", "beta-key");
+    const objects = new Map([[key, lab], [`${key}:alpha.test`, alpha], [`${key}:beta.test`, beta]]);
+    // All three requests deliberately share one binding. The configured site chooses its object.
+    const get = vi.fn((id: string) => ({ fetch: objects.get(id)!.forwarded }));
+    for (const source of objects.values()) source.env.STORE.get = get;
+    try {
+      for (let i = 0; i < 20; i++) await alpha.post("piece=game&host=borrower.test&plays=1&seconds=0");
+      await beta.post("piece=game&host=borrower.test&plays=1&seconds=0");
+      await lab.post("piece=game&host=borrower.test&plays=1&seconds=0");
+      expect(await (await alpha.read("alpha-key")).json()).toMatchObject([{ piece: "game", plays: 20 }]);
+      expect(await (await beta.read("beta-key")).json()).toMatchObject([{ piece: "game", plays: 1 }]);
+      expect(await (await lab.read("test-only")).json()).toMatchObject([{ piece: "game", plays: 1 }]);
+      expect((await beta.read("alpha-key")).status).toBe(404);
+      expect(await (await alpha.hot()).json()).toMatchObject({ pieces: [{ id: "game", plays: 20 }] });
+      expect(await (await beta.hot()).json()).toEqual({ pieces: [] });
+      expect(await (await lab.hot()).json()).toEqual({ pieces: [] });
+      expect(get).toHaveBeenCalledWith(key);
+    } finally {
+      for (const source of objects.values()) source.db.close();
+    }
+  });
   it("stores only UTC day, piece, host and totals, strips all request headers, and sets no cookie", async () => {
     const { db, post, read, forwarded } = fixture();
     vi.useFakeTimers();

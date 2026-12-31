@@ -104,7 +104,9 @@ async function hot(request, env, store) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const store = () => env.STORE.get(env.STORE.idFromName("arcadia:site-plays:v1"));
+    // Core supplies a site's canonical address. Deployments of the original Lab keep their existing object.
+    const storeName = env.PLAY_SITE ? `arcadia:site-plays:v1:${env.PLAY_SITE}` : "arcadia:site-plays:v1";
+    const store = () => env.STORE.get(env.STORE.idFromName(storeName));
     if (url.pathname === HOT && request.method === "GET") return hot(request, env, store);
     if (url.pathname !== PATH) return env.ASSETS.fetch(request);
     if (!env.STORE) return reply(503);

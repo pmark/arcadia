@@ -11,6 +11,7 @@ import { App } from "../App.tsx";
 import { SourceProvider } from "../client/data.tsx";
 import { createFixtureSource } from "../fixtures/source.ts";
 import type { ProjectSiteClient } from "../client/projectSite.ts";
+import { fixtureLabSite } from "../client/labSite.ts";
 import type { ProjectSitePreview, ProjectSiteView } from "../contract/projectSite.ts";
 import { ProjectSite } from "../views/ProjectSite.tsx";
 
@@ -42,6 +43,33 @@ const base: ProjectSiteView = {
   counting: { choice: null, label: "Needs a choice", words: "Choose one: counted, counted elsewhere, or not counted with a reason. Publish waits for it.", report: null, step: null, guess: { config: null, siteTag: null, token: null, hosts: ["rover.example"] } },
   guess: { build: "npm ci && npm run build", out: "dist", worker: "rover", address: "https://rover.example/", notes: ["package.json has a build script."] }
 };
+
+it("opens Your site inside its project's Site page and leaves Publish on Site", async () => {
+  const client = fake({ ...base, pieces: true, settings: { build: "", out: "public-site", address: "https://rover.example/", must: [] }, preview: preview() });
+  const fixture = fixtureLabSite();
+  client.pieces = async (project) => {
+    expect(project).toBe("rover");
+    return { ...await fixture.open(), draft: false };
+  };
+  client.changePieces = (project, change) => {
+    expect(project).toBe("rover");
+    return fixture.change(change);
+  };
+  client.resetPieces = (project) => client.pieces!(project);
+  const button = (name: string) => [...document.querySelectorAll("button")].find((b) => b.textContent === name)!;
+  await render(<ProjectSite slug="rover" client={client} />);
+  expect(button("Publish 0123456")).toBeTruthy();
+  await act(async () => button("Your site").click());
+  expect(document.querySelector("h1")!.textContent).toBe("Your site");
+  expect(button("Publish 0123456")).toBeUndefined();
+  expect(document.body.textContent).toContain("Plays this week");
+  const toggle = document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Tide clock on your site"]')!;
+  await act(async () => toggle.click());
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  await act(async () => button("Back to Site").click());
+  expect(button("Publish 0123456")).toBeTruthy();
+  expect(client.calls).toEqual([]);
+});
 
 function fake(view: ProjectSiteView): ProjectSiteClient & { calls: string[] } {
   let now = view;

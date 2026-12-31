@@ -37,7 +37,7 @@ import { PICTURE_EXT } from "../src/contract/ask.ts";
 import type { Picture } from "./pictures.ts";
 import { EXPERIMENT_NAME, LAB_NOTES_DIR, PROJECT_STARTERS_DIR, askTitle, experimentBranch, experimentRef, experimentsChanged, namesExperiment, parseExperimentRef, type ExperimentsSwitchRequest, type GraduateRequest, type KeepRequest, type LabAskRequest, type LabCopy, type LabExperiment, type LabReport, type LabSetUpRequest, type LabPull, type LabTask, type LabView, type NewExperimentRequest, type PreviewRequest, type ProjectExperimentsState, type RepoVisibility, type StarterChoice } from "../src/contract/lab.ts";
 import { outputProblem, projectsWithExperiments, setExperimentsOn } from "./experimentsOn.ts";
-import { readSitePublish, siteSettingsFor } from "../../../src/loop/sitePublish.ts";
+import { readSitePublish, readSitePublishes, readSiteSettings, siteSettingsFor } from "../../../src/loop/sitePublish.ts";
 import { LAB_SITE_COVER_PREFIX, SITE_RESERVED, pageIdFrom, type LabSiteView, type SiteChange, type SiteChangeReport, type SitePreview, type SitePublished, type SitePublishReview } from "../src/contract/labSite.ts";
 import { applyChange, bringUpToDate, checkLook, chromiumCapture, coverOf, COVER_TYPES, deployRisk, labSiteOn, readDoc, readPostFile, siteIrisChange, siteIrisPrompt, siteView, upToDatePlan, writeDoc, writePostFile, writeWhole, type Capture, type SiteIris } from "./labSite.ts";
 import { LAB_ADDRESS_HINT, buildDigest, buildDir, labWorker, legacyPieces, makeBuild, parsePlayCounts, servePreview, workerName, type Build } from "./labSitePublish.ts";
@@ -186,6 +186,7 @@ export interface Lab {
   changeSite(change: SiteChange): Promise<SiteChangeReport>;
   /** A piece's picture from site/covers/, or null. */
   siteCover(piece: string): Promise<{ bytes: Buffer; type: string } | null>;
+  siteDestination(): Promise<{ address: string | null; worker?: string } | null>;
   /** Builds what Publish will send (labSitePublish.ts) and gives its private address and what will change. */
   sitePreview(): Promise<SitePreview>;
   reviewPublish(input: { address: string; preview?: string }): Promise<SitePublishReview>;
@@ -1278,7 +1279,7 @@ export function createLab(opts: LabOptions): Lab {
   }
   let reviewedBuild: { build: Build; lab: string; doc: string; digest: string } | undefined;
   let confirmation: { token: string; address: URL; name: string; expires: number } | undefined;
-  let sendingSite = false;
+  let sendingSite: URL | undefined;
   const previewOf = (build: Build): SitePreview => ({
     id: build.id,
     href: `/lab/${KEYED}/s${build.id}.${tokenFor(`site/${build.id}`)}/`,
@@ -1345,6 +1346,13 @@ export function createLab(opts: LabOptions): Lab {
   const checkPublishRisk = (lab: Found) => {
     const risk = deployRisk(lab.path);
     if (risk) throw new OperatorError("conflict", risk);
+  };
+  const checkProjectSiteAddress = (lab: Found, address: URL) => {
+    const sites = [...Object.entries(readSiteSettings(loopState)), ...Object.entries(readSitePublishes(loopState))];
+    const worker = workerName(lab.path);
+    if (sites.some(([slug, site]) => slug !== lab.slug && (site.worker === worker || (URL.canParse(site.address) && new URL(site.address).hostname === address.hostname)))) {
+      throw new OperatorError("conflict", "This address belongs to a project's Site. Open that project to publish it.");
+    }
   };
 
   /** A free piece id from words: not an experiment's, a piece's, a page's or the site's own. */
@@ -1567,6 +1575,7 @@ export function createLab(opts: LabOptions): Lab {
       return serial(async () => {
         checkPublishRisk(lab);
         const address = siteAddress(input.address);
+        checkProjectSiteAddress(lab, address);
         const known = publishedAddress(published(lab)) ?? lab.url;
         // Hand-written in lab.json, so its host may be in capitals.
         const previous = known && URL.canParse(known) ? new URL(known).href : known;
@@ -1597,9 +1606,10 @@ export function createLab(opts: LabOptions): Lab {
           throw new OperatorError("conflict", "This confirmation has expired; review what will change again.");
         }
         confirmation = undefined;
-        sendingSite = true;
+        sendingSite = press.address;
         try {
           checkPublishRisk(lab);
+          checkProjectSiteAddress(lab, press.address);
           if (press.name !== workerName(lab.path) || review.doc !== JSON.stringify(document(lab)) || review.digest !== buildDigest(review.build.dir)) {
             throw new OperatorError("conflict", "The preview changed; open a fresh preview before publishing.");
           }
@@ -1622,12 +1632,17 @@ export function createLab(opts: LabOptions): Lab {
           if (error instanceof OperatorError) throw error;
           throw new OperatorError("unavailable", "Publish couldn't finish checking the build or recording its live address.");
         } finally {
-          sendingSite = false;
+          sendingSite = undefined;
         }
       });
     },
 
-    publishing: () => sendingSite,
+    publishing: () => sendingSite !== undefined,
+
+    async siteDestination() {
+      const lab = await find();
+      return lab ? { address: sendingSite?.href ?? publishedAddress(published(lab)) ?? lab.url, worker: nameOf(lab.path) } : null;
+    },
 
     async siteCover(piece) {
       siteOff();

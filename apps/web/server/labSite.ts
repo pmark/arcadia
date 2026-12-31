@@ -25,7 +25,7 @@ const SITE_FILES = ["wrangler.jsonc", "_github/workflows/deploy.yml", "worker/in
 export const SHIPPED_FILES: Record<string, string[]> = {
   "wrangler.jsonc": ["1608d3cb2f50494b", "bf08f0e8c77360b4", "319cb0b44dd6bbda", "d9f1ceaed1100c7c", "d6c2bfd729a208a4"],
   "_github/workflows/deploy.yml": ["b62781d3ebfdc1c7", "75d02408ef520fc1"],
-  "worker/index.js": ["45d5e2e1a6e94862", "999b46c062ab27b0", "e4a81ddd399aee23", "4331752316730f16", "42d1c92c5cdc4a56", "2e1a2d8d8dce6a13", "b95cc3318f21ff39"],
+  "worker/index.js": ["45d5e2e1a6e94862", "999b46c062ab27b0", "e4a81ddd399aee23", "4331752316730f16", "42d1c92c5cdc4a56", "2e1a2d8d8dce6a13", "b95cc3318f21ff39", "4ed3fd536d38d6cc"],
   _gitignore: ["8fa716dadb80e7e3", "fdd79a313c899d98"],
   "scripts/build-site.mjs": ["62fb4049bd8cf597", "c792cf5928f2fd0c", "fc31c61df7ae12a7", "4037c7851b2bc3f9", "987ec807b02e91c4", "29a5af30f12fc2d7", "27662f432ac3cb1d", "3725ae73614273ed", "763fbe93852b03dd", "32221856bf74ca21", "849129a4dd210726", "c88eb2983b4a821c"],
   "scripts/serve-site.mjs": ["13b7cdd1f19c5f59", "774edf177125e77e", "3b5806ec17e25508", "ad3d1c97ac1aa8fc"],
@@ -99,7 +99,7 @@ export function bringUpToDate(lab: string, templateDir: string, plan: UpToDate, 
 }
 
 /** JSON with // and /* comments, as Wrangler reads it (strings kept). */
-function jsonc(text: string): unknown {
+export function jsonc(text: string): unknown {
   return JSON.parse(text.replace(/("(?:[^"\\]|\\.)*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (_m, s: string | undefined) => s ?? "").replace(/,(\s*[}\]])/g, "$1"));
 }
 
@@ -420,8 +420,11 @@ export function checkLook(lab: string, raw: unknown): { look: LookSpec; fixed: s
 
 const POST = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/;
 export function readPostFile(lab: string, id: string): { title: string | null; date: string; words: string; source: string } | null {
+  if (!PAGE_ID.test(id)) return null;
   try {
-    const source = readFileSync(join(lab, "site", "posts", `${id}.md`), "utf8");
+    const path = realpathSync(join(lab, "site", "posts", `${id}.md`));
+    if (!path.startsWith(realpathSync(lab) + sep)) return null;
+    const source = readFileSync(path, "utf8");
     const m = POST.exec(source);
     if (!m) return null;
     const field = (k: string) => new RegExp(`^${k}:\\s*(.*)$`, "m").exec(m[1])?.[1].replace(/^"(.*)"$/, "$1").trim() || null;
