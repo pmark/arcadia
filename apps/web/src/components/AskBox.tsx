@@ -31,6 +31,7 @@ import { useHoldToTalk } from "../voice/holdToTalk.ts";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { earcon } from "../voice/speech.ts";
 import { MicGlyph } from "./VoiceDock.tsx";
+import { useAgentMentions } from "./AgentMentions.tsx";
 
 interface Tray {
   key: string;
@@ -132,6 +133,7 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
   const inFlight = useRef(false);
   const own = useRef<HTMLTextAreaElement>(null);
   const area = field ?? own;
+  const mentions = useAgentMentions(area, text, editText);
   const file = useRef<HTMLInputElement>(null);
   const firstChoice = useRef<HTMLButtonElement>(null);
   const uid = useId();
@@ -460,9 +462,19 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
         </ul>
       )}
 
+      {mentions.hints}
       <form
         className="companion-composer ask-composer"
         data-dragging={dragging ? "" : undefined}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) mentions.close();
+        }}
+        onKeyDown={(event) => {
+          if (!mentions.picker || event.key !== "Escape" || event.defaultPrevented) return;
+          event.preventDefault();
+          mentions.close();
+          area.current?.focus();
+        }}
         onSubmit={(e) => {
           e.preventDefault();
           void submit();
@@ -518,7 +530,8 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
           value={text}
           placeholder={placeholder}
           aria-describedby={[toLine ? toId : null, canPicture ? hintId : null].filter(Boolean).join(" ") || undefined}
-          onChange={(e) => editText(e.target.value)}
+          onChange={(e) => mentions.edit(e.currentTarget)}
+          onSelect={(e) => mentions.closeIfMoved(e.currentTarget)}
           onFocus={() => setInUse(true)}
           onBlur={() => setInUse(false)}
           onPaste={(e) => {
@@ -528,12 +541,14 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
             add(files);
           }}
           onKeyDown={(e) => {
+            if (mentions.keyDown(e) || e.nativeEvent.isComposing) return;
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
               void submit();
             }
           }}
         />
+        {mentions.button}
         {talk && (
           <button
             type="button"
@@ -590,6 +605,7 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
             <path d="M2 8 L14 2 L10 14 L8 9 Z" fill="currentColor" />
           </svg>
         </button>
+        {mentions.picker}
       </form>
       {toLine && (
         <p id={toId} className="t-small ask-to" data-reach={reach} style={{ margin: 0 }}>
