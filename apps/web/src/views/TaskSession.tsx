@@ -26,7 +26,7 @@ export function useTaskSession(slug: string, task: LoopTask): Read<TaskSession> 
   const has = task.attempts.some((a) => a.sessionId);
   const read = useRead(`session:${slug}:${task.id}:${has}`, (s) => (has ? s.taskSession(slug, task.id) : Promise.resolve(null)));
   if (!has) return null;
-  if (read.state === "error" && read.data === undefined) return null; // off on this host, or no session: draw nothing
+  if (read.state === "error" && read.data === undefined && read.error instanceof OperatorError && read.error.code === "unavailable") return null;
   return read as Read<TaskSession>;
 }
 
@@ -71,6 +71,7 @@ function minutesSince(iso: string): number {
 /** The task sheet's "Now" strip and its way into the session. Nothing when sessions are off. */
 export function SessionNow({ slug, task, people }: { slug: string; task: LoopTask; people: Persona[] }) {
   const read = useTaskSession(slug, task);
+  if (read?.state === "error" && !read.data) return <Failed error={read.error} />;
   if (!read?.data) return null;
   const session = read.data;
   const who = people.find((p) => p.id === session.persona)?.name ?? session.persona;

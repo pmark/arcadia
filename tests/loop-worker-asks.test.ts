@@ -340,9 +340,18 @@ describe("the loop and a worker's questions", () => {
     const { id } = await launcher.start({ project: { slug: "shop", repoPath: tempDir() } as never, plan: {} as never, task: { id: "task_1" } as never, attemptId: "att_1", brief: "Do it" });
     const pid = Number(await until(() => existsSync(path.join(runs, id, "pid")) && readFileSync(path.join(runs, id, "pid"), "utf8").trim()));
     try {
-      const group = (of: number) => Number(spawnSync("ps", ["-o", "pgid=", "-p", String(of)], { encoding: "utf8" }).stdout.trim());
-      expect(group(pid)).toBe(pid);
-      expect(group(pid)).not.toBe(group(process.pid));
+      const group = (of: number) => {
+        const result = spawnSync("ps", ["-o", "pgid=", "-p", String(of)], { encoding: "utf8", timeout: 5_000 });
+        if (result.error) throw new Error(`Couldn't read the process group for PID ${of}: ${result.error.message}`, { cause: result.error });
+        const pgid = Number(result.stdout?.trim());
+        if (result.status !== 0 || !Number.isInteger(pgid) || pgid <= 0) {
+          throw new Error(`ps returned no process group for PID ${of} (${result.stderr?.trim() || result.signal || `exit ${result.status}`}).`);
+        }
+        return pgid;
+      };
+      const workerGroup = group(pid);
+      expect(workerGroup).toBe(pid);
+      expect(workerGroup).not.toBe(group(process.pid));
     } finally {
       expect(await launcher.stop({ id })).toBe(true);
     }

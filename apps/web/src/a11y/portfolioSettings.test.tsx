@@ -104,6 +104,8 @@ describe("the portfolio's Settings view", () => {
     expect(line("agents").textContent).toContain("Claude Code only");
 
     await draw(source, portfolioSettingsHref("agents"));
+    expect(row("agents").textContent).toContain("Rowan’s chat tries enabled Claude Code and Codex agents in order.");
+    expect(row("agents").textContent).toContain("Independent pull request reviews use a separate reviewer.");
     const input = (text: string) => [...row("agents").querySelectorAll<HTMLInputElement>("input")].find((i) => i.parentElement?.textContent?.trim().startsWith(text))!;
     expect(row("agents").querySelectorAll("input[type=radio]")).toHaveLength(0);
     click(input("Codex"));

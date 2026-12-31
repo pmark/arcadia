@@ -405,7 +405,7 @@ Shared Settings → Coding agents (`config.json` `agents`, `src/loop/agents.ts`)
 - **Sessions stay put.** Resume, and the restart after a stall, continue on the agent that ran the session. If that agent can't run after a stall, the task raises its card.
 - Saving the setting tries every agent afresh. `--harness`, `--provider` or `--worker` on a command turns the picker off for that command.
 
-This covers workers only: the coordinator chat, plan drafting and the pull request reviewer still run on Claude.
+**Rowan’s project chat** tries the enabled Claude Code and Codex agents in the saved order. OpenCode and the take-turns option apply to workers. Rowan can try the next agent if the first is out of usage, signed out or refused, provided the turn has yet to stream words or start a tool. Plans drafted in Rowan’s chat use that turn’s agent. Independent pull request review uses a separate Claude Code runner with its own model setting (`ARCADIA_REVIEW_MODEL`).
 
 ### Model and effort (`src/loop/harness/models.ts`)
 
@@ -415,7 +415,7 @@ Shared Settings → **Models and effort** (`config.json` `agents.models`) gives 
 - **On the command line.** Claude Code gets `--model` and `--effort`; Codex gets `--model` and `-c model_reasoning_effort=…`. Nothing is added when unset.
 - **What it really ran on.** `meta.json` keeps what was asked (`asked`); the finished attempt keeps `ranOn`, the model read from the agent's own record (Claude Code's transcript, Codex's rollout `turn_context`, which also names the effort), else what was asked. Activity shows it beside the agent.
 - **No paid route.** The model a start resolves to goes to the spend guard with the provider, and the billing scrub runs on every worker as before.
-- **Rowan.** The coordinator reads Rowan's Claude Code choice from Settings at every turn (model, and effort through the SDK's `--effort`), over `ARCADIA_COORDINATOR_MODEL`. Rowan runs only on Claude Code today, so Rowan's Codex choice is kept for when Rowan runs there.
+- **Rowan.** The coordinator reads each agent’s Rowan model and effort from Settings at every turn, including fallback turns. Claude Code uses the SDK and defaults to `ARCADIA_COORDINATOR_MODEL` or Sonnet when no model is saved. Codex uses its own default when no model is saved.
 
 ## Auto mode (fewer cards)
 

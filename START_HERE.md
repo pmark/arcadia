@@ -305,7 +305,7 @@ What was demonstrated (the MIDI example, `tests/e2e/project-focus-shared.spec.ts
 
 **When a task is blocked.** Choose **Escalate the blocker** and Arcadia puts a fresh worker on the blocker, with the earlier findings and your answers. It comes back only with a step that is really yours. If the card is still open when you fix the problem, choose **The blocker is fixed** instead. **Skip it** lets the plan move on without the task.
 
-**Splitting work across coding agents.** Settings › Coding agents (shared by every project) turns on Claude Code, Codex or OpenCode workers and says whether they go in order or take turns. Press Save to apply it from the next worker start. When one runs out of usage, the next eligible agent takes over. OpenCode is off until you enable it here and requires stable 1.x from 1.19.3. To start an OpenCode worker, use the saved routing from Settings. [Coding agents](docs/loop.md#coding-agents-splitting-the-work)
+**Splitting work across coding agents.** Settings › Coding agents (shared by every project) turns on Claude Code, Codex or OpenCode workers and says whether they go in order or take turns. Press Save to apply it from the next worker start or Rowan chat turn. When a worker runs out of usage, the next eligible agent takes over. Rowan’s chat tries the enabled Claude Code and Codex agents in the saved order. OpenCode is off until you enable it here and requires stable 1.x from 1.19.3. To start an OpenCode worker, use the saved routing from Settings. [Coding agents](docs/loop.md#coding-agents-splitting-the-work)
 
 ## The Roadmap in Workspace
 

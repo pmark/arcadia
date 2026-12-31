@@ -312,6 +312,7 @@ export interface LoopSourceOptions {
     board: () => Promise<ReturnType<NonNullable<LoopApiLike["board"]>>>;
     cards: (query: { project?: string; open?: boolean }) => Promise<DecisionCard[]>;
     triage: NonNullable<OperatorSource["triage"]>;
+    taskSession?: OperatorSource["taskSession"];
     /** Null when the thread can't answer: the read is then made in place. */
     weather?: () => Promise<SystemWeather | null>;
     portfolio?: () => Promise<Portfolio | null>;
@@ -1121,9 +1122,12 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     },
 
     taskSession: (slug, taskId, attemptId) =>
-      Promise.resolve().then((): TaskSession => {
+      Promise.resolve().then(async (): Promise<TaskSession> => {
         if (!opts.sessions || !api.taskSession) throw new OperatorError("unavailable", SESSIONS_OFF_REASON);
-        const read = guard(() => api.taskSession!(slug, taskId, { attemptId }));
+        const readOnThread = opts.reads?.taskSession;
+        const read = readOnThread
+          ? await guardAsync(() => readOnThread(slug, taskId, attemptId))
+          : guard(() => api.taskSession!(slug, taskId, { attemptId }));
         // A note list that can't be read leaves the session as it was, without notes.
         let notes: TaskNote[] | undefined;
         try {
