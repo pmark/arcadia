@@ -511,7 +511,7 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
           <div className="world-three">
             {!flat && !lost && asks.length > 0 && <button type="button" className="btn btn-large" onClick={isReady}>I'm ready</button>}
             {!lost && projects.length > 0 && <button type="button" className="btn btn-large" aria-haspopup="dialog" onClick={() => setElsewhere("write")}>Say anything</button>}
-            {!lost && other}
+            {lost ? <a className="btn" href={href({ name: "diary" })}>Operator diary</a> : other}
           </div>
         </div>
       )}

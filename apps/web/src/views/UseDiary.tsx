@@ -42,11 +42,11 @@ export function UseDiary() {
   const reasons = [...new Set(diary.entries.map((entry) => entry.reason).filter(Boolean))];
   return (
     <div className="use-diary stack">
-      <header className="stack">
-        <h1>Operator diary</h1>
-        <p>Log what brought you to Operator and what you wish had gone differently. Your diary is saved in this browser. You can export it to share.</p>
-      </header>
       <section className="panel stack" aria-labelledby="diary-editor">
+        <header className="stack">
+          <h1>Operator diary</h1>
+          <p>Log why you opened Operator and how it went. Your diary stays in this browser until you export it.</p>
+        </header>
         <h2 id="diary-editor" tabIndex={-1} ref={editorHeading}>{editing ? "Edit visit" : "Log a visit"}</h2>
         <VisitForm key={editing?.id ?? "new"} entry={editing} onCancel={() => { setEditing(undefined); editorHeading.current?.focus(); }} onSave={() => {
           setEditing(undefined);
