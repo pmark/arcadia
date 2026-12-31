@@ -74,13 +74,20 @@ Claude's), the asks folder and its cards (`permit.ts`), the outcome line.
 Arcadia supports stable OpenCode **1.x from 1.19.3**. Earlier releases,
 prereleases and **2.x** are refused. The adapter uses the 1.x JSON config
 and local plugin API. It runs `opencode run --format json`, which rejects
-unanswered native permission prompts in headless 1.x. The plugin waits on
+unanswered native permission prompts in headless 1.x unless auto approval
+is requested. Arcadia omits auto approval. The plugin waits on
 Arcadia's approval card inside `tool.execute.before`, then allows the call
 or throws. An unanswered card follows the same deadline and refusal policy
-as Codex. Verify settings precedence, plugin activation and unanswered
-permissions again before supporting a new major version.
-[CLI](https://opencode.ai/docs/cli/) · [Config](https://opencode.ai/docs/config/) ·
-[Plugins](https://opencode.ai/docs/plugins/) · [Permissions](https://opencode.ai/docs/permissions/)
+as Codex. OpenCode 2 moves terminal settings to `cli.json`, supports an
+ordered server `permissions` array and uses a new plugin API. Its
+noninteractive runner rejects unanswered prompts, including required
+permission requests when auto approval is enabled. Arcadia needs a
+separate conformance pass before supporting it.
+[1.19.3 run source](https://github.com/anomalyco/opencode/blob/v1.19.3/packages/opencode/src/cli/cmd/run.ts) ·
+[1.19.3 config docs](https://github.com/anomalyco/opencode/blob/v1.19.3/packages/web/src/content/docs/config.mdx) ·
+[1.19.3 plugin docs](https://github.com/anomalyco/opencode/blob/v1.19.3/packages/web/src/content/docs/plugins.mdx) ·
+[2.x migration](https://opencode.ai/v2/docs/migrate-v1/) ·
+[2.x runner](https://github.com/anomalyco/opencode/blob/a131618/packages/cli/src/run/noninteractive.ts)
 
 - The launcher generates a config and plugin inside the run folder. Native
   config starts with all tools denied and no usable model provider. The
@@ -88,6 +95,10 @@ permissions again before supporting a new major version.
   OpenCode Go provider. The launcher refuses the outcome if the plugin
   never initializes. Each tool call passes through the shared worker
   policy before execution. OpenCode adds no OS sandbox.
+- The adapter refuses managed configuration and well-known auth entries
+  that can introduce remote plugins. Its dedicated worker session database
+  keeps resumes available without loading an active Console organization's
+  config. The native Go sign-in stays in OpenCode's existing auth store.
 - The plugin uses the existing notes folder and tool log. A pending note
   reaches the model with the next completed tool result or its next system
   prompt.

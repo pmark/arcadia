@@ -388,6 +388,19 @@ describe("OpenCode adapter", () => {
     }
   });
 
+  it("refuses managed settings or well-known auth before loading any plugins", () => {
+    const cwd = gitRepo();
+    const managed = tempDir();
+    writeFileSync(path.join(managed, "opencode.jsonc"), "{}");
+    const env = { OPENCODE_TEST_MANAGED_CONFIG_DIR: managed };
+    expect(opencodeHarness.preflight(env)).toMatch(/managed configuration/);
+    expect(() => opencodeHarness.launch(context(tempDir(), cwd, env))).toThrow(/managed configuration/);
+    const auth = JSON.stringify({ "https://example.invalid": { type: "wellknown", key: "FIXTURE_KEY", token: "fixture" } });
+    expect(() => opencodeHarness.launch(context(tempDir(), cwd, { OPENCODE_AUTH_CONTENT: auth }))).toThrow(/well-known auth/);
+    const clean = opencodeHarness.launch(context(tempDir(), cwd));
+    expect(clean.argv).toContainEqual(expect.stringMatching(/^OPENCODE_DB=.*\/arcadia-worker-sessions\/sessions\.db$/));
+  });
+
   it("starts closed and loads the shared guard before enabling its provider and tools", async () => {
     const runDir = tempDir();
     const cwd = gitRepo();

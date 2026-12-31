@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { BUNDLED_MODEL_TIERS } from "../../codingAgents/modelTiers.js";
@@ -23,6 +23,36 @@ const MODEL = BUNDLED_MODEL_TIERS.tiers.standard.opencode!.model;
 
 function dataHome(env: NodeJS.ProcessEnv): string {
   return path.resolve(env.XDG_DATA_HOME || path.join(env.HOME || homedir(), ".local", "share"));
+}
+
+/** OpenCode applies these layers after inline config. Arcadia cannot override managed settings. */
+function managedConfig(env: NodeJS.ProcessEnv): boolean {
+  const systemDir = process.platform === "darwin" ? "/Library/Application Support/opencode"
+    : process.platform === "win32" ? path.join(env.ProgramData || "C:\\ProgramData", "opencode") : "/etc/opencode";
+  for (const dir of [systemDir, env.OPENCODE_TEST_MANAGED_CONFIG_DIR]) {
+    if (dir && ["opencode.json", "opencode.jsonc"].some((file) => existsSync(path.join(dir, file)))) return true;
+  }
+  if (process.platform !== "darwin") return false;
+  const preferences = "/Library/Managed Preferences";
+  const plist = "ai.opencode.managed.plist";
+  return [path.join(preferences, plist), path.join(preferences, userInfo().username, plist)].some(existsSync);
+}
+
+/** Native well-known auth entries can add remote plugins even before inline config is applied. */
+function authConfigProblem(env: NodeJS.ProcessEnv, data: string): string | null {
+  let auth: Record<string, { type?: string } | null>;
+  try {
+    const source = env.OPENCODE_AUTH_CONTENT || readFileSync(path.join(data, "opencode", "auth.json"), "utf8");
+    auth = JSON.parse(source) as typeof auth;
+    if (!auth || typeof auth !== "object" || Array.isArray(auth)) throw new Error();
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+    return "Arcadia couldn't verify OpenCode's local auth configuration for remote plugins.";
+  }
+  if (Object.values(auth).some((entry) => entry?.type === "wellknown")) {
+    return "OpenCode's well-known auth can load remote plugins, so Arcadia refused to start the worker.";
+  }
+  return null;
 }
 
 function read(file: string): string {
@@ -130,8 +160,11 @@ function events(text: string): Event[] {
 function setup(context: HarnessLaunchContext) {
   const guard = guardHookPath();
   if (!guard) return { argv: [], guard: false, asks: false, notes: false };
+  if (managedConfig(context.env)) throw new Error("OpenCode has managed configuration that may override the worker guard.");
   if (context.choice?.model && context.choice.model !== MODEL) throw new Error("OpenCode workers use Arcadia's standard OpenCode Go model.");
   const data = dataHome(context.env);
+  const authProblem = authConfigProblem(context.env, data);
+  if (authProblem) throw new Error(authProblem);
   const transcripts = path.join(data, "opencode", TRANSCRIPTS);
   const config = path.join(context.runDir, "opencode-config");
   const plugin = path.join(config, "worker.mjs");
@@ -142,7 +175,8 @@ function setup(context: HarnessLaunchContext) {
   for (const dir of [config, transcripts, asksDir, notesDir]) if (dir) mkdirSync(dir, { recursive: true, mode: 0o700 });
   const shellEnv = {
     HOME: context.env.HOME || homedir(),
-    XDG_CONFIG_HOME: context.env.XDG_CONFIG_HOME || path.join(context.env.HOME || homedir(), ".config")
+    XDG_CONFIG_HOME: context.env.XDG_CONFIG_HOME || path.join(context.env.HOME || homedir(), ".config"),
+    XDG_CACHE_HOME: context.env.XDG_CACHE_HOME || path.join(context.env.HOME || homedir(), ".cache")
   };
   writeFileSync(policy, JSON.stringify({
     allow: context.scheduled ? SCHEDULED_WORKER_READS : [...DEFAULT_WORKER_ALLOW, ...context.allowTools],
@@ -163,7 +197,10 @@ function setup(context: HarnessLaunchContext) {
     argv: [
       "env", "-u", "OPENCODE_CONFIG", "-u", "OPENCODE_CONFIG_DIR", "-u", "OPENCODE_PERMISSION",
       "-u", "OPENCODE_DISABLE_PLUGINS", "-u", "OPENCODE_CLIENT", "-u", "OPENCODE_SERVER_URL",
-      `HOME=${config}`, `XDG_CONFIG_HOME=${config}`, `XDG_DATA_HOME=${data}`,
+      "-u", "OPENCODE_MODELS_URL", "-u", "OPENCODE_MODELS_PATH", "-u", "OPENCODE_TEST_HOME",
+      `HOME=${config}`, `XDG_CONFIG_HOME=${config}`, `XDG_CACHE_HOME=${path.join(config, "cache")}`, `XDG_DATA_HOME=${data}`,
+      // Use a shared worker database for resume without importing an active Console organization.
+      `OPENCODE_DB=${path.join(transcripts, "sessions.db")}`,
       "OPENCODE_DISABLE_PROJECT_CONFIG=true", "OPENCODE_DISABLE_DEFAULT_PLUGINS=true",
       "OPENCODE_DISABLE_AUTOUPDATE=true", "OPENCODE_DISABLE_LSP_DOWNLOAD=true",
       `OPENCODE_CONFIG_CONTENT=${configContent}`,
@@ -189,6 +226,7 @@ export const opencodeHarness: HarnessAdapter = {
   defaultModel: MODEL,
   preflight(env) {
     if (!guardHookPath()) return "OpenCode needs Arcadia's worker guard script. No worker was started.";
+    if (managedConfig(env)) return "OpenCode has managed configuration that may override the worker guard.";
     const result = spawnSync("opencode", ["--version"], { env, encoding: "utf8", timeout: 5000 });
     if (result.error && "code" in result.error && result.error.code === "ENOENT") return "OpenCode isn't installed on this host.";
     const version = result.status === 0 && /^1\.(\d+)\.(\d+)$/.exec(result.stdout.trim());
