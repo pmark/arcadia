@@ -136,7 +136,14 @@ function builtBeaconLoads(outDir: string, files: string[], pages: string[], addr
     const url = new URL(fileUrlPath(page), address);
     const { direct, scripts: refs } = beaconReferences(readFileSync(path.join(outDir, page), "utf8"), url);
     const loaders = refs.flatMap((src) => {
-      const file = byUrl.get(src.pathname);
+      let key: string;
+      try {
+        // Match the built file keys without turning an encoded slash into a path separator.
+        key = src.pathname.split("/").map((part) => encodeURIComponent(decodeURIComponent(part))).join("/");
+      } catch {
+        return [];
+      }
+      const file = byUrl.get(key);
       if (!file) return [];
       if (!scripts.has(file)) {
         const at = path.join(outDir, file);

@@ -514,15 +514,18 @@ describe("counting a new site from its first Publish", () => {
     expect(fake.wrangler.mock.calls.some(([args]) => args[0] === "deploy")).toBe(true);
   });
 
+  const loader = "games/chunks/[slug]+@.js";
+  const fromLoader = `the Cloudflare script tag and ${loader}`;
   it.each([
     { second: `<script src=//static.cloudflareinsights.com/beacon.min.js/v123></script>`, from: "the Cloudflare script tag" },
-    { second: '<script src="../games/analytics.js?v=2" defer></script>', from: "the Cloudflare script tag and games/analytics.js" }
-  ])("names a doubled page at Preview and refuses Publish before Wrangler ($from)", async ({ second, from }) => {
+    { second: `<script src="../${loader}?v=2" defer></script>`, from: fromLoader },
+    { second: '<script src="../games/chunks/%5bslug%5d%2b%40.js?v=2" defer></script>', from: fromLoader }
+  ])("names a doubled page at Preview and refuses Publish before Wrangler ($second)", async ({ second, from }) => {
     const fake = cloud({ out: "site" });
     const { sites: made } = sites(plainSite({
       "site/index.html": tagFor(TOKEN),
       "site/about/index.html": tagFor(TOKEN) + second,
-      "site/games/analytics.js": `const beaconURL = "${BEACON_SRC}"; const tag = document.createElement("script"); tag.src = beaconURL; document.body.append(tag);`
+      [`site/${loader}`]: `const beaconURL = "${BEACON_SRC}"; const tag = document.createElement("script"); tag.src = beaconURL; document.body.append(tag);`
     }), fake);
     await made.save("rover", COUNTED());
     const preview = (await made.preview("rover")).preview!;
