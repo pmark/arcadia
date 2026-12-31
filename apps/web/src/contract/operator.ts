@@ -1104,8 +1104,8 @@ export interface ProductUsageView {
   /** The latest full daily report the host keeps (opened at usageReportPath); null when there is none. */
   fullReport?: { day: string | null } | null;
 }
-/** Each live product and whether it is counted (src/loop/productUsage.ts siteCounting). Sites no Project claims never appear. */
-export interface SiteCountingView { products: { slug: string; title: string; counting: CountingView }[] }
+/** Counting for live products and sites a Project explicitly counts (src/loop/productUsage.ts siteCounting). */
+export interface SiteCountingView { products: { slug: string; title: string; counting: CountingView; warnings?: string[] }[] }
 /** The API path of a Project's latest full daily report (served sandboxed, never scripted). */
 export const USAGE_REPORT_PATH = /^\/projects\/([a-z0-9][a-z0-9-]{0,63})\/usage\/report$/;
 export const usageReportPath = (slug: string) => `${OPERATOR_API_PREFIX}/projects/${encodeURIComponent(slug)}/usage/report`;

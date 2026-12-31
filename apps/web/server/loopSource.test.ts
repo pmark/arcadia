@@ -15,6 +15,7 @@ import { DRAWN_MARK, type DecisionCard, type LoopProject } from "../src/contract
 import { ROUTES } from "../src/contract/routes.ts";
 import { toolLogOf } from "../../../src/loop/notes.ts";
 import { recordedWorkerSteps } from "../../../src/loop/session.ts";
+import { BEACON_SRC, tagFor } from "../../../src/loop/siteCounting.ts";
 
 /** A LoopApi stand-in with the loop's error style (plain Error messages). */
 function fakeLoop(repo: string): LoopApiLike & { projects: LoopProject[]; cards: DecisionCard[] } {
@@ -92,6 +93,32 @@ describe("loop source", () => {
       "# Index\n\n## Start\n- [Decisions](decisions.md): Choices made.\n\n## Modules\n- [Billing](modules/billing.md) — Stripe and invoices.\n- [Site](https://example.com): external, skipped\n"
     );
     writeFileSync(join(repo, "docs", "decisions.md"), "# Decisions\n\nNone yet.\n");
+  });
+
+  it("warns in the counted-sites route only for pages whose live content shows two loads", async () => {
+    const loop = fakeLoop(repo);
+    const tag = tagFor("d".repeat(32));
+    const loader = '<script src="/analytics.js?v=1"></script>';
+    const counting = { choice: "counted", label: "Counted, checked", words: "The daily report shows visits.", check: "confirmed", source: null, asOf: null } as const;
+    const pages = new Map([
+      ["/two/", tag + tag], ["/mixed/", tag + loader], ["/one/", tag],
+      ["/script-only/", loader], ["/unreadable/", null],
+      ["/analytics.js", `const s = document.createElement("script"); s.src = "${BEACON_SRC}"; document.body.append(s);`]
+    ]);
+    loop.siteCounting = () => ({ products: [{ slug: "meadow", title: "Meadow", counting,
+      pages: [...pages.keys()].filter((path) => path.endsWith("/")).map((path) => `https://meadow.example.com${path}`) }] });
+    const get = vi.fn(async (url: URL) => {
+      const body = pages.get(url.pathname);
+      return { status: body ? 200 : 404, location: null, type: url.pathname.endsWith(".js") ? "text/javascript" : "text/html",
+        close: () => {}, body: (async function* () { if (body) yield Buffer.from(body); })() };
+    });
+    const source = createLoopSource(loop, { conversationsDir: convDir, countingNetwork: { resolve: async () => ["93.184.216.34"], get } });
+    const warning = (page: string) => `meadow.example.com${page} loads Cloudflare's counting tag more than once. Visits to this live page may be counted twice.`;
+    expect(await ROUTES.siteCounting.call(source, {}, new URLSearchParams(), undefined)).toEqual({
+      products: [{ slug: "meadow", title: "Meadow", counting, warnings: [warning("/two/"), warning("/mixed/")] }]
+    });
+    expect(get.mock.calls.map(([url]) => url.hostname)).not.toContain("static.cloudflareinsights.com");
+    expect(get.mock.calls.filter(([url]) => url.pathname === "/analytics.js")).toHaveLength(1);
   });
 
   it("builds the portfolio from LoopApi with needs-you first-class", async () => {

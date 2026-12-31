@@ -160,6 +160,8 @@ A live product's **Velocity** view ends with **Customers**. It shows visitors, e
 
 Customers also says whether the product is **counted**, **counted elsewhere**, **not counted** (with the reason) or **needs a choice**. The daily report checks the counted choice and shows when a site is missing or has no visits yet. Customers lists the site's own events, such as plays, for the last seven days, and **Open the full daily report** opens that day's whole report. **Releases** lists every live product's counting in one place. [How the reports are found](docs/loop.md#whether-people-find-use-and-buy-it).
 
+**Releases → Counting** names a live page when it finds two Cloudflare counting tags. In a Project's **Site** view, **Preview** names any page with an extra tag in the build and says what to remove before you can publish.
+
 After [host setup](docs/loop.md#one-weekly-suggestion), a weekly suggestion can appear in Focus. **Yes, queue it** adds one task to that Project. **No** keeps the idea out until the evidence changes. Look in **Velocity → Customers → Changes you chose** to see whether visits moved once the change reached the public page.
 
 Press **Say anything** to open the message box. Include a project name and your message goes there. If the message could be for several projects, the box keeps your words and shows **Send to** with each project's name. **See old changes** lets you review changes that have sat for a while and put them away.

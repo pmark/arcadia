@@ -19,7 +19,7 @@ import {
 } from "../../../../src/loop/sitePublish.ts";
 import { countingProblem, type CountingChoice, type UsageSource } from "../../../../src/loop/productUsage.ts";
 import {
-  ADDED_TAG, addTag, countDetailsProblem, countingRefusals, dailyJobs, reportEntryState, sharedTag, splitCounting, syncReportEntry, tagStep,
+  ADDED_TAG, builtDuplicateTags, countDetailsProblem, dailyJobs, prepareCounting, reportEntryState, sharedTag, splitCounting, syncReportEntry, tagStep,
   type SiteCountDetails, type SiteCounting
 } from "../../../../src/loop/siteCounting.ts";
 import { OperatorError } from "../../src/contract/operator.ts";
@@ -368,8 +368,7 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
       if (!existsSync(join(outDir, "index.html"))) throw fail(`${settings.out}/index.html isn't there, so the build isn't a site Publish can check.`);
       const files = siteFiles(outDir, settings);
       // Cloudflare's tag goes in before the files are fixed, so Publish sends exactly what Preview checked.
-      const tag = choice?.choice === "counted" ? { ...addTag(outDir, files, details), skip: details.skip ?? [] } : null;
-      const refused = countingRefusals(outDir, files, choice, details, tag?.own);
+      const { tag, refused } = prepareCounting(outDir, files, choice, details, settings.address);
       const hashes = Object.fromEntries(files.map((file) => [file, sha256(readFileSync(join(outDir, file)))]));
       const missing = missingFrom(outDir, settings);
       const changes = await changesSince(found.repoPath, sha, readSitePublish(opts.stateDir, slug), hashes);
@@ -408,6 +407,8 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
     if (digestOf(outDir, record.files, record.ownConfig ? join(copy, record.ownConfig) : null) !== record.digest || siteFiles(outDir, settings).join("\n") !== record.files.join("\n")) {
       throw fail("The saved preview changed on this host; open a fresh preview before publishing.");
     }
+    const duplicates = builtDuplicateTags(outDir, record.files, settings.address);
+    if (duplicates.length) throw fail(`Publish is refused: ${duplicates.join("; ")}. Fix it and preview again.`);
     const address = siteAddress(settings.address);
     const live = readSitePublish(opts.stateDir, slug);
     const first = firstSent(opts.stateDir, slug);

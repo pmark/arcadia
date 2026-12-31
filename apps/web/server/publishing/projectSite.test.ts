@@ -13,6 +13,7 @@ import { PROJECT_SITE_PATH } from "../../src/contract/projectSite.ts";
 import { operatorAppHandler } from "../host.ts";
 import { readReleaseRecord } from "../../../../src/loop/releases.ts";
 import { readSitePublish, readSiteSettings } from "../../../../src/loop/sitePublish.ts";
+import { BEACON_SRC, tagFor } from "../../../../src/loop/siteCounting.ts";
 import type { CountingChoice, UsageSource } from "../../../../src/loop/productUsage.ts";
 import type { FetchOptions } from "../publicFetch.ts";
 import { createProjectSites, guessSite, type ProjectSitesOptions } from "./projectSite.ts";
@@ -494,6 +495,61 @@ describe("counting a new site from its first Publish", () => {
     expect(preview.tag).toEqual({ added: 0, own: true, skip: ["games"] });
     expect(preview.refused).toEqual([]);
     expect(preview.press).toBeTruthy();
+  });
+
+  it.each([
+    { second: `<script src=//static.cloudflareinsights.com/beacon.min.js/v123></script>`, from: "the Cloudflare script tag" },
+    { second: '<script src="../analytics.js?v=2" defer></script>', from: "the Cloudflare script tag and analytics.js" }
+  ])("names a doubled page at Preview and refuses Publish before Wrangler ($from)", async ({ second, from }) => {
+    const fake = cloud({ out: "site" });
+    const { sites: made } = sites(plainSite({
+      "site/index.html": tagFor(TOKEN),
+      "site/about/index.html": tagFor(TOKEN) + second,
+      "site/analytics.js": `const tag = document.createElement("script"); tag.src = "${BEACON_SRC}"; document.body.append(tag);`
+    }), fake);
+    await made.save("rover", COUNTED());
+    const preview = (await made.preview("rover")).preview!;
+    const warning = `about/index.html loads Cloudflare's counting tag more than once (from ${from}). Take out the extra tag or the script that adds it, so the page counts visits once`;
+    expect(preview.refused).toEqual([warning]);
+    expect(preview.tag?.added).toBe(0);
+    expect(preview.press).toBeNull();
+    await expect(made.publish("rover", { build: preview.id, press: "x" })).rejects.toThrow(warning);
+    expect(fake.network.get).not.toHaveBeenCalled();
+    expect(fake.wrangler).not.toHaveBeenCalled();
+  });
+
+  it("lets a fixed build publish even when the live page still loads two tags", async () => {
+    const tag = tagFor(TOKEN);
+    const fake = cloud({ out: "site" });
+    fake.network.get.mockImplementationOnce(async () => ({
+      status: 200, type: "text/html", location: null, close: () => {},
+      body: (async function* () { yield Buffer.from(tag + tag); })()
+    }));
+    const { sites: made } = sites(plainSite({
+      "site/index.html": `<!-- ${tag} --><template>${tag}</template><script>// example.src = "${BEACON_SRC}";\n</script>${tag}`,
+      "site/about/index.html": `<script>const tag = document.createElement("script"); tag.src = "${BEACON_SRC}"; document.body.append(tag);</script>`
+    }), fake);
+    await made.save("rover", COUNTED());
+    const preview = (await made.preview("rover")).preview!;
+    expect(preview.refused).toEqual([]);
+    expect(preview.tag).toMatchObject({ own: true, added: 0 });
+    expect(preview.press).toBeTruthy();
+    await made.publish("rover", { build: preview.id, press: preview.press! });
+    expect(fake.wrangler.mock.calls.some(([args]) => args[0] === "deploy")).toBe(true);
+  });
+
+  it("refuses a doubled build saved by an older Preview", async () => {
+    const fake = cloud({ out: "site" });
+    const { sites: made, stateDir } = sites(plainSite({ "site/index.html": tagFor(TOKEN).repeat(2) }), fake);
+    await made.save("rover", COUNTED());
+    const preview = (await made.preview("rover")).preview!;
+    const file = join(stateDir, "web", "site-builds", "rover", preview.id, "build.json");
+    const record = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify({ ...record, refused: [], press: "older-press" }));
+    await expect(made.publish("rover", { build: preview.id, press: "older-press" })).rejects.toThrow(
+      "index.html loads Cloudflare's counting tag more than once"
+    );
+    expect(fake.wrangler).not.toHaveBeenCalled();
   });
 
   it("lets a build that counts itself leave frames uncounted, with their own strict policy, and still wants its front page counted", async () => {
