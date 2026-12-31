@@ -71,6 +71,8 @@ export function placeName(place: Place, titleOf: (slug: string) => string | unde
       return "Voice menu";
     case "activity":
       return "Activity";
+    case "sessions":
+      return "Sessions";
     case "vision":
       return place.project ? `${titleOf(place.project) ?? place.project} Vision` : "Portfolio Vision";
     case "brief":

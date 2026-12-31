@@ -341,9 +341,12 @@ export function alwaysScope(tool: string, input: Record<string, unknown>): strin
   return null;
 }
 
+/** Whether a permission card's option lets the worker go ahead. */
+export const allowsRequest = (optionId: string | null): boolean => optionId === "allow" || optionId === "always" || optionId === "standing";
+
 /** The answer a card's option gives the worker. */
 export function answerForOption(optionId: string | null, note: string | null): PermitAnswer {
-  if (optionId === "allow" || optionId === "always" || optionId === "standing") return { behavior: "allow", ...(optionId === "always" ? { always: true } : {}), by: "operator" };
+  if (allowsRequest(optionId)) return { behavior: "allow", ...(optionId === "always" ? { always: true } : {}), by: "operator" };
   if (optionId === "deny-long") return { behavior: "deny", message: "The request was too long for the operator to review on a card. Don't retry it; find a shorter way, or finish without it.", by: "operator" };
   const message = note
     ? `The operator said no: ${note}`

@@ -477,6 +477,18 @@ Activity (`#/activity`, section "In coding agents") also shows sessions the oper
 - **Coverage gaps** are listed in plain sentences: agents not watched, agents whose store this host doesn't have or can't read, sessions outside any Project, sessions not linked to work, sessions that never said their purpose. Each row offers a link to a Project and one of its current or recent tasks.
 - **No authority.** Watching, reporting and linking write only `sessions.json`. They start, claim or change no task, plan or card, and nothing reads the registry to decide what runs.
 
+## Every agent session
+
+Sessions (`#/sessions`, `#/sessions/list`, `#/sessions/map`; from Activity) shows every agent session of the last 24 hours or 7 days: workers, code reviews, each Project's conversation, and the sessions watched above (`src/loop/sessionsView.ts`; route `GET /sessions/all?hours=24|168`). The operator never manages a session, so nothing there starts, stops or hands off one. Like Activity, it looks for the sessions of agents the operator lets Arcadia watch.
+
+- **Read apart.** The app reads it on a thread of its own (`apps/web/server/sessionReads.ts`), so nothing else waits for it. With that thread lost, the screen says so.
+- **Tokens** are split into new input (cache writes included), input reread from cache, and output, from the agent's own log: Claude Code's transcript and its subagents', Codex's `turn.completed` events for a worker and its rollout's `token_count` events for a conversation. Only counts and times are taken, never words. A log with no count is unknown, never zero. Ended sessions are counted once and kept in `<stateDir>/web/session-tokens.json`; the first read of a busy week counts for a few seconds at a time and says how many are left.
+- **Ends.** A run read again long after it stopped is given the time its logs stopped; with no sign in them, the recorded end stands. An attempt with no worker (a release the loop drives, work finished another way) is no session.
+- **Conversations** are the sessions that hold one now, and those a noted handoff names. One whose log is gone is counted as missing.
+- **Pull requests done** passed their last review and were no longer open at a later sweep. Without the sweep (`ARCADIA_PR_FLOW`) none are claimed.
+- **Stuck** is a failed or blocked task whose last attempt ended at least half an hour ago with no card open for the operator, no hold and no recovery under way (a ready task isn't stuck: the loop starts it in its turn), or a pull request that needs a fix with no agent on it.
+- **Handoffs** are every time work passed to another session or the same one was picked up again, with the reason: a task's attempts (`resumedFrom`, `recovery`, `usageLimited`, `stalled`), and a Project's conversation from `<stateDir>/web/session-handoffs.jsonl` (`src/loop/sessionHandoffs.ts`). Whatever hands a conversation over appends one line there; the coordinator does when another agent or a new session answers.
+
 ## A Project's draft (Design and draft Plan)
 
 One shared draft per Project (`src/loop/drafts.ts`, `LoopApi.drafts`) holds what a conversation is keeping: attributed **choices**, **constraints**, **suggestions**, **artifacts** (a repo-relative path, an https URL, `asset:<this project>/<key>` or this Project's `prop_`/`plan_`/`task_` id, with an optional exact `refRevision`) and **steps**. It is one evolving Design; once it has a step it also shows a linked draft Plan (always `draft`). The Operator app and coding agents use the same service:
