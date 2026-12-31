@@ -158,38 +158,46 @@ describe("4. the phone keyboard, scroll and floating buttons leave the field cle
     const mention = composer.querySelector<HTMLButtonElement>('button[aria-label="Mention an agent"]')!;
     const options = () => Array.from(composer.querySelectorAll<HTMLButtonElement>(".ask-mention-choice"));
     const thread = await source.conversation("ppn");
-
-    await act(async () => mention.click());
-    expect(options()).toHaveLength(9);
-    expect(field.value).toBe("@");
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "@zzzzzz");
+    const typeDraft = (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, value);
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
+
+    await typeDraft("Can you program this?");
+    expect(composer.previousElementSibling?.textContent).toContain("Ellis · Engineer");
+    expect(options()).toHaveLength(0);
+    expect(field.value).toBe("Can you program this?");
+    await typeDraft("Can you help?");
+    field.setSelectionRange(3, 3);
+    await act(async () => mention.click());
+    expect(options()).toHaveLength(9);
+    expect(field.value).toBe("Can you help?");
+    const search = composer.querySelector<HTMLInputElement>('input[aria-label="Search by name or task"]')!;
+    expect(document.activeElement).toBe(search);
+    const find = (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, value);
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await find("zzzzzz");
     expect(composer.querySelector(".ask-mention-empty")?.textContent).toBe("No matching agents");
-    await act(async () => void field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
-    expect(field.value).toBe("@zzzzzz");
+    await act(async () => void search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+    expect(field.value).toBe("Can you help?");
     expect(await source.conversation("ppn")).toEqual(thread);
     for (const word of ["code", "coding", "program", "programming"]) {
-      await act(async () => {
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, `Can @${word} help?`);
-        field.setSelectionRange(5 + word.length, 5 + word.length);
-        field.dispatchEvent(new Event("input", { bubbles: true }));
-      });
+      await find(word);
       const ellis = options().find((option) => option.textContent === "EllisEngineer");
       expect(ellis?.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
     }
     // WebKit needs the touch pointer press to complete before it emits the click.
     expect(options()[0].dispatchEvent(new window.MouseEvent("pointerdown", { button: 0, bubbles: true, cancelable: true }))).toBe(true);
-    await act(async () => void field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
-    expect(field.value).toBe("Can @Ellis help?");
+    await act(async () => void search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+    expect(field.value).toBe("Can @Ellis you help?");
     expect(document.activeElement).toBe(field);
     expect(options()).toHaveLength(0);
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Can @Ellis help with the player?");
-      field.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    await typeDraft("Can @Ellis help with the player?");
     expect(options()).toHaveLength(0);
+    await typeDraft("Can @Iri");
+    expect(options().map((option) => option.textContent)).toEqual(["IrisDesigner"]);
     expect(await source.conversation("ppn")).toEqual(thread);
   });
 

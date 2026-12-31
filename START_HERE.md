@@ -39,10 +39,11 @@ up when you need it.
   and feedback when you have them. You can edit and search past visits and
   filter by reason. Each browser keeps its own diary. Use **Export all visits**
   to save a copy or share it.
-- **Mentioning an agent.** Tap **@** in the project message box or type `@`
-  followed by a name or the kind of work, such as `@programming` or
-  `@review code`. Each choice shows the agent’s name and specialty. Pick an
-  agent to add their name to your draft, then finish your message and send it.
+- **Mentioning an agent.** Tap **@** in the project message box and search by
+  name or task, such as “programming” or “review code”. Each choice shows the
+  agent’s name and specialty. Pick an agent to add their name to your draft.
+  If you know the name, you can also type it directly, as in `@Iris`.
+  As you write, Operator can suggest agents from names and tasks in your draft.
 - **Answering a Decision in the Operator app.** In Focus or the project room,
   check what will happen, where, who can see it, and the exact request.
   **Allow once** covers the current request. **Allow for this run** covers

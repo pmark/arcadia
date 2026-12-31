@@ -249,6 +249,7 @@ block's line number.
 | `(max-width: 700px)` | 30 | The phone. Type sizes in tokens.css, corner geometry, and 28 feature and pass blocks in app.css. |
 | `(max-width: 700px) and (prefers-reduced-motion: no-preference)` | 1 | The busy dot on the header's first place breathes (5802) |
 | `(max-width: 700px), (hover: none)` | 1 | Focus stage foot actions on a phone or touch device (2332) |
+| `(max-width: 390px)` | 1 | Keep the message field wide when the composer also shows picture and microphone controls (`260-ask-box`). |
 | `(max-width: 370px)` | 1 | The smallest phones: the header drops Back on top-level places, nav badges move onto the segment's shoulder, and the Focus "as of" date goes short (7010) |
 | `(max-width: 40rem)` | 1 | Catch me up folds to its mark beside the merge button (6754). This is a rem breakpoint, so it moves with the text size, unlike the px ones. |
 | `(max-width: 48rem)` | 1 | vision.css: the day route goes to one column and Catch me up joins the flow (144) |

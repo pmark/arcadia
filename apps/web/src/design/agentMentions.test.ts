@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentsMatching } from "./agentMentions.ts";
+import { agentsMatching, draftAgentSuggestions } from "./agentMentions.ts";
 import { SHIPPED_NAMES } from "../contract/personaNames.ts";
 
 const search = (query: string) => agentsMatching(query, (id) => SHIPPED_NAMES[id]).map(({ persona }) => persona);
@@ -34,5 +34,20 @@ describe("agent mention search", () => {
   it("uses configured names and matches them with or without accents", () => {
     const results = agentsMatching("elise", (id) => id === "ellis" ? "Élise" : SHIPPED_NAMES[id]);
     expect(results[0]).toMatchObject({ persona: "ellis", name: "Élise", label: "Engineer" });
+  });
+
+  it("keeps typed @ shortcuts for names rather than task terms", () => {
+    const nameOf = (id: keyof typeof SHIPPED_NAMES) => SHIPPED_NAMES[id];
+    expect(agentsMatching("Ir", nameOf, "name").map(({ persona }) => persona)).toEqual(["iris"]);
+    expect(agentsMatching("programming", nameOf, "name")).toEqual([]);
+  });
+
+  it("suggests names and clear tasks while the operator writes", () => {
+    const suggest = (text: string) => draftAgentSuggestions(text, (id) => SHIPPED_NAMES[id]).map(({ persona }) => persona);
+    expect(suggest("Can Iris mock up the player? Separately, program the search.")).toEqual(["iris", "ellis"]);
+    expect(suggest("Ask Mira to investigate this code.")).toEqual(["mira"]);
+    expect(suggest("Review the code and verify the result.")).toEqual(["sage", "quinn"]);
+    expect(suggest("Could you take a look at this?")).toEqual([]);
+    expect(suggest("Decode the programmatic value.")).toEqual([]);
   });
 });

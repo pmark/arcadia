@@ -462,6 +462,7 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
         </ul>
       )}
 
+      {mentions.hints}
       <form
         className="companion-composer ask-composer"
         data-dragging={dragging ? "" : undefined}
