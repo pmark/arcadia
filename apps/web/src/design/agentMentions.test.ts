@@ -11,6 +11,7 @@ describe("agent mention search", () => {
     ["program", "ellis"],
     ["programming", "ellis"],
     ["programmer", "ellis"],
+    ["write some code", "ellis"],
     ["programing", "ellis"],
     ["who should program this", "ellis"],
     ["review the code", "sage"],
@@ -47,6 +48,8 @@ describe("agent mention search", () => {
     expect(suggest("Can Iris mock up the player? Separately, program the search.")).toEqual(["iris", "ellis"]);
     expect(suggest("Ask Mira to investigate this code.")).toEqual(["mira"]);
     expect(suggest("Review the code and verify the result.")).toEqual(["sage", "quinn"]);
+    expect(suggest("Review my code, please.")).toEqual(["sage"]);
+    expect(suggest("Can you write some code?")).toEqual(["ellis"]);
     expect(suggest("Could you take a look at this?")).toEqual([]);
     expect(suggest("Decode the programmatic value.")).toEqual([]);
   });
