@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="450" viewBox="0 0 1440 450" role="img" aria-labelledby="title desc">
+  <title id="title">Experiment page at 1440 pixels</title>
+  <desc id="desc">The same Tide clock header and Open it button span the page. Rowan's change composer is on the left, with the Idea board and the open Keep or leave fold alongside it.</desc>
+  <style>
+    text { fill: #17130f; font: 17px system-ui, sans-serif; }
+    .heading { font-weight: 600; }
+    .title { font-size: 28px; font-weight: 600; }
+    .muted { fill: #5c534b; }
+    .panel { fill: #fcfbf9; stroke: #ded8d2; }
+    .field { fill: #f0edeb; stroke: #8a8178; }
+    .primary { fill: #c43f16; }
+    .inverse { fill: white; }
+  </style>
+  <rect width="1440" height="450" rx="20" fill="#fbfaf8"/>
+  <text class="muted" x="242" y="38">‹ Experiments</text>
+  <rect class="panel" x="230" y="53" width="980" height="133" rx="20"/>
+  <text class="muted" x="250" y="81">Coast Calendar</text>
+  <text class="title" x="250" y="112">Tide clock</text>
+  <rect class="primary" x="250" y="125" width="94" height="44" rx="22"/>
+  <text class="inverse" x="267" y="153">Open it</text>
+  <rect class="panel" x="230" y="210" width="520" height="185" rx="20"/>
+  <text class="heading" x="250" y="241">Tell Rowan what to change</text>
+  <rect class="field" x="250" y="257" width="480" height="60" rx="10"/>
+  <text class="muted" x="262" y="284">Make it…</text>
+  <rect class="field" x="250" y="333" width="86" height="44" rx="22"/>
+  <text x="265" y="361">Dictate</text>
+  <rect class="field" x="344" y="333" width="151" height="44" rx="22"/>
+  <text x="360" y="361">Send to Rowan</text>
+  <rect class="panel" x="774" y="210" width="436" height="48" rx="20"/>
+  <text x="794" y="240">▸ Idea board</text>
+  <rect class="panel" x="774" y="270" width="436" height="148" rx="20"/>
+  <text x="794" y="300">▾ Keep or leave</text>
+  <text class="muted" x="794" y="327">Keep it starts work in Coast Calendar.</text>
+  <text class="muted" x="794" y="349">Leave it keeps the trial here.</text>
+  <rect class="field" x="794" y="360" width="88" height="44" rx="22"/>
+  <text x="808" y="388">Keep it</text>
+  <text x="902" y="388">Leave it</text>
+</svg>
