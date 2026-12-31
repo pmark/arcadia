@@ -46,7 +46,7 @@ it("lists every session with its tokens, says unknown for one with none, and ope
     expect(upload.closest("tr")!.textContent).not.toMatch(/\b0\b/);
     await act(async () => { upload.click(); });
     expect(upload.getAttribute("aria-expanded")).toBe("true");
-    expect(div.querySelector(".sessions-detail")!.textContent).toContain("Its log has no token count.");
+    expect(div.querySelector(".sessions-detail")!.textContent).toContain("No token count was found for it.");
     const input = [...div.querySelectorAll("th")].find((th) => th.textContent === "New input")!;
     await act(async () => { input.querySelector("button")!.click(); });
     expect(input.getAttribute("aria-sort")).toBe("descending");

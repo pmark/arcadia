@@ -8,7 +8,7 @@ let reader: SessionsReader | null = null;
 function answer(ask: SessionAsk): SessionAnswer {
   try {
     reader ??= new SessionsReader({ stateDir: ask.stateDir, env: ask.env });
-    return { value: reader.read(ask.hours) };
+    return { value: reader.read(ask.hours, ask.reviewing) };
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) };
   }

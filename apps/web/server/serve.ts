@@ -350,7 +350,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     ? createHostReads({ stateDir: context.stateDir, env: context.env, inPlace: { pendingAsks: livePendingAskReader, way: wayInPlace }, log })
     : null;
   const wayStatus = hostReads?.way ?? wayInPlace;
-  const sessionReads = context ? createSessionReads({ stateDir: context.stateDir, env: context.env, log }) : null;
+  const sessionReads = context ? createSessionReads({ stateDir: context.stateDir, env: context.env, log, reviewing: () => reviews?.reviewing?.() ?? [] }) : null;
   const askCards = opts.agentAsks ? createAskCards(opts.agentAsks === true ? { read: hostReads?.pendingAsks ?? livePendingAskReader, settle: liveAskSettler } : opts.agentAsks) : null;
   // The home screen's order, the board, the cards and the portfolio each take hundreds of milliseconds of reading on a long-lived loop,
   // and seconds on a busy Mac. They are read on a thread of their own, so nothing else the app serves waits for them.

@@ -309,9 +309,9 @@ function List(ctx: Ctx) {
                 {group && (
                   <tr className="sessions-group">
                     <th scope="colgroup" colSpan={4}>{withoutCode(g.title)} <span className="t-small muted">{count(g.rows.length, "session")}</span></th>
-                    <td className="num wide-only">{timeWords(g.rows.reduce((n, r) => n + spentMs(r, from, now), 0))}</td>
-                    <td className="num wide-only">{tokenWords(g.rows.reduce((n, r) => n + (r.tokens?.input ?? 0), 0))}</td>
-                    <td className="num wide-only">{tokenWords(g.rows.reduce((n, r) => n + (r.tokens?.output ?? 0), 0))}</td>
+                    <td className="num wide-only">{g.rows.some(isTimed) && timeWords(g.rows.reduce((n, r) => n + spentMs(r, from, now), 0))}</td>
+                    <td className="num wide-only">{g.rows.some((r) => r.tokens) && tokenWords(g.rows.reduce((n, r) => n + (r.tokens?.input ?? 0), 0))}</td>
+                    <td className="num wide-only">{g.rows.some((r) => r.tokens) && tokenWords(g.rows.reduce((n, r) => n + (r.tokens?.output ?? 0), 0))}</td>
                   </tr>
                 )}
                 {shown.map((row) => <ListRow key={row.id} row={row} ctx={ctx} from={from} sort={sort.by} grouped={group === "work" && row.work?.title === row.title} open={open === row.id} toggle={() => setOpen(open === row.id ? null : row.id)} />)}
@@ -371,7 +371,7 @@ function Details({ row, ctx, from }: { row: SessionRow; ctx: Ctx; from: number }
     <div className="stack t-small sessions-facts">
       <p>{facts.join(", ")}.</p>
       {row.summary && <p>{withNames(row.summary)}</p>}
-      <p>{row.tokens ? `${tokenWords(row.tokens.input)} new input, ${tokenWords(row.tokens.cached)} reread from cache, ${tokenWords(row.tokens.output)} output tokens${row.kind === "conversation" && Date.parse(row.startedAt) < from ? " in this time" : ""}.` : view.counting && row.endedAt ? "Its tokens are being counted." : "Its log has no token count."}</p>
+      <p>{row.tokens ? `${tokenWords(row.tokens.input)} new input, ${tokenWords(row.tokens.cached)} reread from cache, ${tokenWords(row.tokens.output)} output tokens${row.kind === "conversation" && Date.parse(row.startedAt) < from ? " in this time" : ""}.` : view.counting && row.endedAt ? "Its tokens are being counted." : "No token count was found for it."}</p>
       {handoff && <p>{handoffWords(handoff)}</p>}
       {together > 1 && <p>{count(together, "session")} worked on {row.work!.title}.</p>}
       {(row.pr || (row.taskId && row.project)) && (
@@ -462,6 +462,7 @@ function Dot({ node: n, row, dim }: { node: MapNode; row?: SessionRow; dim: bool
 
 /** What the numbers leave out, folded: read once, then known. */
 function Coverage({ view }: { view: SessionsView }) {
+  const uncounted = view.sessions.filter((s) => !s.tokens).length - view.counting;
   const untracked = view.projects.length - view.tracked.length;
   return (
     <details className="panel activity-earlier">
@@ -472,6 +473,7 @@ function Coverage({ view }: { view: SessionsView }) {
       <ul className="activity-gaps t-small">
         {view.gaps.map((gap) => <li key={gap}>{gap}</li>)}
         {untracked > 0 && view.tracked.length > 0 && <li>Releases are recognized for {view.tracked.length} of {count(view.projects.length, "Project")}.</li>}
+        {uncounted > 0 && <li>{count(uncounted, "session")} left no token count, so the totals are at least what they say.</li>}
         <li>New input leaves out text reread from cache. Agent time covers workers and code reviews.</li>
       </ul>
     </details>

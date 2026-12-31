@@ -263,8 +263,9 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
   /** Notes that another session now holds the conversation, so the operator can see it happened (src/loop/sessionHandoffs.ts). */
   const noteHandoff = (slug: string, held: Held | null, agent: CoordinatorAgent, passedOver: boolean) => {
     const session = sessionsOf(agent).get(slug);
-    // A turn that failed and was never followed keeps its place; one that answered ends it.
-    const before = dropped.get(slug) ?? held;
+    const left = dropped.get(slug);
+    // The session that held the conversation when the turn began; a failed one only where none did, or where it is that one.
+    const before = held && left?.session !== held.session ? held : left ?? held;
     if (session) dropped.delete(slug);
     if (!opts.stateDir || !session || !before || before.session === session) return;
     try {
@@ -413,7 +414,8 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
       }
       if (failed) {
         const session = sessions.get(slug);
-        if (session) dropped.set(slug, { agent, session, failed: true });
+        // One that began this very turn and never answered held nothing.
+        if (session && (acted || held?.session === session)) dropped.set(slug, { agent, session, failed: true });
         sessions.delete(slug);
       }
       if (input.signal.aborted) return { final, failed, agent, hash: target.hash };

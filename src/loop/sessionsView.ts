@@ -9,21 +9,23 @@
  * counts of sessions that have ended, so a restart need not count them again.
  * What was never recorded stays absent; nothing is guessed or drawn as zero.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { DirectSessions } from "./directSessions.js";
+import { DirectSessions, SESSION_AGENTS, defaultFindPaths } from "./directSessions.js";
 import { claudeConfigDir, subagentFiles } from "./harness/claudeTranscript.js";
-import { claudeTranscriptSplit, codexEventSplit, readText, type TokenSplit } from "./harness/usage.js";
+import { CODEX_ARCHIVE_LIMIT, readCompressedRolloutTail } from "./harness/compressedRollout.js";
+import { claudeTranscriptSplit, codexEventSplit, codexRolloutSplit, readText, type TokenSplit } from "./harness/usage.js";
+import { allowsRequest } from "./permit.js";
 import { readLedger, type FlowLedger } from "./prFlow.js";
 import type { Situation } from "./recovery.js";
 import { readReleaseRecord } from "./releases.js";
-import { readConversationHandoffs, type ConversationHandoffWhy } from "./sessionHandoffs.js";
+import { readConversationHandoffs, type ConversationHandoff, type ConversationHandoffWhy } from "./sessionHandoffs.js";
 import { LoopStore, writeJsonAtomic } from "./store.js";
 import type { DecisionCard, LoopPlan, LoopProject, LoopTask, TaskAttempt } from "./types.js";
 
 export type SessionsHours = 24 | 168;
 export type SessionKind = "worker" | "review" | "conversation" | "direct";
-/** "settled": it failed and later work finished the task. "waiting": it stopped at a question for the operator. "open": nobody ended it, and nothing shows it working. */
+/** "settled": it stopped short, and the task has since been finished or set aside. "waiting": it stopped at a question for the operator. "open": nobody ended it, and nothing shows it working. */
 export type SessionRowState = "working" | "waiting" | "failed" | "changes" | "settled" | "open" | "done";
 export type HandoffWhy = ConversationHandoffWhy | Situation | "usage" | "resumed" | "answered" | "retry";
 
@@ -77,6 +79,9 @@ export interface SessionHandoff {
   taskId?: string;
 }
 
+/** A review under way; only the app that runs it knows. */
+export interface RunningReview { repo: string; number: number; headSha: string; startedAt: string }
+
 export interface SessionsView {
   asOf: string;
   hours: SessionsHours;
@@ -88,7 +93,7 @@ export interface SessionsView {
   stuck: StuckWork[];
   handoffs: SessionHandoff[];
   releases: { project: string; product: string; at: string; link: string | null }[];
-  /** Pull requests whose last review passed and that are no longer open. */
+  /** Pull requests whose last review passed and that the pull request sweep has since found closed. */
   finishedPrs: { pr: string; project: string; title: string; at: string }[];
   finishedTasks: { project: string; taskId: string; title: string; at: string }[];
   /** Permission questions workers asked, and who closed each. */
@@ -113,7 +118,7 @@ const INDEX_MS = 60_000;
 const LATE_MS = 60_000;
 
 /** Where a worker's own log is. */
-interface WorkerLog { run: string | null; session: string | null }
+interface WorkerLog { run: string | null; session: string | null; until: number }
 interface Receipt { repo: string; number: number; headSha: string; verdict: "pass" | "blocking" | "failed"; findings?: unknown[]; sessionId: string | null; startedAt: string; endedAt: string; reason?: string }
 
 const prKey = (url: string): string | null => {
@@ -143,6 +148,8 @@ export class SessionsReader {
   private readonly clock: () => Date;
   private readonly budgetMs: number;
   private readonly store: LoopStore;
+  private readonly direct: DirectSessions;
+  private known: LoopProject[] = [];
   /** An ended session's tokens; null when its log has none. */
   private counted: Map<string, TokenSplit | null>;
   private readonly running = new Map<string, { at: number; tokens: TokenSplit | null }>();
@@ -157,10 +164,11 @@ export class SessionsReader {
     this.clock = opts.clock ?? (() => new Date());
     this.budgetMs = opts.budgetMs ?? COUNT_BUDGET_MS;
     this.store = new LoopStore(opts.stateDir);
+    this.direct = new DirectSessions(this.store, () => this.known, this.clock, defaultFindPaths(this.env));
     this.counted = this.readCounted();
   }
 
-  read(hours: SessionsHours): SessionsView {
+  read(hours: SessionsHours, reviewing: RunningReview[] = []): SessionsView {
     const now = this.clock().getTime();
     const weekAgo = now - WEEK;
     const from = now - hours * HOUR;
@@ -186,23 +194,37 @@ export class SessionsReader {
     for (const project of projects) {
       const plans = new Map(project.plans.map((plan) => [plan.id, plan]));
       for (const task of project.tasks) {
-        for (const a of task.attempts) logs.set(`worker:${a.id}`, { run: a.workerId, session: a.sessionId ?? null });
+        for (const [i, a] of task.attempts.entries()) {
+          // A session picked up again within a minute: what follows is the next attempt's.
+          const next = task.attempts.slice(i + 1).find((b) => a.sessionId && b.sessionId === a.sessionId);
+          logs.set(`worker:${a.id}`, { run: a.workerId, session: a.sessionId ?? null, until: next ? Date.parse(next.startedAt) - 1_001 : Infinity });
+        }
         this.taskRows({ project, plan: plans.get(task.planId) ?? null, task, cards, names, weekAgo, now }, rows, handoffs, stuck);
       }
     }
     for (const r of receipts) rows.push(reviewRow(r, names));
-    const conversations = this.conversations(projects, from);
+    for (const r of reviewing) {
+      const pr = `${r.repo}#${r.number}`;
+      if (receipts.some((done) => done.repo === r.repo && done.number === r.number && done.headSha === r.headSha && done.endedAt >= r.startedAt)) continue;
+      rows.push({ id: `review:${pr}@${r.headSha}`, kind: "review", project: names.project(pr), title: names.title(pr), persona: "sage", startedAt: r.startedAt, endedAt: null, state: "working", pr, work: { key: `pr:${pr}`, title: names.title(pr) } });
+    }
+    const passed = readConversationHandoffs(this.webDir).filter((h) => Date.parse(h.at) >= weekAgo);
+    const conversations = this.conversations(projects, passed, from);
     rows.push(...conversations.rows);
-    if (conversations.untimed) gaps.push(`${conversations.untimed} ${conversations.untimed === 1 ? "Project's conversation has" : "Projects' conversations have"} no times on record, so ${conversations.untimed === 1 ? "it is" : "they are"} not listed.`);
-    for (const h of readConversationHandoffs(this.webDir)) {
+    if (conversations.untimed) gaps.push(`${conversations.untimed} ${conversations.untimed === 1 ? "conversation has" : "conversations have"} no log here, so ${conversations.untimed === 1 ? "it is" : "they are"} not listed.`);
+    for (const h of passed) {
       const project = projects.find((p) => p.slug === h.project);
-      if (!project || Date.parse(h.at) < weekAgo) continue;
+      if (!project) continue;
       const to = rows.find((row) => row.id === `conversation:${h.to.session}`);
       if (to) to.from = `conversation:${h.from.session}`;
       handoffs.push({ key: `conversation:${h.to.session}:${h.at}`, at: h.at, project: h.project, title: `Conversation in ${project.title}`, why: h.why, from: `conversation:${h.from.session}`, to: `conversation:${h.to.session}`, agents: [h.from.agent, h.to.agent], fresh: true });
     }
     const known = new Set([...[...logs.values()].flatMap((log) => log.session ?? []), ...rows.map((row) => row.id.slice(row.id.indexOf(":") + 1))]);
-    const direct = new DirectSessions(this.store, () => projects, this.clock).view();
+    this.known = projects;
+    // Looks again only for agents the operator lets Arcadia watch, as Activity does.
+    const watched = this.direct.read().watch;
+    if (SESSION_AGENTS.some((agent) => watched[agent] === "on")) this.direct.refresh({ maxAgeMs: 15_000 });
+    const direct = this.direct.view(undefined, hours);
     for (const s of direct.sessions) {
       if (known.has(s.sessionId)) continue;
       const project = projects.find((p) => p.slug === s.project);
@@ -236,12 +258,12 @@ export class SessionsReader {
       releases: readReleaseRecord(this.stateDir)
         .flatMap((r) => (r.kind === "release" && r.firstUsableAt && Date.parse(r.firstUsableAt) >= from ? [{ project: r.project, product: r.product, at: r.firstUsableAt, link: r.link ?? null }] : []))
         .sort((a, b) => b.at.localeCompare(a.at)),
-      finishedPrs: [...last].filter(([key, r]) => r.verdict === "pass" && !flow.prs[key] && Date.parse(r.endedAt) >= from)
+      finishedPrs: [...last].filter(([key, r]) => r.verdict === "pass" && !flow.prs[key] && !!flow.sweptAt && flow.sweptAt > r.endedAt && names.project(key) !== "" && Date.parse(r.endedAt) >= from)
         .map(([key, r]) => ({ pr: key, project: names.project(key), title: names.title(key), at: r.endedAt })).sort((a, b) => b.at.localeCompare(a.at)),
       finishedTasks: projects.flatMap((p) => p.tasks.flatMap((t) => (t.status === "done" && t.mergedAt && Date.parse(t.mergedAt) >= from && !fixedPr(t) ? [{ project: p.slug, taskId: t.id, title: t.title, at: t.mergedAt }] : [])))
         .sort((a, b) => b.at.localeCompare(a.at)),
       permits: cards.filter((c) => c.questionKey.startsWith("permit:") && Date.parse(c.createdAt) >= from).map((c) => ({
-        project: c.project, at: c.createdAt, by: c.answer?.by ?? null, allowed: c.answer?.optionId === "allow",
+        project: c.project, at: c.createdAt, by: c.answer?.by ?? null, allowed: !!c.answer && allowsRequest(c.answer.optionId),
         what: /wants to (?:use|run) (?:a shell command \()?([\w.-]+)/.exec(c.title)?.[1] ?? null
       })),
       counting,
@@ -259,7 +281,7 @@ export class SessionsReader {
     const askedOperator = ctx.cards.some((c) => c.project === project.slug && c.taskId === task.id && !c.answer && (c.options.length > 0 || c.kind === "fix-it"));
     for (const [i, a] of attempts.entries()) {
       const facts = this.run(a);
-      const stopped = a.endedAt && facts.stopped && Date.parse(a.endedAt) - facts.stopped > REREAD_MS && facts.stopped > Date.parse(a.startedAt) ? new Date(facts.stopped).toISOString() : a.endedAt;
+      const stopped = this.endOf(a, facts);
       const isLast = i === attempts.length - 1;
       const state: SessionRowState = !stopped ? "working"
         : a.outcome === "done" ? "done"
@@ -267,12 +289,14 @@ export class SessionsReader {
         : isLast && askedOperator ? "waiting"
         : "failed";
       const id = `worker:${a.id}`;
-      const before = attempts[i - 1];
+      const before = attempts.slice(0, i).filter((b) => b.workerId !== null).at(-1);
       const pr = fixed ?? a.links.map(prKey).find((key) => key !== null) ?? undefined;
-      if (isLast && open && state === "failed" && !task.onHold && !a.recovering && now - Date.parse(stopped!) >= STUCK_AFTER_MS) {
+      // A ready task isn't stuck: the loop starts it in its turn.
+      if (isLast && (task.status === "failed" || task.status === "needs-you") && !task.withdrawn && state === "failed" && !task.onHold && !a.recovering && now - Date.parse(stopped!) >= STUCK_AFTER_MS) {
         stuck.push({ key: id, project: project.slug, title: task.title, since: stopped!, why: clip(a.summary, 160) ?? "It stopped and left no word on why.", taskId: task.id, ...(pr ? { pr } : {}) });
       }
-      if (stopped && Date.parse(stopped) < weekAgo) continue;
+      // No worker ran: a release the loop drove itself, a start that never happened, or work finished another way.
+      if (a.workerId === null || (stopped && Date.parse(stopped) < weekAgo)) continue;
       const shared = pr ? { key: `pr:${pr}`, title: names.title(pr) } : plan && plan.source?.kind !== "board" && plan.source?.kind !== "pr-flow" ? { key: `plan:${project.slug}/${plan.id}`, title: plan.title } : null;
       const agent = AGENT_NAMES[facts.harness ?? ""] ?? facts.harness ?? undefined;
       const summary = clip(a.summary);
@@ -287,6 +311,27 @@ export class SessionsReader {
         agents: [AGENT_NAMES[beforeAgent ?? ""] ?? beforeAgent, agent ?? null], fresh: !a.resumedFrom, taskId: task.id
       });
     }
+  }
+
+  /**
+   * When an attempt really ended. One read again long after it stopped was given that later time; its logs know
+   * better. Claude Code writes its run log only with its last answer, so its transcript counts too, and with
+   * neither the recorded end stands.
+   */
+  private endOf(a: TaskAttempt, facts: { harness: string | null; stopped: number | null }): string | null {
+    if (!a.endedAt) return null;
+    const end = Date.parse(a.endedAt);
+    if (facts.stopped !== null && end - facts.stopped <= REREAD_MS) return a.endedAt;
+    let last = facts.stopped ?? 0;
+    const transcript = a.sessionId ? this.transcript(a.sessionId) : null;
+    if (transcript) {
+      try {
+        last = Math.max(last, statSync(transcript).mtimeMs);
+      } catch {
+        // Gone meanwhile.
+      }
+    }
+    return last > Date.parse(a.startedAt) && end - last > REREAD_MS ? new Date(last).toISOString() : a.endedAt;
   }
 
   /** The agent a run used and when its log stopped; an ended run's never change. */
@@ -305,7 +350,9 @@ export class SessionsReader {
       // Gone: the agent stays unknown.
     }
     try {
-      stopped = statSync(path.join(dir, "out.log")).mtimeMs;
+      const log = statSync(path.join(dir, "out.log"));
+      // An empty log was only ever opened: it says nothing about the end.
+      if (log.size > 0) stopped = log.mtimeMs;
     } catch {
       // No log: the recorded end stands.
     }
@@ -325,10 +372,9 @@ export class SessionsReader {
     }).sort((a, b) => a.endedAt.localeCompare(b.endedAt));
   }
 
-  /** The session each Project's conversation is in now, by the app's own record, timed by its log. */
-  private conversations(projects: LoopProject[], from: number): { rows: SessionRow[]; untimed: number } {
-    const rows: SessionRow[] = [];
-    let untimed = 0;
+  /** The sessions that hold or held a Project's conversation, by the app's own records, timed by their logs. */
+  private conversations(projects: LoopProject[], passed: ConversationHandoff[], from: number): { rows: SessionRow[]; untimed: number } {
+    const found = new Map<string, { project: string; agent: string; now: boolean }>();
     for (const [file, agent] of [["coordinator-sessions.json", "claude"], ["coordinator-sessions.agent-sdk.json", "claude"], ["coordinator-sessions.codex.json", "codex"]] as const) {
       let held: Record<string, unknown>;
       try {
@@ -336,18 +382,20 @@ export class SessionsReader {
       } catch {
         continue;
       }
-      for (const project of projects) {
-        const value = held[project.slug];
-        const session = typeof value === "string" ? value : (value as { session?: unknown } | undefined)?.session;
-        if (typeof session !== "string" || rows.some((row) => row.id === `conversation:${session}`)) continue;
-        const times = agent === "claude" ? this.logTimes(session) : null;
-        if (!times?.first || !times.last) {
-          untimed += 1;
-          continue;
-        }
-        if (Date.parse(times.last) < from) continue;
-        rows.push({ id: `conversation:${session}`, kind: "conversation", project: project.slug, title: `Conversation in ${project.title}`, agent: AGENT_NAMES[agent], startedAt: times.first, endedAt: times.last, state: "open" });
+      for (const [project, value] of Object.entries(held)) {
+        const session = typeof value === "string" ? value : (value as { session?: unknown } | null)?.session;
+        if (typeof session === "string") found.set(session, { project, agent: AGENT_NAMES[agent], now: true });
       }
+    }
+    for (const h of passed) for (const side of [h.from, h.to]) if (!found.has(side.session)) found.set(side.session, { project: h.project, agent: side.agent, now: false });
+    const rows: SessionRow[] = [];
+    let untimed = 0;
+    for (const [session, { project: slug, agent, now }] of found) {
+      const project = projects.find((p) => p.slug === slug);
+      if (!project) continue;
+      const times = this.logTimes(session);
+      if (!times?.first || !times.last) untimed += 1;
+      else if (Date.parse(times.last) >= from) rows.push({ id: `conversation:${session}`, kind: "conversation", project: slug, title: `Conversation in ${project.title}`, agent, startedAt: times.first, endedAt: times.last, state: now ? "open" : "done" });
     }
     return { rows, untimed };
   }
@@ -359,7 +407,7 @@ export class SessionsReader {
       const size = statSync(file).size;
       const known = this.times.get(file);
       if (known?.size === size) return known;
-      const stamps = [...readText(file).matchAll(/"timestamp":"(\d{4}-\d\d-\d\dT[\d:.]+Z)"/g)];
+      const stamps = [...logText(file).matchAll(/"timestamp":"(\d{4}-\d\d-\d\dT[\d:.]+Z)"/g)];
       const times = { size, first: stamps[0]?.[1] ?? null, last: stamps.at(-1)?.[1] ?? null };
       this.times.set(file, times);
       return times;
@@ -368,18 +416,21 @@ export class SessionsReader {
     }
   }
 
-  /** Where Claude Code keeps a session's log. One listing serves every session: a look per session means a check in thousands of folders each time. */
+  /** Where an agent keeps a session's log. One listing serves every session: a look per session means a check in thousands of folders each time. */
   private transcript(session: string): string | null {
     const now = this.clock().getTime();
     if (!this.index || Math.abs(now - this.index.at) > INDEX_MS) {
       const files = new Map<string, string>();
-      const root = path.join(claudeConfigDir(this.env), "projects");
-      for (const folder of existsSync(root) ? readdirSync(root, { withFileTypes: true }) : []) {
-        if (!folder.isDirectory()) continue;
-        try {
-          for (const name of readdirSync(path.join(root, folder.name))) if (name.endsWith(".jsonl")) files.set(name.slice(0, -6), path.join(root, folder.name, name));
-        } catch {
-          // Gone meanwhile.
+      for (const folder of folders(path.join(claudeConfigDir(this.env), "projects"))) {
+        for (const name of names(folder)) if (name.endsWith(".jsonl")) files.set(name.slice(0, -6), path.join(folder, name));
+      }
+      // <CODEX_HOME>/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl, later compressed; the last 60 days that have any.
+      const codex = defaultFindPaths(this.env).codexSessions;
+      const days = folders(codex).flatMap((y) => folders(y)).flatMap((m) => folders(m)).sort().slice(-60);
+      for (const day of days) {
+        for (const name of names(day)) {
+          const id = /^rollout-.+-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl(?:\.zst)?$/i.exec(name)?.[1];
+          if (id) files.set(id, path.join(day, name));
         }
       }
       this.index = { at: now, files };
@@ -393,7 +444,7 @@ export class SessionsReader {
     let left = 0;
     let added = false;
     for (const row of shown) {
-      const live = row.endedAt === null || row.state === "open";
+      const live = row.endedAt === null || row.kind === "conversation" || row.kind === "direct";
       // A conversation runs for days, so only what it used in the chosen time counts.
       const key = live ? `${row.id}|${row.kind === "worker" ? "" : from > now - WEEK ? "day" : "week"}` : `${row.id}|${row.endedAt}`;
       const known = live ? this.running.get(key) : undefined;
@@ -406,7 +457,7 @@ export class SessionsReader {
             continue;
           }
         } else {
-          tokens = this.tokensOf(row, logs.get(row.id) ?? null, live && row.kind !== "worker" ? from : Date.parse(row.startedAt) - 1_000, live ? Infinity : Date.parse(row.endedAt!) + LATE_MS);
+          tokens = this.tokensOf(row, logs.get(row.id) ?? null, live && row.kind !== "worker" ? from : Date.parse(row.startedAt) - 1_000, live ? Infinity : Math.min(Date.parse(row.endedAt!) + LATE_MS, logs.get(row.id)?.until ?? Infinity));
           if (live) this.running.set(key, { at: now, tokens });
           // A log that isn't there yet may still come; one that ended an hour ago won't.
           else if (tokens || now - Date.parse(row.endedAt!) > HOUR) {
@@ -422,11 +473,12 @@ export class SessionsReader {
   }
 
   private tokensOf(row: SessionRow, worker: WorkerLog | null, since: number, until: number): TokenSplit | null {
-    if (row.agent === AGENT_NAMES.codex) return row.kind === "worker" && worker?.run && /^[A-Za-z0-9_-]+$/.test(worker.run) ? codexEventSplit(readText(path.join(this.stateDir, "runs", worker.run, "out.log"))) : null;
-    if (row.agent !== AGENT_NAMES.claude) return null;
+    if (row.kind === "worker" && row.agent === AGENT_NAMES.codex) return worker?.run && /^[A-Za-z0-9_-]+$/.test(worker.run) ? codexEventSplit(readText(path.join(this.stateDir, "runs", worker.run, "out.log"))) : null;
     const session = row.kind === "worker" ? worker?.session : row.id.slice(row.id.indexOf(":") + 1);
     const file = session ? this.transcript(session) : null;
-    return file && session ? claudeTranscriptSplit([file, ...subagentFiles(session, file).filter((f) => f.endsWith(".jsonl"))].map(readText), since, until) : null;
+    if (!file || !session) return null;
+    if (row.agent === AGENT_NAMES.codex) return codexRolloutSplit(logText(file), since, until);
+    return claudeTranscriptSplit([file, ...subagentFiles(session, file).filter((f) => f.endsWith(".jsonl"))].map(readText), since, until);
   }
 
   private get countedFile(): string {
@@ -450,6 +502,32 @@ export class SessionsReader {
     } catch {
       // Not saved: the next start counts them again.
     }
+  }
+}
+
+function names(folder: string): string[] {
+  try {
+    return readdirSync(folder);
+  } catch {
+    return [];
+  }
+}
+
+function folders(folder: string): string[] {
+  try {
+    return readdirSync(folder, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? [path.join(folder, entry.name)] : []));
+  } catch {
+    return [];
+  }
+}
+
+/** A log's text, a compressed one's too; "" when it can't be read. */
+function logText(file: string): string {
+  if (!file.endsWith(".zst")) return readText(file);
+  try {
+    return readCompressedRolloutTail(file, CODEX_ARCHIVE_LIMIT).buffer.toString("utf8");
+  } catch {
+    return "";
   }
 }
 

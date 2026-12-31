@@ -5,11 +5,11 @@
  * good the screen says so rather than read them in the app's own thread.
  */
 import type { Worker } from "node:worker_threads";
-import type { SessionsHours, SessionsView } from "../../../src/loop/sessionsView.ts";
+import type { RunningReview, SessionsHours, SessionsView } from "../../../src/loop/sessionsView.ts";
 import { shareNext } from "./readThread.ts";
 import { createWorkerLine, spawnReader } from "./workerLine.ts";
 
-export interface SessionAsk { stateDir: string; env: NodeJS.ProcessEnv; hours: SessionsHours }
+export interface SessionAsk { stateDir: string; env: NodeJS.ProcessEnv; hours: SessionsHours; reviewing: RunningReview[] }
 export type SessionAnswer = { value: SessionsView } | { error: string };
 
 export interface SessionReads {
@@ -23,14 +23,14 @@ const FRESH_MS = 15_000;
 /** An unchanged view still moves its period on this often. */
 const SAME_MS = 10 * 60_000;
 
-export function createSessionReads({ stateDir, env, log, start = () => spawnReader("./sessionWorker.ts") }: { stateDir: string; env: NodeJS.ProcessEnv; log: (line: string) => void; start?: () => Worker }): SessionReads {
+export function createSessionReads({ stateDir, env, log, reviewing = () => [], start = () => spawnReader("./sessionWorker.ts") }: { stateDir: string; /** The app alone knows which reviews run. */ reviewing?: () => RunningReview[]; env: NodeJS.ProcessEnv; log: (line: string) => void; start?: () => Worker }): SessionReads {
   const line = createWorkerLine<SessionAsk, SessionAnswer>({ name: "sessions reading thread", start, stuckMs: STUCK_MS, log });
   let last: Promise<unknown> = Promise.resolve();
   const reader = (hours: SessionsHours) => {
     let kept: { at: number; body: string; view: SessionsView } | null = null;
     const next = shareNext(() => {
       const turn = last.then(async () => {
-        const got = await line.ask(() => ({ stateDir, env: { ...env }, hours }));
+        const got = await line.ask(() => ({ stateDir, env: { ...env }, hours, reviewing: reviewing() }));
         if ("error" in got) throw new Error(got.error);
         // Nothing new: the same view goes out again, so a page that has it is sent, and redraws, nothing.
         const body = JSON.stringify({ ...got.value, asOf: null });

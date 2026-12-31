@@ -155,6 +155,20 @@ describe("Rowan's agent fallback", () => {
     ]);
   });
 
+  it("notes no handoff when an agent back from its rest fails again and the one that held the conversation answers", async () => {
+    const clock = { now: new Date("2026-12-30T18:00:00Z") };
+    const out: Step = () => [{ kind: "session", id: `c-${claude.turns.length}` }, { kind: "error", message: CLAUDE_OUT, unavailable: "usage" }];
+    const claude = agent("claude", "Claude Code", [answer("One.", "c-1"), out]);
+    const codex = agent("codex", "Codex", [answer("Two.", "x-1")]);
+    const s = setup(["claude", "codex"], [claude.agent, codex.agent], clock);
+    for (const text of ["1", "2", "3"]) {
+      await s.chat.ask!(SLUG, text);
+      clock.now = new Date(clock.now.getTime() + 3 * 3_600_000);
+    }
+    expect(claude.turns).toHaveLength(3);
+    expect(readConversationHandoffs(s.stateDir).map((h) => [h.from.session, h.to.session])).toEqual([["c-1", "x-1"]]);
+  });
+
   it("the other way: Codex chosen first and signed out, Claude Code answers and says so", async () => {
     const clock = { now: new Date("2026-12-30T18:00:00Z") };
     const codex = agent("codex", "Codex", [fails("Not logged in. Run codex login.", "signed-out"), answer("Codex again.", "x-2")]);

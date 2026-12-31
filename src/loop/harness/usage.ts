@@ -81,6 +81,35 @@ export function codexEventSplit(text: string): TokenSplit | null {
   return turns.length ? sum(turns) : null;
 }
 
+/**
+ * A Codex conversation's rollout: each token_count event carries the running
+ * total so far, so what a stretch of time used is the sum of the steps in it.
+ */
+export function codexRolloutSplit(text: string, sinceMs: number, untilMs = Infinity): TokenSplit | null {
+  const steps: TokenSplit[] = [];
+  let before = { input: 0, cached: 0, output: 0 };
+  for (const line of text.split("\n")) {
+    if (!line.includes('"token_count"')) continue;
+    let entry: { type?: unknown; timestamp?: unknown; payload?: { type?: unknown; info?: { total_token_usage?: Record<string, unknown> } | null } };
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const usage = entry.payload?.info?.total_token_usage;
+    if (entry.type !== "event_msg" || entry.payload?.type !== "token_count" || !usage) continue;
+    const cached = Math.min(num(usage.cached_input_tokens), num(usage.input_tokens));
+    const total = { input: num(usage.input_tokens) - cached, cached, output: num(usage.output_tokens) };
+    // A total that went down began again.
+    const from = total.input + total.cached >= before.input + before.cached && total.output >= before.output ? before : { input: 0, cached: 0, output: 0 };
+    before = total;
+    const at = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
+    if (!Number.isFinite(at) || at < sinceMs || at > untilMs) continue;
+    steps.push({ input: Math.max(0, total.input - from.input), cached: Math.max(0, total.cached - from.cached), output: total.output - from.output });
+  }
+  return steps.length ? sum(steps) : null;
+}
+
 export const codexEventUsage = (text: string): AttemptUsage | null => total(codexEventSplit(text));
 
 /** A file's text, or "" when it can't be read. */

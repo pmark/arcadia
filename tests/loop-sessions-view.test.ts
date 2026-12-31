@@ -26,6 +26,7 @@ const run = (id: string, harness: string, log: string, stoppedHoursAgo: number) 
   json(path.join(state, "runs", id, "meta.json"), { harness });
   const file = path.join(state, "runs", id, "out.log");
   writeFileSync(file, log);
+  // An empty log is one that was only ever opened.
   utimesSync(file, new Date(ago(stoppedHoursAgo)), new Date(ago(stoppedHoursAgo)));
 };
 const attempt = (id: string, over: Record<string, unknown>) => ({ id, persona: "ellis", workerId: `wrk_${id}`, startedAt: ago(3), endedAt: ago(2), outcome: "done", summary: "Did it.", links: [], sessionId: null, ...over });
@@ -74,8 +75,8 @@ it("remembers counts across a restart, and says how many are left when time runs
 });
 
 it("ends a run when its log stopped, not when it was read again days later", () => {
-  run("wrk_late", "codex", "", 50);
-  run("wrk_in", "codex", "", 5);
+  run("wrk_late", "codex", "x", 50);
+  run("wrk_in", "codex", "x", 5);
   project([task("t1", [attempt("late", { startedAt: ago(51), endedAt: ago(1) })]), task("t2", [attempt("in", { startedAt: ago(6), endedAt: ago(1) })])]);
   const rows = reader().read(24).sessions;
   expect(rows.map((r) => [r.id, r.endedAt])).toEqual([["worker:in", ago(5)]]);
@@ -103,6 +104,7 @@ it("calls work stuck only when nothing will pick it up", () => {
     task("asked", [failed("2")], { status: "needs-you" }),
     task("held", [failed("3")], { status: "failed", onHold: { at: ago(1), choice: "leave" } }),
     task("retrying", [failed("4", { recovering: true })], { status: "failed" }),
+    task("queued", [failed("7")], { status: "ready" }),
     task("just", [failed("5", { endedAt: ago(0.1) })], { status: "failed" }),
     task("old", [failed("6", { startedAt: ago(300), endedAt: ago(299) })], { status: "failed" })
   ]);
@@ -118,9 +120,12 @@ it("counts a pull request as finished when its last review passed and it is no l
   const review = (number: number, verdict: string, hours: number) => `${JSON.stringify({ repo: "me/a", number, headSha: "h", verdict, findings: [{}], sessionId: null, startedAt: ago(hours + 0.1), endedAt: ago(hours) })}\n`;
   mkdirSync(path.join(state, "web"));
   appendFileSync(path.join(state, "web/reviews.jsonl"), `${review(1, "blocking", 5)}${review(1, "pass", 4)}${review(2, "pass", 4)}${review(2, "blocking", 3)}${review(3, "pass", 2)}not json\n`);
-  json(path.join(state, "pr-flow.json"), { prs: { "me/a#3": { stage: "ready", headSha: "h", since: ago(1) } }, landed: [{ repo: "me/a", number: 1, title: "Add it", project: "a", at: ago(3) }] });
+  json(path.join(state, "pr-flow.json"), { prs: { "me/a#3": { stage: "ready", headSha: "h", since: ago(1) } }, sweptAt: ago(0.1), landed: [{ repo: "me/a", number: 1, title: "Add it", project: "a", at: ago(3) }] });
   const view = reader().read(24);
   expect(view.finishedPrs).toEqual([{ pr: "me/a#1", project: "a", title: "Add it", at: ago(4) }]);
+  // Without a sweep since, nobody knows it closed.
+  json(path.join(state, "pr-flow.json"), { prs: {}, sweptAt: ago(10) });
+  expect(reader().read(24).finishedPrs).toEqual([]);
   expect(view.sessions.find((s) => s.pr === "me/a#2" && s.state === "changes")).toMatchObject({ project: "a", title: "Pull request #2", summary: "1 finding" });
 });
 
@@ -128,9 +133,57 @@ it("lists each Project's conversation, with only what it used in the chosen time
   project([]);
   transcript(uuid(5), [said("old", ago(70), { input_tokens: 100, output_tokens: 1 }), said("new", ago(1), { input_tokens: 7, output_tokens: 2 })]);
   json(path.join(state, "web/coordinator-sessions.agent-sdk.json"), { a: { session: uuid(5) } });
-  json(path.join(state, "web/coordinator-sessions.codex.json"), { a: { session: "codex-one" } });
+  json(path.join(state, "web/coordinator-sessions.codex.json"), { a: { session: uuid(8) } });
   const r = reader();
   expect(r.read(24).sessions).toMatchObject([{ kind: "conversation", state: "open", startedAt: ago(70), endedAt: ago(1), tokens: { input: 7, output: 2 } }]);
   expect(r.read(168).sessions[0].tokens).toMatchObject({ input: 107, output: 3 });
-  expect(r.read(24).gaps[0]).toContain("1 Project's conversation has no times on record");
+  expect(r.read(24).gaps[0]).toContain("1 conversation has no log here");
+});
+
+it("keeps the end of a worker that was stopped before it wrote anything", () => {
+  // Claude Code writes its run log only with its last answer, so a stopped run's log is as old as its start.
+  run("wrk_k", "claude", "", 8);
+  transcript(uuid(1), [said("m", ago(5), { input_tokens: 9, output_tokens: 1 })]);
+  utimesSync(path.join(dir, `claude/projects/somewhere/${uuid(1)}.jsonl`), new Date(ago(2.2)), new Date(ago(2.2)));
+  project([task("t1", [attempt("k", { sessionId: uuid(1), startedAt: ago(8), outcome: "failed", stalled: true })])]);
+  expect(reader().read(24).sessions[0]).toMatchObject({ endedAt: ago(2), tokens: { input: 9, output: 1 } });
+});
+
+it("counts only what a worker did, not a release the loop drove or work finished another way", () => {
+  project([
+    task("t1", [attempt("h", { workerId: null, endedAt: null, outcome: null, hostDeploy: { phase: "waiting" } })], { status: "running" }),
+    task("t2", [attempt("1", { outcome: "failed", startedAt: ago(5), endedAt: ago(4) }), attempt("m", { workerId: null })])
+  ]);
+  const view = reader().read(24);
+  expect(view.sessions.map((s) => [s.id, s.state])).toEqual([["worker:1", "settled"]]);
+  expect(view.handoffs).toEqual([]);
+});
+
+it("shows every session that held a conversation, on either agent, and a review under way", () => {
+  project([]);
+  transcript(uuid(5), [said("m", ago(6), { input_tokens: 7, output_tokens: 2 })]);
+  const day = path.join(dir, "codex/sessions/2026/12/31");
+  mkdirSync(day, { recursive: true });
+  const total = (at: string, input: number, cached: number, output: number) => JSON.stringify({ timestamp: at, type: "event_msg", payload: { type: "token_count", info: { total_token_usage: { input_tokens: input, cached_input_tokens: cached, output_tokens: output } } } });
+  writeFileSync(path.join(day, `rollout-2026-12-31T08-00-00-${uuid(8)}.jsonl`), [total(ago(30), 100, 0, 10), total(ago(3), 150, 40, 12), total(ago(2), 150, 40, 12), total(ago(1), 260, 100, 20)].join("\n"));
+  env.CODEX_HOME = path.join(dir, "codex");
+  json(path.join(state, "web/coordinator-sessions.codex.json"), { a: { session: uuid(8) } });
+  appendConversationHandoff(path.join(state, "web"), { at: ago(4), project: "a", from: { agent: "Claude Code", session: uuid(5) }, to: { agent: "Codex", session: uuid(8) }, why: "unavailable" });
+  const view = reader().read(24, [{ repo: "me/a", number: 4, headSha: "h", startedAt: ago(0.1) }]);
+  expect(view.sessions.map((s) => [s.kind, s.agent, s.state, s.tokens])).toEqual([
+    ["review", undefined, "working", undefined],
+    ["conversation", "Codex", "open", { input: 60, cached: 100, output: 10 }],
+    ["conversation", "Claude Code", "done", { input: 7, cached: 0, output: 2 }]
+  ]);
+});
+
+it("lists watched sessions for the whole period, and counts every kind of yes as one", () => {
+  project([]);
+  json(path.join(state, "sessions.json"), { schema: "arcadia-direct-sessions-v1", watch: {}, sessions: [{ key: "claude:w", agent: "claude", sessionId: "w", registeredBy: "reported", folder: null, branch: null, project: "a", taskId: null, planId: null, linkedBy: null, purpose: "Look around", role: null, phase: null, result: null, startedAt: ago(50), lastEvidenceAt: ago(48), lastEvidence: "Reported", endedAt: ago(48) }] });
+  const permit = (id: string, optionId: string) => ({ id, project: "a", taskId: null, kind: "needs-you", questionKey: `permit:${id}`, title: "Ellis wants to run git", body: "", links: [], options: [], recommended: null, createdAt: ago(1), batchId: null, answer: { optionId, note: null, answeredAt: ago(1), by: "operator" } });
+  json(path.join(state, "cards.json"), { schema: 1, batches: [], cards: ["allow", "always", "standing", "deny"].map((o) => permit(o, o)) });
+  expect(reader().read(24).sessions).toEqual([]);
+  const week = reader().read(168);
+  expect(week.sessions).toMatchObject([{ kind: "direct", title: "Look around", state: "done" }]);
+  expect(week.permits.map((p) => p.allowed)).toEqual([true, true, true, false]);
 });
