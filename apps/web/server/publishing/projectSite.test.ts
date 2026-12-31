@@ -497,15 +497,32 @@ describe("counting a new site from its first Publish", () => {
     expect(preview.press).toBeTruthy();
   });
 
+  it("allows Preview and Publish with duplicate tags in skipped folders", async () => {
+    const doubled = tagFor(TOKEN).repeat(2);
+    const fake = cloud({ out: "site" });
+    const { sites: made } = sites(plainSite({
+      "site/games/index.html": doubled,
+      "site/embed/rover/index.html": doubled
+    }), fake);
+    await made.save("rover", COUNTED({ skip: ["games", "embed/rover"] }));
+
+    const preview = (await made.preview("rover")).preview!;
+    expect(preview.refused).toEqual([]);
+    expect(preview.tag).toEqual({ added: 2, own: false, skip: ["games", "embed/rover"] });
+    expect(preview.press).toBeTruthy();
+    await made.publish("rover", { build: preview.id, press: preview.press! });
+    expect(fake.wrangler.mock.calls.some(([args]) => args[0] === "deploy")).toBe(true);
+  });
+
   it.each([
     { second: `<script src=//static.cloudflareinsights.com/beacon.min.js/v123></script>`, from: "the Cloudflare script tag" },
-    { second: '<script src="../analytics.js?v=2" defer></script>', from: "the Cloudflare script tag and analytics.js" }
+    { second: '<script src="../games/analytics.js?v=2" defer></script>', from: "the Cloudflare script tag and games/analytics.js" }
   ])("names a doubled page at Preview and refuses Publish before Wrangler ($from)", async ({ second, from }) => {
     const fake = cloud({ out: "site" });
     const { sites: made } = sites(plainSite({
       "site/index.html": tagFor(TOKEN),
       "site/about/index.html": tagFor(TOKEN) + second,
-      "site/analytics.js": `const beaconURL = "${BEACON_SRC}"; const tag = document.createElement("script"); tag.src = beaconURL; document.body.append(tag);`
+      "site/games/analytics.js": `const beaconURL = "${BEACON_SRC}"; const tag = document.createElement("script"); tag.src = beaconURL; document.body.append(tag);`
     }), fake);
     await made.save("rover", COUNTED());
     const preview = (await made.preview("rover")).preview!;

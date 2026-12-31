@@ -129,10 +129,10 @@ export function beaconReferences(html: string, page: URL): { direct: string[]; s
 
 const fileUrlPath = (file: string) => "/" + file.split("/").map(encodeURIComponent).join("/");
 
-function builtBeaconLoads(outDir: string, files: string[], address: string): Map<string, string[]> {
+function builtBeaconLoads(outDir: string, files: string[], pages: string[], address: string): Map<string, string[]> {
   const byUrl = new Map(files.map((file) => [fileUrlPath(file), file]));
   const scripts = new Map<string, boolean>();
-  return new Map(files.filter(isPage).map((page) => {
+  return new Map(pages.map((page) => {
     const url = new URL(fileUrlPath(page), address);
     const { direct, scripts: refs } = beaconReferences(readFileSync(path.join(outDir, page), "utf8"), url);
     const loaders = refs.flatMap((src) => {
@@ -277,8 +277,8 @@ function countingRefusals(outDir: string, files: string[], choice: CountingChoic
 
 /** Inspect the site's own build before adding a tag, then apply the existing counting checks. */
 export function prepareCounting(outDir: string, files: string[], choice: CountingChoice | null, details: SiteCountDetails, address: string) {
-  const loads = builtBeaconLoads(outDir, files, address);
   const pages = countedPages(files, details.skip);
+  const loads = builtBeaconLoads(outDir, files, pages, address);
   const tagged = pages.filter((page) => loads.get(page)?.length);
   const tag = choice?.choice === "counted" ? { ...addTag(outDir, pages, details, tagged.length), skip: details.skip ?? [] } : null;
   return { tag, refused: [...duplicateTagMessages(loads), ...countingRefusals(outDir, files, choice, details, pages, tag?.added ? pages : tagged, tag?.own)] };
@@ -293,8 +293,8 @@ function duplicateTagMessages(loads: Map<string, string[]>): string[] {
 }
 
 /** Saved previews may predate the duplicate check. Inspect their verified files before sending them. */
-export function builtDuplicateTags(outDir: string, files: string[], address: string): string[] {
-  return duplicateTagMessages(builtBeaconLoads(outDir, files, address));
+export function builtDuplicateTags(outDir: string, files: string[], address: string, skip?: string[]): string[] {
+  return duplicateTagMessages(builtBeaconLoads(outDir, files, countedPages(files, skip), address));
 }
 
 // The daily report's config.

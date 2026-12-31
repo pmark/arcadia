@@ -407,7 +407,7 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
     if (digestOf(outDir, record.files, record.ownConfig ? join(copy, record.ownConfig) : null) !== record.digest || siteFiles(outDir, settings).join("\n") !== record.files.join("\n")) {
       throw fail("The saved preview changed on this host; open a fresh preview before publishing.");
     }
-    const duplicates = builtDuplicateTags(outDir, record.files, settings.address);
+    const duplicates = builtDuplicateTags(outDir, record.files, settings.address, settings.counting?.skip);
     if (duplicates.length) throw fail(`Publish is refused: ${duplicates.join("; ")}. Fix it and preview again.`);
     const address = siteAddress(settings.address);
     const live = readSitePublish(opts.stateDir, slug);
