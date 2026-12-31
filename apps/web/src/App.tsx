@@ -27,6 +27,7 @@ import { Focus } from "./views/Focus.tsx";
 import { Project } from "./views/Project.tsx";
 import { NewProject, useNewProject } from "./views/NewProject.tsx";
 import { Lab } from "./views/Lab.tsx";
+import { useLabOn } from "./client/lab.ts";
 import { ExperimentPage } from "./views/ExperimentPage.tsx";
 import { LabSite } from "./views/LabSite.tsx";
 import { HealthPage } from "./views/Health.tsx";
@@ -376,13 +377,14 @@ function ChromeTools({ labs, one = false, onOffDuty }: { labs: boolean; one?: bo
   const narrow = useNarrowHeader();
   const phone = narrow || one;
   const update = useAppUpdate();
+  const labOn = useLabOn();
   return (
     <div className="chrome-tools">
       {labs && <ActivityTicker quiet={phone} />}
       {phone ? <UpdateStatus update={update} /> : <UpdateButton update={update} />}
       {!phone && <Weather />}
       {!phone && <a className="btn btn-quiet" href={href({ name: "health" })}>Health &amp; Status</a>}
-      {!phone && (
+      {!phone && labOn && (
         <a className="btn btn-quiet" href={href({ name: "lab" })} aria-label="Lab" title="Lab: quick experiments">
           <span aria-hidden="true">🧪</span>
           <span className="tool-word">Lab</span>
@@ -471,6 +473,8 @@ function MoreMenu({ labs, update, places = false, pairPhone = false, onOffDuty }
   const { working } = workingNow(portfolio.data?.projects ?? []);
   // Health the operator should notice even with the menu shut: a failure or a block marks the button.
   const alarm = w && (w.health === "failed" || w.health === "blocked") ? w.health : null;
+  // ARCADIA_LAB=0 takes the Lab's menu entries away with it.
+  const labOn = useLabOn();
   return (
     <div className="more">
       <button
@@ -556,53 +560,57 @@ function MoreMenu({ labs, update, places = false, pairPhone = false, onOffDuty }
             <span className="grow">Pair with a big screen</span>
           </a>
           {/* Experiments under one heading; each is shown exactly when it was before (labs or not). */}
-          <div className="menu-group" role="group" aria-labelledby={`${id}-lab`}>
-            <p id={`${id}-lab`} className="t-label menu-group-title">
-              Lab
-            </p>
-            <a className="btn btn-quiet menu-item" href={href({ name: "lab" })} onClick={() => close(false)}>
-              <span className="glyph sz-md" aria-hidden="true">
-                🧪
-              </span>
-              <span className="grow">Experiments</span>
-            </a>
-            {labs && (
-              <button
-                type="button"
-                className="btn btn-quiet menu-item"
-                onClick={() => {
-                  close();
-                  openSwitcher(button.current);
-                }}
-              >
-                <SearchGlyph />
-                <span className="grow">Go to…</span>
-              </button>
-            )}
-            {labs && (
-              <button
-                type="button"
-                className="btn btn-quiet menu-item"
-                onClick={() => {
-                  close();
-                  openDock(button.current);
-                }}
-              >
-                <KeysGlyph />
-                <span className="grow">Type a command</span>
-              </button>
-            )}
-            {labs && <ReadAloudButton withLabel />}
-            {labs && (
-              <a className="btn btn-quiet menu-item" href={href({ name: "remote" })} onClick={() => close(false)}>
-                <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
-                  <rect x="4.5" y="1.5" width="7" height="13" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
-                  <circle cx="8" cy="12" r="0.9" fill="currentColor" />
-                </svg>
-                <span className="grow">Use as remote</span>
-              </a>
-            )}
-          </div>
+          {(labOn || labs) && (
+            <div className="menu-group" role="group" aria-labelledby={`${id}-lab`}>
+              <p id={`${id}-lab`} className="t-label menu-group-title">
+                Lab
+              </p>
+              {labOn && (
+                <a className="btn btn-quiet menu-item" href={href({ name: "lab" })} onClick={() => close(false)}>
+                  <span className="glyph sz-md" aria-hidden="true">
+                    🧪
+                  </span>
+                  <span className="grow">Experiments</span>
+                </a>
+              )}
+              {labs && (
+                <button
+                  type="button"
+                  className="btn btn-quiet menu-item"
+                  onClick={() => {
+                    close();
+                    openSwitcher(button.current);
+                  }}
+                >
+                  <SearchGlyph />
+                  <span className="grow">Go to…</span>
+                </button>
+              )}
+              {labs && (
+                <button
+                  type="button"
+                  className="btn btn-quiet menu-item"
+                  onClick={() => {
+                    close();
+                    openDock(button.current);
+                  }}
+                >
+                  <KeysGlyph />
+                  <span className="grow">Type a command</span>
+                </button>
+              )}
+              {labs && <ReadAloudButton withLabel />}
+              {labs && (
+                <a className="btn btn-quiet menu-item" href={href({ name: "remote" })} onClick={() => close(false)}>
+                  <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
+                    <rect x="4.5" y="1.5" width="7" height="13" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+                    <circle cx="8" cy="12" r="0.9" fill="currentColor" />
+                  </svg>
+                  <span className="grow">Use as remote</span>
+                </a>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

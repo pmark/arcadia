@@ -209,6 +209,14 @@
       "built": "Rowan's chat runs on Claude Code or Codex from the host's own Coding agents setting and agent state (serve.ts). A shared suite proves both runtimes; fallback tests cover both directions; three real Codex turns on this host (2026-12-30) read inside a scratch Project, were refused outside it, had no shell, and the guard hook refused view_image, list_mcp_resources and the sub-agent tools.",
       "missing": "An observed walk in the operator's installed app on real host records: Codex allowed after Claude Code in Settings, a reply from Codex with its one-line note while Claude Code is out of usage (or signed out), on a phone and a laptop.",
       "status": "open"
+    },
+    {
+      "id": "NB-lab-code-one-folder",
+      "asked": "The Lab's code sits in one folder. Switched off, its menu entry goes too, and publishing still works.",
+      "askedSource": "docs/proposals/lab-in-any-project.md, step 1 \"Let the Lab's machinery work for more than one project\", its last done-when line (the operator said yes to the plan on 2026-12-29/30)",
+      "built": "With ARCADIA_LAB=0 the Lab's header button and its More-menu entry and heading go (GET /api/v1/lab/on answers 503), and a project's site still opens, previews and publishes through core publishing.",
+      "missing": "The Lab's server code is still five files beside the rest of the app (apps/web/server/lab.ts, labIdeas.ts, labSite.ts, labSitePublish.ts, labSiteBorrow.ts), not moved into one folder. The task for step 1 left that part out of its criteria.",
+      "status": "open"
     }
   ],
   "reviewed": [

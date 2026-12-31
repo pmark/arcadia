@@ -44,7 +44,7 @@ import type { AskRouter } from "./askRoute.ts";
 import { LEARNED_ACT_PATH, LEARNED_PATH, appliesIn, checkLearnedAct, type LearnedView } from "../src/contract/learned.ts";
 import type { LearnedStore } from "./learned.ts";
 import { PLUGINS_PATH, PLUGINS_START_PATH, checkPluginChange, checkPluginStart, type PluginChange, type PluginStarted, type PluginStartRequest, type PluginsView, type PluginView } from "../src/contract/plugins.ts";
-import { LAB_ASK_PATH, LAB_EXPERIMENTS_PATH, LAB_GRADUATE_PATH, LAB_PATH, LAB_PREVIEW_PATH, LAB_SET_UP_PATH, checkGraduate, checkLabAsk, checkNewExperiment, checkPreview, checkSetUp } from "../src/contract/lab.ts";
+import { LAB_ASK_PATH, LAB_EXPERIMENTS_PATH, LAB_GRADUATE_PATH, LAB_ON_PATH, LAB_PATH, LAB_PREVIEW_PATH, LAB_SET_UP_PATH, checkGraduate, checkLabAsk, checkNewExperiment, checkPreview, checkSetUp } from "../src/contract/lab.ts";
 import type { Lab } from "./lab.ts";
 import { PROJECT_SITE_PATH } from "../src/contract/projectSite.ts";
 import type { ProjectSites } from "./publishing/projectSite.ts";
@@ -479,9 +479,14 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
         if (typeof change === "string") throw new OperatorError("invalid", change);
         return send(res, 200, await opts.lab.changeSite(change));
       }
-      if (path === LAB_PATH || path === LAB_SET_UP_PATH || path === LAB_EXPERIMENTS_PATH || path === LAB_GRADUATE_PATH || path === LAB_PREVIEW_PATH || path === LAB_ASK_PATH) {
+      if (path === LAB_PATH || path === LAB_ON_PATH || path === LAB_SET_UP_PATH || path === LAB_EXPERIMENTS_PATH || path === LAB_GRADUATE_PATH || path === LAB_PREVIEW_PATH || path === LAB_ASK_PATH) {
         if (!opts.lab) return send(res, 503, { error: "unavailable", message: "The Lab is off on this host" });
+        // Whether to show the Lab in the app's menus: cheap, with no look at git or GitHub.
+        if (req.method === "GET" && path === LAB_ON_PATH) return send(res, 200, { on: true });
         if (req.method === "GET" && path === LAB_PATH) return send(res, 200, await opts.lab.view());
+        // A project's experiments, refused while its Experiments are off.
+        if (req.method === "GET" && path === LAB_EXPERIMENTS_PATH) return send(res, 200, { experiments: await opts.lab.experiments(url.searchParams.get("project") ?? "") });
+        if (path === LAB_ON_PATH) return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
         if (req.method !== "POST" || path === LAB_PATH) return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
         const body = await readJson(req);
         const check = <T,>(input: T | string): T => {

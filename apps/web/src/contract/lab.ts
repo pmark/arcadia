@@ -14,11 +14,36 @@ export const LAB_GRADUATE_PATH = "/lab/graduate";
 export const LAB_PREVIEW_PATH = "/lab/preview";
 /** The experiment page's message box: the operator's words to Rowan about one experiment. */
 export const LAB_ASK_PATH = "/lab/ask";
-/** Where the host serves experiments, outside the API: /lab/<name>/. */
+/** Where the host serves experiments, outside the API: /lab/<name>/, or /lab/@<project>/<name>/ for a project's. */
 export const LAB_PAGES_PREFIX = "/lab/";
+/** GET answers { on: true } while the Lab is on this host; 503 when ARCADIA_LAB=0 turned it off. */
+export const LAB_ON_PATH = "/lab/on";
 
 /** An experiment's folder name, and the store's name for it. */
 export const EXPERIMENT_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
+/**
+ * Which experiment, and whose: a Lab experiment by its name alone ("maze", as always), or a
+ * project's experiment as "@<project slug>/<name>" ("@arcade/maze"). The two never collide, so
+ * each has its own address, token, saves and idea board.
+ */
+export const EXPERIMENT_REF = /^(?:@([a-z0-9][a-z0-9-]{0,62})\/)?([a-z0-9][a-z0-9-]{0,62})$/;
+
+/** The owner and name an experiment's reference reads, or null. The project is null for the Lab's own. */
+export function parseExperimentRef(ref: string): { project: string | null; name: string } | null {
+  const m = EXPERIMENT_REF.exec(ref);
+  return m ? { project: m[1] ?? null, name: m[2] } : null;
+}
+
+/** "maze" for the Lab's, "@arcade/maze" for a project's. */
+export function experimentRef(project: string | null, name: string): string {
+  return project ? `@${project}/${name}` : name;
+}
+
+/** The branch a project's new experiment starts on, with a pull request: never the project's main. */
+export function experimentBranch(name: string): string {
+  return `experiment/${name}`;
+}
+
 const REPO = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}\/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}$/;
 const REPO_NAME = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}$/;
 
@@ -126,6 +151,11 @@ export interface LabSetUpRequest {
 
 export interface NewExperimentRequest {
   name: string;
+  /**
+   * The project it belongs to, when not the Lab: one whose Experiments are on (off for every
+   * project until the operator turns them on). It starts on its own branch with a pull request.
+   */
+  project?: string;
   title: string;
   /** The operator's idea, in their words. Empty makes only the starter page. */
   idea: string;
@@ -160,6 +190,7 @@ export interface LabReport {
 
 /** The operator's words to Rowan about one experiment. */
 export interface LabAskRequest {
+  /** The experiment's reference: its name in the Lab, or "@<project>/<name>". */
   name: string;
   words: string;
   /** Pictures held on the host (contract/ask.ts), saved in the experiment's notes/ for the crew to look at. */
@@ -244,7 +275,9 @@ export function checkNewExperiment(input: unknown): NewExperimentRequest | strin
     const starter = text(body, "starter", 20, false) || "page";
     if (!(LAB_STARTERS as readonly string[]).includes(starter)) return "A starter is a page or a game.";
     const pictures = pictureIds(body);
-    return { name, title, idea: text(body, "idea", 4000, false), ...(starter === "game" ? { starter: "game" as const } : {}), ...(pictures.length ? { pictures } : {}) };
+    const project = text(body, "project", 63, false);
+    if (project && !EXPERIMENT_NAME.test(project)) return "That isn't a project's short name.";
+    return { name, title, idea: text(body, "idea", 4000, false), ...(starter === "game" ? { starter: "game" as const } : {}), ...(pictures.length ? { pictures } : {}), ...(project ? { project } : {}) };
   } catch (error) {
     return (error as Error).message;
   }
@@ -265,7 +298,7 @@ export function checkGraduate(input: unknown): GraduateRequest | string {
 
 export function checkLabAsk(input: unknown): LabAskRequest | string {
   const body = (input ?? {}) as { name?: unknown; words?: unknown; pictures?: unknown };
-  if (typeof body.name !== "string" || !EXPERIMENT_NAME.test(body.name)) return "That isn't an experiment's name.";
+  if (typeof body.name !== "string" || !EXPERIMENT_REF.test(body.name)) return "That isn't an experiment's name.";
   let pictures: string[];
   try {
     pictures = pictureIds(body);
