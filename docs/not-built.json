@@ -194,9 +194,20 @@
       "id": "NB-rowan-codex-model-choice",
       "asked": "In Settings each agent has a default model and effort for new tasks, and one for Rowan.",
       "askedSource": "Plan any-agent, task \"Choose the model and effort for a kind of work or one task\", criterion 1",
-      "built": "Each agent has both defaults in Settings. Rowan's Claude Code choice is read at every turn and passed to the Agent SDK (model, and --effort).",
-      "missing": "Rowan runs only on Claude Code, so the saved Codex choice for Rowan is kept but has no effect until Rowan can run on Codex (the plan's \"Rowan answers and acts under the same rules on more than one coding agent\").",
-      "share": "1 of 2 agents",
+      "built": "Each agent has both defaults in Settings. Rowan's choice is read at every turn on both agents it runs on: Claude Code (model, and --effort through the Agent SDK) and Codex (--model, and model_reasoning_effort).",
+      "missing": "Nothing. The Codex choice had no effect until Rowan could run on Codex.",
+      "status": "built",
+      "builtBy": {
+        "pr": "https://github.com/pmark/arcadia/pull/3993",
+        "proof": "apps/web/server/serve.ts passes rowanChoice(store, \"codex\") to createCodexRuntime; codexCoordinatorArgv puts it in the argv (coordinatorRuntimeConformance.test.ts)"
+      }
+    },
+    {
+      "id": "NB-rowan-any-agent-installed-proof",
+      "asked": "It works in the installed app from host records, at phone and laptop sizes. A sample rehearsal doesn't count.",
+      "askedSource": "Plan any-agent, task \"Let Rowan answer on more than one coding agent\", criterion 4",
+      "built": "Rowan's chat runs on Claude Code or Codex from the host's own Coding agents setting and agent state (serve.ts). A shared suite proves both runtimes; fallback tests cover both directions; three real Codex turns on this host (2026-12-30) read inside a scratch Project, were refused outside it, had no shell, and the guard hook refused view_image, list_mcp_resources and the sub-agent tools.",
+      "missing": "An observed walk in the operator's installed app on real host records: Codex allowed after Claude Code in Settings, a reply from Codex with its one-line note while Claude Code is out of usage (or signed out), on a phone and a laptop.",
       "status": "open"
     }
   ],

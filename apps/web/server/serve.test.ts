@@ -83,6 +83,10 @@ describe("arcadia loop serve", () => {
         expect(readAsks(asks).map((item) => item.answer)).toEqual([null, null]);
         expect(opts.waitingOn!()).toEqual([]);
         expect(opts.busy()).toBe(false);
+        // Rowan still picks up the operator's new agent order without a restart.
+        const [rowan] = chat.mock.calls[0];
+        api.updatePortfolioSettings({ agents: { order: ["codex", "claude"], split: "in-order" } });
+        expect(rowan.agentOrder!()).toEqual(["codex", "claude"]);
         // What lives only in this process still holds the update, each on its own.
         reviewing = 1;
         expect(opts.waitingOn!()).toEqual(["a review"]);

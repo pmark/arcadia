@@ -36,7 +36,7 @@ import { createAgentSdkIris, createAgentSdkSiteIris } from "./agentSdkRuntime.ts
 import { boardStepKnown } from "../../../src/loop/workInputs.ts";
 import { ProjectDrafts } from "../../../src/loop/drafts.ts";
 import { LoopStore } from "../../../src/loop/store.ts";
-import { rowanChoice } from "../../../src/loop/agents.ts";
+import { agentSettings, rowanChoice } from "../../../src/loop/agents.ts";
 import { WAIT_SAMPLE_MS } from "../../../src/loop/waitClock.ts";
 import { syncOutsideRelease } from "../../../src/loop/hostDeploy.ts";
 import { askRouterFromEnv, coordinatorFromEnv, learnedFromEnv, operatorAppHandler, reviewGateFor, sessionFromEnv } from "./host.ts";
@@ -387,8 +387,22 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     if (!approvalsCache || Date.now() - approvalsCache.at > 30_000) approvalsCache = { at: Date.now(), read: governedActivations.list() };
     return { ...approvalsCache.read, setup: activationSetup(env.ARCADIA_OPERATOR_LOGIN) };
   };
-  // Rowan runs on Claude Code (the Agent SDK); its model and effort come from Settings, read at every turn.
-  const coordinator = coordinatorFromEnv({ source, log: conversationLog, stateDir: webState, env, reviews, pictures, learned, outputs: library, drafts, approvals, pluginLines, rowanChoice: () => rowanChoice(store, "claude", env) });
+  // Rowan runs on the coding agents the operator allows (Settings › Coding agents), the chosen one first; the next answers when
+  // it is out of usage or signed out. Its model and effort on each come from Settings, read at every turn. An agent out of usage
+  // is set aside in the same record workers read, until it comes back.
+  const coordinator = coordinatorFromEnv({
+    source, log: conversationLog, stateDir: webState, env, reviews, pictures, learned, outputs: library, drafts, approvals, pluginLines,
+    rowanChoice: () => rowanChoice(store, "claude", env),
+    codexChoice: () => rowanChoice(store, "codex", env),
+    agentOrder: () => agentSettings(store, env).order,
+    rest: {
+      until: (id) => {
+        const at = Date.parse(store.readAgentState().limits[id] ?? "");
+        return Number.isFinite(at) ? new Date(at) : null;
+      },
+      set: (id, until) => store.updateAgentState((state) => { state.limits[id] = until.toISOString(); })
+    }
+  });
   const askRouter = askRouterFromEnv({ source, pictures, env });
   // Rowan reports each ending of work it started (only with its verbs on, and only where workers launch).
   const reporter = coordinator?.status().actions && opts.launch ? createTaskReporter({ source, chat: coordinator, file: join(webState, "task-reports.json"), log }) : undefined;

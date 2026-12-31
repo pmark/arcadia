@@ -97,6 +97,53 @@ Claude's), the asks folder and its cards (`permit.ts`), the outcome line.
   worker at once, without a retry.
 - Commit author: Cody Atlas (`agentIdentity`, codex/heavy).
 
+## Rowan (the coordinator) on Codex (checked against Codex 0.178.0, 2026-12-30)
+
+Rowan's chat has its own runtime interface (`CoordinatorRuntime`,
+`apps/web/server/coordinator.ts`), separate from the worker harnesses. It has
+two implementations: the Claude Agent SDK (`agentSdkRuntime.ts`) and Codex
+(`codexRuntime.ts`). One suite, `coordinatorRuntimeConformance.test.ts`, runs
+the same checks on both: the same tools (reads and the turn's verbs, nothing
+else), verbs only on the operator's own words, reads only inside the Project,
+no commands, writes or web, and the same prompt and brief.
+
+Codex reads with shell commands Arcadia can't hold inside a folder, so Rowan
+on Codex gets no Codex tools at all:
+
+- `codex exec --json --ignore-user-config --ignore-rules --sandbox read-only
+  -c approval_policy="never" -c web_search="disabled"` and
+  `-c features.<name>=false` for the shell, apps, plugins, browser, computer
+  use, images, sub-agents and the rest (`CODEX_FEATURES_OFF`). Codex refuses a
+  `-c` key it doesn't know, so only features `codex features list` names are
+  passed; a Codex without `shell_tool` is refused.
+- Its tools are one MCP server, `arcadia`, served by the host on a private
+  Unix socket for the turn; `codexMcpBridge.mjs` is the stdio server Codex
+  starts, which only relays lines. The read tools (`coordinatorReads.ts`:
+  read_file, grep, list_files) go through the same `canReadInside` check
+  Claude Code's Read, Grep and Glob do. `enabled_tools` takes the server's own
+  tool names (`read_file`), not `mcp__arcadia__read_file`: with the long names
+  Codex offered none.
+- A PreToolUse hook (`codexGuardHook.mjs`, `onFailure: "block"`) refuses
+  every call but `mcp__arcadia__<tool>` for this turn's tools. Codex 0.178 runs
+  tools from a code-mode `exec` script; the hook still sees each nested call by
+  name (`view_image`, `list_mcp_resources`, `collaborationlist_agents` were all
+  refused in a real turn). Codex still lists `apply_patch` and `view_image`;
+  the hook refuses both, and the sandbox is read-only.
+- A `command_execution`, `file_change`, `web_search` or other server's
+  `mcp_tool_call` in the event stream stops the turn: Rowan won't run on Codex
+  with less protection.
+- The brief goes in as `-c developer_instructions=...`, the prompt on stdin,
+  pictures as `--image=<file>`.
+
+The chat asks the agents the operator allows (Settings, Coding agents), the
+chosen one first. When it is out of usage, signed out or refused, and has
+streamed no words and started no tool, the next allowed one answers with the
+conversation so far and the reply ends with one line ("Answered on Codex:
+Claude Code is out of usage until 8:00 PM."). Only the agent that answered
+last keeps a session, so a switch always starts fresh with the recent
+conversation. Usage limits set the agent aside in the loop's agent state,
+which workers read too.
+
 ## Reading a session
 
 The operator app's task session (conversation, live checklist, "last wrote"

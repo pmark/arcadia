@@ -28,6 +28,7 @@ import { classifierPrompt, parseGuess, type RouteClassifier } from "./askRoute.t
 import { parseThreadGuess, threadClassifierPrompt, type ThreadClassifier } from "./threadRoute.ts";
 import { irisPrompt, parseIris, type IrisRefiner } from "./labIdeas.ts";
 import type { SiteIris } from "./labSite.ts";
+import { unavailableOf, type Unavailable } from "./coordinatorAgents.ts";
 
 const SDK = "@anthropic-ai/claude-agent-sdk";
 /** The MCP server name the verbs live under; Claude Code names them mcp__arcadia__<verb>. */
@@ -159,7 +160,8 @@ export function createAgentSdkRuntime(opts: AgentSdkRuntimeOptions = {}): Coordi
       try {
         query = await load();
       } catch (error) {
-        yield { kind: "error", message: error instanceof Error ? error.message : String(error) };
+        // Not installed here: another coding agent may answer.
+        yield { kind: "error", message: error instanceof Error ? error.message : String(error), unavailable: "cannot-run" };
         return;
       }
       const abortController = new AbortController();
@@ -196,17 +198,13 @@ export function createAgentSdkRuntime(opts: AgentSdkRuntimeOptions = {}): Coordi
         mcpServers,
         strictMcpConfig: true,
         maxTurns: opts.maxTurns ?? 12,
-        systemPrompt: { type: "preset", preset: "claude_code", append: coordinatorBrief(input.projectTitle, actions.length > 0, input.skin, actions.some((a) => a.name === "revise_step"), input.awayMinutes) },
+        systemPrompt: { type: "preset", preset: "claude_code", append: turnBrief(input) },
         ...(model ? { model } : {}),
         // Claude Code's own --effort flag, passed through the SDK.
         ...(picked.effort ? { extraArgs: { effort: picked.effort } } : {}),
         ...(input.resume ? { resume: input.resume } : {})
       };
-      const said = withContext(input.context, withAbout(input.about, input.pictures?.map((p) => p.ref), input.text), !!input.resume);
-      // The TLDR snapshot is live state for this turn, not conversation history, so it gets its own block.
-      const withSnapshot = input.snapshot?.length ? `Live state, read just now for this reply:\n${input.snapshot.join("\n")}\n\n${said}` : said;
-      // The Project's memory comes first, so everything after it reads in its light.
-      const prompt = input.memory?.length ? `What you know about this Project:\n${input.memory.join("\n")}\n\n${withSnapshot}` : withSnapshot;
+      const prompt = turnPrompt(input);
 
       let text = "";
       let blockHadText = false;
@@ -236,20 +234,23 @@ export function createAgentSdkRuntime(opts: AgentSdkRuntimeOptions = {}): Coordi
           if (msg.type === "result") {
             ended.resolve();
             if (msg.subtype === "success" && (msg.is_error || apiError)) {
-              yield { kind: "error", message: [apiError, msg.result].filter(Boolean).join(": ") || "the turn failed" };
+              const message = [apiError, msg.result].filter(Boolean).join(": ") || "the turn failed";
+              yield { kind: "error", message, ...unavailable(apiError, message) };
             } else if (msg.subtype === "success") {
               if (!text && msg.result) {
                 text = msg.result;
                 yield { kind: "delta", text };
               }
             } else {
-              yield { kind: "error", message: (msg.errors ?? []).join("; ") || msg.subtype || "the turn failed" };
+              const message = (msg.errors ?? []).join("; ") || msg.subtype || "the turn failed";
+              yield { kind: "error", message, ...unavailable(undefined, message) };
             }
           }
         }
       } catch (error) {
         if (input.signal.aborted) return;
-        yield { kind: "error", message: error instanceof Error ? error.message : String(error) };
+        const message = error instanceof Error ? error.message : String(error);
+        yield { kind: "error", message, ...unavailable(undefined, message) };
         return;
       } finally {
         ended.resolve();
@@ -258,6 +259,14 @@ export function createAgentSdkRuntime(opts: AgentSdkRuntimeOptions = {}): Coordi
       yield { kind: "done", text };
     }
   };
+}
+
+/** The SDK's API error names first (authentication_failed, rate_limit, billing_error), then the words. */
+function unavailable(apiError: string | undefined, message: string): { unavailable?: Unavailable } {
+  if (apiError === "authentication_failed") return { unavailable: "signed-out" };
+  if (apiError === "rate_limit" || apiError === "billing_error") return { unavailable: "usage" };
+  const why = unavailableOf(message);
+  return why ? { unavailable: why } : {};
 }
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
@@ -275,6 +284,21 @@ export async function* pictureInput(text: string, pictures: { type: string; data
     session_id: ""
   };
   await until;
+}
+
+/** What a turn says to the model, the same on every coding agent: memory, live state, what it hasn't seen, then the operator's words. */
+export function turnPrompt(input: CoordinatorTurnInput): string {
+  const said = withContext(input.context, withAbout(input.about, input.pictures?.map((p) => p.ref), input.text), !!input.resume);
+  // The TLDR snapshot is live state for this turn, not conversation history, so it gets its own block.
+  const withSnapshot = input.snapshot?.length ? `Live state, read just now for this reply:\n${input.snapshot.join("\n")}\n\n${said}` : said;
+  // The Project's memory comes first, so everything after it reads in its light.
+  return input.memory?.length ? `What you know about this Project:\n${input.memory.join("\n")}\n\n${withSnapshot}` : withSnapshot;
+}
+
+/** The brief for a turn, the same on every coding agent; `reads` names the agent's read tools. */
+export function turnBrief(input: CoordinatorTurnInput, reads?: string): string {
+  const actions = input.actions ?? [];
+  return coordinatorBrief(input.projectTitle, actions.length > 0, input.skin, actions.some((a) => a.name === "revise_step"), input.awayMinutes, reads);
 }
 
 /** The item the operator is pointing at, and their pictures, before their words. */
@@ -377,7 +401,7 @@ export const REPLY_RULES = [
   "Progress goes on the task's checklist, not into messages. Don't narrate steps, say a worker is still going, or send status updates; the operator sees that on the task. Write when there is an outcome, an ask, or an answer to their question."
 ];
 
-export function coordinatorBrief(projectTitle: string, canAct = false, skin?: "tldr" | "recap", canRevise = false, awayMinutes?: number): string {
+export function coordinatorBrief(projectTitle: string, canAct = false, skin?: "tldr" | "recap", canRevise = false, awayMinutes?: number, reads = "Read, Grep, Glob"): string {
   const lines = [
     `You are the coordinator for the Project "${projectTitle}" in Arcadia, talking with its operator in the Project's one conversation.`,
     ...namesBrief(),
@@ -385,7 +409,7 @@ export function coordinatorBrief(projectTitle: string, canAct = false, skin?: "t
     ...(awayMinutes !== undefined && awayMinutes >= AWAY_MINUTES
       ? [`The operator has been away ${AWAY_MINUTES} minutes or more. Keep this reply under ${REPLY_WORDS_AWAY} words: the outcome or the ask, then only what they need to act on it.`]
       : []),
-    "You are given the Project's docs index (its memory) and where its work stands. Answer from them, and read the listed note before you answer about it; you can read the rest of this Project's repository too (Read, Grep, Glob). You cannot change files or run commands.",
+    `You are given the Project's docs index (its memory) and where its work stands. Answer from them, and read the listed note before you answer about it; you can read the rest of this Project's repository too (${reads}). You cannot change files or run commands.`,
     "Name work, never ids: say the task's, card's or step's title (\"the confirmation email fix\"), never a task_, card_ or other record id or step code. Ids are for your tools only; the app links each thread by its name."
   ];
   if (canAct) {

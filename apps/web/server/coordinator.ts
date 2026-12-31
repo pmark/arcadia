@@ -32,6 +32,7 @@ import type { OutputLedger } from "./library.ts";
 import { approvalLines, type ApprovalsRead } from "./approvalLines.ts";
 import { assetRefsIn, outputsFromLinks, outputsPart, type Output } from "../src/contract/outputs.ts";
 import { coordinatorName } from "../../../src/loop/personas.ts";
+import { noneLine, restUntil, switchLine, type AgentRest, type CoordinatorAgent, type Skipped, type Unavailable } from "./coordinatorAgents.ts";
 
 /** One turn of the coordinator, as the chat needs it. The Agent SDK adapter is one implementation. */
 export interface CoordinatorRuntime {
@@ -86,7 +87,8 @@ export type RuntimeEvent =
   | { kind: "delta"; text: string }
   | { kind: "tool"; name: string }
   | { kind: "done"; text: string }
-  | { kind: "error"; message: string };
+  /** `unavailable`: the agent can't answer for a reason another agent may not share (coordinatorAgents.ts). */
+  | { kind: "error"; message: string; unavailable?: Unavailable };
 
 /** Where both sides of the conversation are kept; the loop's ConversationStore fits. */
 export interface ConversationLog {
@@ -96,7 +98,19 @@ export interface ConversationLog {
 export interface CoordinatorChatOptions {
   source: OperatorSource;
   log: ConversationLog;
-  runtime: CoordinatorRuntime;
+  /** The coordinator's one runtime, when `agents` isn't given. */
+  runtime?: CoordinatorRuntime;
+  /**
+   * Rowan's coding agents (coordinatorAgents.ts). Each turn asks the first one
+   * `order` allows; when it is out of usage, signed out or can't keep Rowan's
+   * guarantees, and has said and done nothing yet, the next allowed one answers
+   * with the conversation so far, and the reply says so in one line.
+   */
+  agents?: CoordinatorAgent[];
+  /** The coding agents the operator allows, the chosen one first (the Coding agents setting). Absent: `agents` as listed. */
+  order?: () => string[];
+  /** Where an agent out of usage is set aside until it comes back. */
+  rest?: AgentRest;
   /** What the plugins on for a Project add, as lines (LoopApi.pluginLines). */
   pluginLines?: (slug: string) => string[];
   /** Where runtime session ids are kept, one small JSON file. Omit to keep them in memory. */
@@ -238,7 +252,30 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
     }
   };
   const now = opts.now ?? (() => new Date());
-  const sessions = new SessionMap(opts.stateDir, opts.runtimeName);
+  const agents: CoordinatorAgent[] = opts.agents?.length ? opts.agents : opts.runtime ? [{ id: "default", label: "the coordinator", runtime: opts.runtime, sessionName: opts.runtimeName ?? "" }] : [];
+  if (!agents.length) throw new Error("The coordinator needs a runtime or at least one agent.");
+  /** One session file per agent: one agent's session ids never go to another. */
+  const sessionMaps = new Map(agents.map((agent) => [agent.id, new SessionMap(opts.stateDir, agent.sessionName || undefined)]));
+  const sessionsOf = (agent: CoordinatorAgent) => sessionMaps.get(agent.id)!;
+  const restingUntil = (agent: CoordinatorAgent): Date | null => {
+    try {
+      const until = opts.rest?.until(agent.id);
+      return until && until.getTime() > now().getTime() ? until : null;
+    } catch {
+      return null;
+    }
+  };
+  /** The allowed agents in the operator's order, and the order to try them in: ready ones first, those out of usage last. */
+  const candidates = (): { listed: CoordinatorAgent[]; tryOrder: CoordinatorAgent[] } => {
+    let order: string[] | undefined;
+    try {
+      order = opts.order?.();
+    } catch {
+      order = undefined;
+    }
+    const listed = order ? order.flatMap((id) => agents.filter((agent) => agent.id === id)) : agents;
+    return { listed, tryOrder: [...listed.filter((agent) => !restingUntil(agent)), ...listed.filter((agent) => restingUntil(agent))] };
+  };
   const busy = new Set<string>();
   let seq = 0;
   /** Messages this chat writes carry the coord- prefix, so a resumed turn can leave out the coordinator's own replies. */
@@ -274,13 +311,15 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
   };
 
   /** What the coordinator hasn't seen yet, and the Project's memory, for one turn. */
-  const prepare = async (slug: string, project: Awaited<ReturnType<OperatorSource["project"]>>) => {
+  /** `exclude`: the operator's message this turn, already written when another agent takes the turn over; it goes in as their words, not as history. */
+  const prepare = async (slug: string, project: Awaited<ReturnType<OperatorSource["project"]>>, agent: CoordinatorAgent | undefined, exclude?: string) => {
     const limit = opts.historyLimit ?? 30;
+    const sessions = agent ? sessionsOf(agent) : null;
     const [thread, cards] = await Promise.all([opts.source.conversation(slug), opts.source.cards({ project: slug })]);
-    const resume = sessions.get(slug);
-    const seenId = resume ? sessions.seen(slug) : undefined;
-    // On resume, its own replies are already in its session.
-    const fresh = unseen(thread, seenId, limit).filter((m) => !(seenId && m.from.kind === "persona" && m.id.startsWith("coord-")));
+    const resume = sessions?.get(slug);
+    const seenId = resume ? sessions?.seen(slug) : undefined;
+    // On resume, its own replies are already in its session (only the agent that answered last keeps one).
+    const fresh = unseen(thread.filter((m) => m.id !== exclude), seenId, limit).filter((m) => !(seenId && m.from.kind === "persona" && m.id.startsWith("coord-")));
     const context = fresh.flatMap((m) => describe(m, cards));
     // A card raised before the last reply but answered after it is news too.
     const seenAt = seenId ? thread.find((m) => m.id === seenId)?.at : undefined;
@@ -305,28 +344,89 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         learned = [];
       }
     }
-    const memory = memoryForTurn({ project, docs, cards, resumed: !!resume, seenHash: resume ? sessions.memory(slug) : undefined, preferences, learned, plugins: opts.pluginLines?.(slug) });
+    const memory = memoryForTurn({ project, docs, cards, resumed: !!resume, seenHash: resume ? sessions?.memory(slug) : undefined, preferences, learned, plugins: opts.pluginLines?.(slug) });
     // Plan approval cards on Focus: Rowan can say why one is there and whether it can be pressed.
     const approvals = readApprovals(project);
     for (const line of [...approvals.needs, ...approvals.stuck]) context.push(line);
     return { thread, cards, resume, context, memory };
   };
 
-  /** Runs one runtime turn, passing each event on. Keeps the session id; a failed turn drops it so the next starts fresh. */
-  const run = async (input: CoordinatorTurnInput, onEvent: (ev: RuntimeEvent) => void = () => undefined): Promise<{ final: string; failed: string | null }> => {
-    let final = "";
-    let failed: string | null = null;
-    for await (const ev of opts.runtime.turn(input)) {
-      if (input.signal.aborted) break;
-      if (ev.kind === "session") sessions.set(input.slug, ev.id);
-      else if (ev.kind === "delta") final += ev.text;
-      else if (ev.kind === "done") final = ev.text || final;
-      else if (ev.kind === "error") failed = ev.message;
-      onEvent(ev);
+  /**
+   * Runs one turn on the first allowed agent that can answer, passing each
+   * event on. An agent that is out of usage, signed out or refused, and has
+   * streamed no words and started no tool, is passed over for the next with
+   * the conversation so far (`retarget` reads it for that agent's session);
+   * one that said or did anything keeps the turn, so nothing is answered or
+   * done twice. A failed attempt drops its session so its next turn starts
+   * fresh; the agent that answers is the only one left holding a session.
+   */
+  const run = async (
+    slug: string,
+    plan: ReturnType<typeof candidates>,
+    first: { input: CoordinatorTurnInput; hash?: string },
+    retarget: (agent: CoordinatorAgent) => Promise<{ input: CoordinatorTurnInput; hash?: string }>,
+    onEvent: (ev: RuntimeEvent) => void = () => undefined
+  ): Promise<{ final: string; failed: string | null; agent: CoordinatorAgent | null; hash?: string }> => {
+    // The operator's own time, as everywhere in the room: Pacific unless the Project says otherwise.
+    const zone = await opts.source.project(slug).then((p) => p.settings.timeZone ?? "America/Los_Angeles", () => "America/Los_Angeles");
+    if (!plan.tryOrder.length) return { final: "", failed: `none of the coding agents the operator allows can run ${coordinatorName()}`, agent: null };
+    const skipped: (Skipped & { id: string })[] = [];
+    for (const [i, agent] of plan.tryOrder.entries()) {
+      const target = i === 0 ? first : await retarget(agent);
+      const input = target.input;
+      const sessions = sessionsOf(agent);
+      let final = "";
+      let failed: string | null = null;
+      let unavailable: Unavailable | undefined;
+      let acted = false;
+      for await (const ev of agent.runtime.turn(input)) {
+        if (input.signal.aborted) break;
+        if (ev.kind === "session") sessions.set(slug, ev.id);
+        else if (ev.kind === "delta") {
+          final += ev.text;
+          acted = true;
+        } else if (ev.kind === "tool") acted = true;
+        else if (ev.kind === "done") final = ev.text || final;
+        else if (ev.kind === "error") {
+          failed = ev.message;
+          unavailable = ev.unavailable;
+          continue;
+        }
+        onEvent(ev);
+      }
+      if (failed) sessions.delete(slug);
+      if (input.signal.aborted) return { final, failed, agent, hash: target.hash };
+      if (failed && unavailable && !acted && !input.signal.aborted) {
+        const until = unavailable === "usage" ? restUntil(failed, now()) : null;
+        if (until) {
+          try {
+            opts.rest?.set(agent.id, until);
+          } catch {
+            // Not remembered: the next turn tries it first again.
+          }
+        }
+        skipped.push({ id: agent.id, label: agent.label, why: unavailable, message: failed, ...(until ? { until } : {}) });
+        console.warn(`[arcadia] ${slug}: ${agent.label} couldn't answer (${unavailable}): ${failed}`);
+        if (i < plan.tryOrder.length - 1) continue;
+        // The last one allowed: with others passed over, the note says why each couldn't; alone, its own words.
+        return { final: "", failed: skipped.length > 1 ? noneLine(skipped, now(), zone) : failed, agent: null };
+      }
+      if (failed) return { final, failed, agent, hash: target.hash };
+      // Only the agent that answered keeps a session: another agent's next turn starts fresh with the conversation so far.
+      for (const other of agents) if (other !== agent) sessionsOf(other).delete(slug);
+      // Agents set aside for usage that come before this one in the operator's order were passed over too.
+      const passed = plan.listed.slice(0, plan.listed.indexOf(agent)).filter((a) => !skipped.some((s) => s.id === a.id) && restingUntil(a)).map((a) => ({ id: a.id, label: a.label, why: "usage" as const, message: "", until: restingUntil(a)! }));
+      const over = [...passed, ...skipped];
+      if (over.length && final.trim()) {
+        const line = `\n\n${switchLine(agent.label, over, now(), zone)}`;
+        final = `${final.trimEnd()}${line}`;
+        onEvent({ kind: "delta", text: line });
+      }
+      return { final, failed: null, agent, hash: target.hash };
     }
-    if (failed) sessions.delete(input.slug);
-    return { final, failed };
+    return { final: "", failed: noneLine(skipped, now(), zone), agent: null };
   };
+
 
   /** The reply without its [L12] citations, and an "applied" mark for each cited learning in force here (counted as used). */
   const applied = (text: string, slug: string, messageId: string): { text: string; marks: LearnedMark[] } => {
@@ -452,11 +552,11 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
       };
       res.on("close", onClose);
       try {
-        const { thread, cards, resume, context, memory } = await prepare(slug, project);
+        const plan = candidates();
+        const { thread, cards, resume, context, memory } = await prepare(slug, project, plan.tryOrder[0]);
         const visionBrief = opts.source.prepareVisionBrief?.(slug);
-        if (visionBrief?.lines.length) {
-          context.push(`Vision follow-ups for ${coordinatorName()}. Keep mechanical follow-ups in existing work. Bring portfolio judgment to the normal briefing.`, ...visionBrief.lines);
-        }
+        /** Lines for this turn beyond what prepare reads; another agent taking the turn over gets them too. */
+        const extras = visionBrief?.lines.length ? [`Vision follow-ups for ${coordinatorName()}. Keep mechanical follow-ups in existing work. Bring portfolio judgment to the normal briefing.`, ...visionBrief.lines] : [];
         const marks: LearnedMark[] = [];
         // Clara's TLDR skin: the whole message is "TLDR", so the turn also gets what needs the operator, what finished and what is stuck.
         // Clara's recap ("Catch me up"): the same snapshot over a longer window, told as the week's story.
@@ -531,7 +631,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           }
         }
         if (savedInside.length) {
-          context.push(
+          extras.push(
             `Arcadia already took the reminder or repeating job in this message; your reply will open with what it told the operator: ${savedInside.map((line) => `“${line}”`).join(" ")}`,
             "Don't save it again, repeat it or say you can't do reminders. Answer the message's other asks."
           );
@@ -542,7 +642,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           projectTitle: project.title,
           cwd: project.repoPath,
           text,
-          context,
+          context: [...context, ...extras],
           resume,
           signal: abort.signal,
           actions: skin
@@ -564,7 +664,11 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           unsaved = `the schedule wasn't saved (${error instanceof Error ? error.message : String(error)})`;
         }
         if (scheduled) emit(res, { kind: "delta", text: scheduled });
-        const { final, failed } = scheduled || unsaved ? { final: scheduled ?? "", failed: unsaved } : await run(turn, (ev) => {
+        const retarget = async (agent: CoordinatorAgent) => {
+          const again = await prepare(slug, project, agent, said.id);
+          return { input: { ...turn, resume: again.resume, context: [...again.context, ...extras], memory: again.memory.lines.length ? again.memory.lines : undefined }, hash: again.memory.hash };
+        };
+        const { final, failed, agent: answeredBy, hash } = scheduled || unsaved ? { final: scheduled ?? "", failed: unsaved, agent: null, hash: undefined } : await run(slug, plan, { input: turn, hash: memory.hash }, retarget, (ev) => {
           if (ev.kind === "delta") emit(res, { kind: "delta", text: ev.text });
           else if (ev.kind === "tool") emit(res, { kind: "tool", name: ev.name });
         });
@@ -604,7 +708,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         if (answered && visionBrief && !abort.signal.aborted) opts.source.acknowledgeVisionBrief?.(visionBrief.occurrences);
         recordOutputs(reply);
         // The coordinator has seen up to the operator's words; anything added during its turn is news next time.
-        if (answered && !scheduled && sessions.get(slug)) sessions.markSeen(slug, said.id, memory.hash);
+        if (answered && !scheduled && answeredBy && sessionsOf(answeredBy).get(slug)) sessionsOf(answeredBy).markSeen(slug, said.id, hash);
         if (!res.writableEnded) {
           emit(res, answered ? { kind: "reply", message: reply } : { kind: "error", message: failed ?? "no reply", reply });
           res.end();
@@ -648,14 +752,20 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
       const timer = setTimeout(() => abort.abort(), opts.reportTimeoutMs ?? 120_000);
       try {
         const project = await opts.source.project(slug);
-        const { thread, resume, context, memory } = await prepare(slug, project);
+        const plan = candidates();
+        const { thread, resume, context, memory } = await prepare(slug, project, plan.tryOrder[0]);
         // Only the verbs that need no operator words (raise_card): a report has no operator message to quote.
         const verbs = opts.actions?.({ slug, operatorWords: "", about: report.about }).filter((verb) => report.verbs?.includes(verb.name));
-        let outcome: { final: string; failed: string | null };
+        let outcome: { final: string; failed: string | null; agent: CoordinatorAgent | null; hash?: string };
+        const base: CoordinatorTurnInput = { slug, projectTitle: project.title, cwd: project.repoPath, text: report.text, context, resume, signal: abort.signal, actions: verbs?.length ? verbs : undefined, memory: memory.lines.length ? memory.lines : undefined, awayMinutes: awayMinutes(thread, now()) };
+        const retarget = async (agent: CoordinatorAgent) => {
+          const again = await prepare(slug, project, agent);
+          return { input: { ...base, resume: again.resume, context: again.context, memory: again.memory.lines.length ? again.memory.lines : undefined }, hash: again.memory.hash };
+        };
         try {
-          outcome = await run({ slug, projectTitle: project.title, cwd: project.repoPath, text: report.text, context, resume, signal: abort.signal, actions: verbs?.length ? verbs : undefined, memory: memory.lines.length ? memory.lines : undefined, awayMinutes: awayMinutes(thread, now()) });
+          outcome = await run(slug, plan, { input: base, hash: memory.hash }, retarget);
         } catch (error) {
-          outcome = { final: "", failed: error instanceof Error ? error.message : String(error) };
+          outcome = { final: "", failed: error instanceof Error ? error.message : String(error), agent: null };
         }
         const answered = !outcome.failed && !abort.signal.aborted && !!outcome.final.trim();
         const replyId = id();
@@ -672,7 +782,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         recordOutputs(message);
         // It has seen everything up to the report; its own reply is in its session.
         const last = thread.at(-1);
-        if (answered && last && sessions.get(slug)) sessions.markSeen(slug, last.id, memory.hash);
+        if (answered && last && outcome.agent && sessionsOf(outcome.agent).get(slug)) sessionsOf(outcome.agent).markSeen(slug, last.id, outcome.hash);
         return answered ? "reported" : "fallback";
       } finally {
         clearTimeout(timer);
