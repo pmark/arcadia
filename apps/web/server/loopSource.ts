@@ -12,6 +12,8 @@ import { cardSelectionRevision } from "../../../src/loop/cards.ts";
 import { troublesOf } from "../../../src/loop/trouble.ts";
 import type { ScheduleChange, ScheduledWork } from "../../../src/loop/recurring.ts";
 import { calculatePriority } from "./priority.ts";
+import { liveCountingWarnings } from "./liveSiteCounting.ts";
+import type { FetchOptions } from "./publicFetch.ts";
 import type { HostWorkPriority } from "../../../src/loop/workStatus.ts";
 import { activityHistory } from "../src/design/activityHistory.ts";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from "node:fs";
@@ -231,7 +233,7 @@ export interface LoopApiLike {
   /** Whether people find, use and buy a Project's product (src/loop/productUsage.ts). Optional, so an older loop still serves the rest. */
   productUsage?(slug: string): ProductUsageView;
   /** Each live product's counting (src/loop/productUsage.ts siteCounting). Optional, so an older loop still serves the rest. */
-  siteCounting?(): SiteCountingView;
+  siteCounting?(): { products: (SiteCountingView["products"][number] & { pages?: string[] })[] };
   /** A Project's latest full daily report as bytes, or null. Optional, so an older loop still serves the rest. */
   usageReport?(slug: string): Uint8Array | null;
   /** Sessions opened directly in coding agents (src/loop/directSessions.ts). Optional, so an older loop still serves the rest. A record only: no verb here starts or changes work. */
@@ -284,6 +286,8 @@ export interface LoopSourceOptions {
   /** Override where a Project's own icon is looked for; default its folder (projectIcon.ts). */
   iconRoot?: (project: LoopProject) => string;
   now?: () => Date;
+  /** How the Counting list reads public pages, with a stand-in for tests. */
+  countingNetwork?: FetchOptions;
   /** Absent (the default): Launch is refused with the reason below. */
   launch?: BoardLauncher;
   /** Present only when launching is on: the coordinator's start_task and the Stop button. */
@@ -382,6 +386,8 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
   };
 
   const project = (slug: string): LoopProject => guard(() => api.getProject(slug));
+  // Releases refreshes while open. Reuse recent public reads, including concurrent requests.
+  let countingReads: { key: string; until: number; warnings: Promise<string[][]> } | undefined;
   // Cards already carry successes, reminders and the pause question. The
   // earlier failures need a report, but no card, push or coordinator turn.
   const messagesFor = (p: LoopProject, cards: DecisionCard[]) => {
@@ -1321,7 +1327,20 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
 
     ...(api.releaseWeeks ? { releases: () => Promise.resolve().then(() => guard(() => api.releaseWeeks!())) } : {}),
     ...(api.productUsage ? { usage: (slug: string) => Promise.resolve().then(() => guard(() => api.productUsage!(slug))) } : {}),
-    ...(api.siteCounting ? { siteCounting: () => Promise.resolve().then(() => guard(() => api.siteCounting!())) } : {}),
+    ...(api.siteCounting ? {
+      siteCounting: async () => {
+        const { products } = guard(() => api.siteCounting!());
+        const pages = products.map((product) => product.pages ?? []);
+        const key = JSON.stringify(pages);
+        if (countingReads?.key !== key || countingReads.until <= Date.now()) {
+          countingReads = { key, until: Date.now() + 60_000, warnings: Promise.all(pages.map((addresses) => liveCountingWarnings(addresses, opts.countingNetwork))) };
+        }
+        const warnings = await countingReads.warnings;
+        return {
+          products: products.map(({ pages: _pages, ...product }, i) => warnings[i].length ? { ...product, warnings: warnings[i] } : product)
+        };
+      }
+    } : {}),
     ...(api.usageReport ? { readUsageReport: (slug: string) => Promise.resolve().then(() => guard(() => api.usageReport!(slug))) } : {}),
 
     doc: (slug, path) =>

@@ -109,7 +109,7 @@ import { productRecoveries } from "./productRecovery.js";
 import { changeTradeOffs, tradeOffViews, type TradeOffChange } from "./tradeOffs.js";
 import { finishedWaiting, type FinishedWaiting } from "./finishedWaiting.js";
 import { closeLiveDeploys, foldDeploySteps, isDeployStep, shipsWithApp, stepDeploys } from "./deployStep.js";
-import { commitIn, readSitePublishes, siteShips } from "./sitePublish.js";
+import { commitIn, readSitePublishes, readSiteSettings, siteShips } from "./sitePublish.js";
 import { applyOperatorSteps, stoppedAtYou, syncOperatorSteps, type StoppedAtYou } from "./operatorSteps.js";
 import { asideAsks, asideGroups, asideKey, asideLabel, asideMembers, asideStepsOf, bringBackAside, resolveAsideScope, setAside, type AsideReason, type AsideScope } from "./setAside.js";
 import { bringBackPlan, parkPlan } from "./planBurner.js";
@@ -1257,11 +1257,12 @@ export class LoopApi {
 
   /** Each live product and whether its visits are counted, checked against the daily report. Reads files only. */
   siteCounting() {
+    const sites = readSiteSettings(this.store.stateDir);
     const projects = this.store.listProjectSlugs().flatMap((slug) => {
       const project = this.store.readProject(slug);
       if (!project) return [];
       const { releases, customerPages, usage, counting } = project.settings;
-      return [{ slug, title: project.title, releases, customerPages, usage, counting }];
+      return [{ slug, title: project.title, releases, customerPages, usage, counting, siteAddress: sites[slug]?.address }];
     });
     return { products: siteCounting(projects, this.clock()) };
   }

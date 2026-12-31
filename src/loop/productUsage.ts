@@ -110,7 +110,7 @@ export type UsageEvents =
   | { state: "measured"; source: string; asOf: string; start: string; end: string; events: { name: string; value: number | null }[]; stale: string | null }
   | { state: "not-connected" | "unavailable"; why: string; sourceIndex?: number };
 
-export interface UsageProject { slug: string; title: string; releases?: ReleaseWatch[]; customerPages?: CustomerPage[]; usage?: UsageSource[]; counting?: CountingChoice }
+export interface UsageProject { slug: string; title: string; releases?: ReleaseWatch[]; customerPages?: CustomerPage[]; usage?: UsageSource[]; counting?: CountingChoice; siteAddress?: string }
 export interface RatingSample { week: string; at: string; average: number; count: number }
 
 const SETUP_KEYS = ["page", "access", "keyPlace", "minutes", "command"];
@@ -355,9 +355,16 @@ export function countingView(project: UsageProject, now: Date): CountingView {
   return first!;
 }
 
-/** Each live product's counting, for the one list across Projects. Products that aren't live, and sites no Project claims, never appear. */
-export function siteCounting(projects: UsageProject[], now: Date): { slug: string; title: string; counting: CountingView }[] {
-  return projects.filter(isLive).map((project) => ({ slug: project.slug, title: project.title, counting: countingView(project, now) }));
+/** Counting for live products and explicitly counted sites, in the one list across Projects. */
+export function siteCounting(projects: UsageProject[], now: Date) {
+  return projects.filter((project) => isLive(project) || (project.counting?.choice === "counted" && project.siteAddress)).map((project) => ({
+    slug: project.slug, title: project.title, counting: countingView(project, now),
+    pages: [...new Set([
+      ...(project.siteAddress ? [project.siteAddress] : []),
+      ...(project.releases ?? []).flatMap((watch) => watch.kind === "site" ? [watch.url] : []),
+      ...(project.customerPages ?? []).map((page) => page.url)
+    ])]
+  }));
 }
 
 const hasSite = (project: UsageProject) => (project.releases ?? []).some((watch) => watch.kind !== "app-store") || !!project.customerPages?.length || !!project.usage?.length;
