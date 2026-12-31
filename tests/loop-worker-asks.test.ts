@@ -593,6 +593,23 @@ describe("the loop and a worker's questions", () => {
     expect(card()?.answer).toMatchObject({ by: "arcadia", optionId: "deny", expired: true, note: expect.stringContaining("Nobody answered in time") });
   });
 
+  it("lets a worker check that Operator is up on the port this state's app was started on", async () => {
+    const asks = path.join(tempDir(), "asks");
+    mkdirSync(asks);
+    const state = tempDir();
+    writeFileSync(path.join(state, "serve.lock.json"), JSON.stringify({ pid: 101, port: 3055 }));
+    const api = new LoopApi(state, {}, () => new Date());
+    api.registerProject({ slug: "ppn", title: "Private Practice Now", repoPath: tempDir(), settings: {} });
+    const { task } = api.addQuickTask("ppn", "Tidy the docs -- They read well");
+    const deps = { launcher: new AskingLauncher(asks, tempDir()), provider: "claude", spendCheck: () => ({ ok: true as const }) };
+    await api.launchTask("ppn", task.id, deps);
+    ask(asks, "up", "curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:3055/");
+    ask(asks, "other", "curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:3056/");
+    await api.pollWorkers(deps);
+    expect(readAsks(asks).find((item) => item.id === "up")).toMatchObject({ answer: { behavior: "allow", by: "auto" }, cardId: null });
+    expect(readAsks(asks).find((item) => item.id === "other")?.answer?.behavior).not.toBe("allow");
+  });
+
   it("lets a worker look up and save lessons under the name its Project's own record uses", async () => {
     const asks = path.join(tempDir(), "asks");
     mkdirSync(asks);

@@ -201,6 +201,8 @@ export interface PlainContext {
   repo?: string | null;
   /** The worker's test browser is its own fresh, private one: looking at it is routine, with no card. */
   isolatedBrowser?: boolean;
+  /** The port the Operator app runs on: the one local service Arcadia knows, so asking whether it is up is routine. */
+  operatorPort?: number | null;
 }
 
 const ALLOW_ONCE = { label: "Allow once", optionId: "allow" };
@@ -808,7 +810,8 @@ function bashRow(command: string, context: PlainContext, directory?: string): Pl
     scripts: read.scripts,
     repo: context.repo ?? null,
     slug: context.slug ?? null,
-    recordSlug: context.recordSlug ?? null
+    recordSlug: context.recordSlug ?? null,
+    operatorPort: context.operatorPort ?? null
   };
   if (directory !== undefined) {
     const reached = resolveAll(directory, where);
@@ -1525,6 +1528,8 @@ interface Where {
   recordSlug?: string | null;
   /** The project's own GitHub repository, owner/name, or null when unknown. */
   repo?: string | null;
+  /** The Operator app's own port, or null when unknown. */
+  operatorPort?: number | null;
   cwds: string[];
   confirmedCwd: boolean;
   /** Scripts readCommand lifted out of the command, by their placeholder's number. */
@@ -1560,6 +1565,8 @@ function classify(raw: string[], where: Where): Piece {
   // An absolute or relative path to a program runs whatever that file is.
   if (program.includes("/")) return { kind: "unknown" };
   if (program === "cd") return cdPiece(args, where);
+  // Every word of it is known, the thrown-away output (/dev/null) included.
+  if (program === "curl" && operatorUp(args, where)) return { kind: "look", routine: true };
   const piece = classifyProgram(program, args, where);
   // Anything that would pass as harmless names only files inside its own copy: a config, a plugin or an output elsewhere runs or writes there.
   if (GRAVITY.indexOf(piece.kind) < GRAVITY.indexOf("message")) {
@@ -2761,6 +2768,32 @@ function cdnDownload(args: string[], where: Where): boolean {
   }
   // One file to its output, or each file to its own -o.
   return urls > 0 && (urls === outputs || (urls === 1 && outputs === 0));
+}
+
+/**
+ * "curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:3031/": whether the Operator app is up. Only its front page, on its
+ * own port, and only the status or the headers: what the page says is thrown away.
+ */
+function operatorUp(args: string[], where: Where): boolean {
+  if (!where.operatorPort) return false;
+  let address = "";
+  let discarded = false;
+  let head = false;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === "-I" || arg === "--head" || /^-[sSf]{0,3}I[sSf]{0,3}$/.test(arg)) head = true;
+    else if (/^-[sSf]{1,3}$|^--(silent|show-error|fail)$/.test(arg)) continue;
+    else if (arg === "--max-time" || arg === "-m" || arg === "--connect-timeout") {
+      if (!/^\d{1,3}$/.test(args[++index] ?? "")) return false;
+    } else if (arg === "-o" || arg === "--output") {
+      if (args[++index] !== "/dev/null") return false;
+      discarded = true;
+    } else if (arg === "-w" || arg === "--write-out") {
+      if (!/^%\{(http_code|response_code)\}(\\n)?$/.test(args[++index] ?? "")) return false;
+    } else if (address === "" && !arg.startsWith("-")) address = arg;
+    else return false;
+  }
+  return (discarded || head) && address.replace(/\/$/, "") === `http://127.0.0.1:${where.operatorPort}`;
 }
 
 function fetchPiece(program: string, args: string[], where?: Where): Piece {
