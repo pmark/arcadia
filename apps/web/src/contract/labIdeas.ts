@@ -7,8 +7,9 @@
  * presses Build it on starts work, through the Lab's usual ask.
  */
 import { MAX_PICTURES } from "./ask.ts";
+import { EXPERIMENT_REF } from "./lab.ts";
 
-/** Under the operator API prefix. GET ?name=<experiment> reads a board; POST adds an idea. */
+/** Under the operator API prefix. GET ?name=<experiment reference> reads a board; POST adds an idea. */
 export const LAB_IDEAS_PATH = "/lab/ideas";
 export const LAB_IDEAS_ACT_PATH = "/lab/ideas/act";
 export const LAB_IDEAS_SETTINGS_PATH = "/lab/ideas/settings";
@@ -104,7 +105,8 @@ export type IdeaAct =
   | { name: string; op: "edit"; id: string; what: string };
 
 export const IDEA_MAX = 4000;
-const EXPERIMENT = /^[a-z0-9][a-z0-9-]{0,62}$/;
+/** A board is an experiment's: its name in the Lab, or "@<project>/<name>" (contract/lab.ts), so two projects' "maze" keep separate boards. */
+const EXPERIMENT = EXPERIMENT_REF;
 const HELD_ID = /^[0-9a-f]{32}$/;
 const ID = /^[a-z0-9-]{4,40}$/;
 

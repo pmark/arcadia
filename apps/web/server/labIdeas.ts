@@ -3,7 +3,8 @@
  *
  * Ideas are kept on the host, beside the Lab, never in git and never as tasks:
  *
- *   <state>/lab-ideas/<experiment>.json    the board
+ *   <state>/lab-ideas/<experiment>.json    a Lab experiment's board
+ *   <state>/lab-ideas/@<project>/<experiment>.json    a project's experiment's board
  *   <state>/lab-ideas/_settings.json       how much Iris joins in
  *   <state>/lab-ideas/pics/<sha16><ext>    pictures on any board
  *
@@ -21,8 +22,9 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { OperatorError, type OperatorSource } from "../src/contract/operator.ts";
+import { EXPERIMENT_REF, parseExperimentRef } from "../src/contract/lab.ts";
 import { PICTURE_EXT, type PictureType } from "../src/contract/ask.ts";
 import {
   DEFAULT_IDEA_SETTINGS,
@@ -82,7 +84,8 @@ interface Stored {
 }
 
 const TYPE_OF: Record<string, PictureType> = { ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif" };
-const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
+/** A board's key is the experiment's reference: "maze" in the Lab, "@arcade/maze" in a project. */
+const NAME = EXPERIMENT_REF;
 
 export function createLabIdeas(opts: {
   stateDir: string;
@@ -116,8 +119,10 @@ export function createLabIdeas(opts: {
   };
 
   const file = (name: string) => {
-    if (!NAME.test(name)) throw new OperatorError("invalid", "That isn't an experiment's name.");
-    return join(dir, `${name}.json`);
+    const ref = parseExperimentRef(name);
+    if (!ref) throw new OperatorError("invalid", "That isn't an experiment's name.");
+    // The Lab's boards stay where they always were; a project's sit in its own folder.
+    return ref.project ? join(dir, `@${ref.project}`, `${ref.name}.json`) : join(dir, `${ref.name}.json`);
   };
   function read(name: string): Stored {
     try {
@@ -132,7 +137,7 @@ export function createLabIdeas(opts: {
     }
   }
   function write(name: string, board: Stored): void {
-    mkdirSync(dir, { recursive: true });
+    mkdirSync(dirname(file(name)), { recursive: true });
     const tmp = `${file(name)}.${randomBytes(4).toString("hex")}.tmp`;
     writeFileSync(tmp, JSON.stringify(board, null, 2), "utf8");
     renameSync(tmp, file(name));
@@ -200,11 +205,20 @@ export function createLabIdeas(opts: {
   }
 
   function boardNames(): string[] {
+    const boards = (folder: string, prefix: string) => {
+      try {
+        return readdirSync(folder).filter((f) => f.endsWith(".json") && !f.startsWith("_")).map((f) => `${prefix}${f.slice(0, -5)}`).filter((n) => NAME.test(n));
+      } catch {
+        return [];
+      }
+    };
+    let projects: string[];
     try {
-      return readdirSync(dir).filter((f) => f.endsWith(".json") && !f.startsWith("_")).map((f) => f.slice(0, -5)).filter((n) => NAME.test(n));
+      projects = readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory() && d.name.startsWith("@")).map((d) => d.name);
     } catch {
-      return [];
+      projects = [];
     }
+    return [...boards(dir, ""), ...projects.flatMap((p) => boards(join(dir, p), `${p}/`))];
   }
 
   /** Iris reads the board. `asked`: the operator pressed for it, so it runs even with nothing new. */
@@ -234,7 +248,8 @@ export function createLabIdeas(opts: {
         level,
         low: s.low,
         high: s.high,
-        experiment: { ...experiment, name },
+        // Its folder's name, which is what Iris reads in experiments/<name>/ (a project's reference carries its project too).
+        experiment: { ...experiment, name: parseExperimentRef(name)?.name ?? name },
         portfolio,
         open: before.requests.filter((r) => r.state === "open").map((r) => r.title),
         ideas: ideas.map((i) => ({ id: i.id, words: i.words, pictures: i.pictures.map(picture).filter((p): p is Picture => !!p) }))

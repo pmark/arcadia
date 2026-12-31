@@ -1,7 +1,7 @@
 /** Browser side of the Lab (src/contract/lab.ts, server/lab.ts). */
 import { useCallback, useEffect, useState } from "react";
 import { OPERATOR_API_PREFIX } from "../contract/operator.ts";
-import { LAB_ASK_PATH, LAB_EXPERIMENTS_PATH, LAB_GRADUATE_PATH, LAB_PATH, LAB_PREVIEW_PATH, LAB_SET_UP_PATH, askTitle, type GraduateRequest, type LabAskRequest, type LabReport, type LabSetUpRequest, type LabView, type NewExperimentRequest, type PreviewRequest } from "../contract/lab.ts";
+import { LAB_ASK_PATH, LAB_EXPERIMENTS_PATH, LAB_GRADUATE_PATH, LAB_ON_PATH, LAB_PATH, LAB_PREVIEW_PATH, LAB_SET_UP_PATH, askTitle, type GraduateRequest, type LabAskRequest, type LabReport, type LabSetUpRequest, type LabView, type NewExperimentRequest, type PreviewRequest } from "../contract/lab.ts";
 import { useOverHttp } from "./data.tsx";
 import { coordinatorName } from "../contract/personaNames.ts";
 
@@ -78,6 +78,25 @@ export function fixtureLab(): LabClient {
 }
 
 let fixture: LabClient | null = null;
+
+/** Whether the host's Lab is on, so the menus can leave it out when ARCADIA_LAB=0 turned it off. Shown until the host says so, and on fixtures. */
+export function useLabOn(): boolean {
+  const overHttp = useOverHttp();
+  const [on, setOn] = useState(true);
+  useEffect(() => {
+    if (!overHttp) return;
+    let live = true;
+    // Only "off" (503) hides it: a host that can't be reached just now keeps the menu as it was.
+    void fetch(`${OPERATOR_API_PREFIX}${LAB_ON_PATH}`).then(
+      (res) => live && setOn(res.status !== 503),
+      () => undefined
+    );
+    return () => {
+      live = false;
+    };
+  }, [overHttp]);
+  return on;
+}
 
 /** The Lab's view and its three presses; every press reads the view again. */
 export function useLab(): { view: LabView | null; state: "reading" | "ready" | "off" | "error"; client: LabClient; reload: () => void } {

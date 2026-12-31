@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="390" height="510" viewBox="0 0 390 510" role="img" aria-labelledby="title desc">
+  <title id="title">Experiment page at 390 pixels</title>
+  <desc id="desc">A single column. Back to Experiments, the Tide clock and Open it button, Rowan's change composer, then the folded Idea board and Keep or leave controls.</desc>
+  <style>
+    text { fill: #17130f; font: 15px system-ui, sans-serif; }
+    .heading { font-weight: 600; }
+    .title { font-size: 22px; font-weight: 600; }
+    .muted { fill: #5c534b; }
+    .panel { fill: #fcfbf9; stroke: #ded8d2; }
+    .field { fill: #f0edeb; stroke: #8a8178; }
+    .primary { fill: #c43f16; }
+    .inverse { fill: white; }
+  </style>
+  <rect width="390" height="510" rx="20" fill="#fbfaf8"/>
+  <text class="muted" x="24" y="38">‹ Experiments</text>
+  <rect class="panel" x="12" y="53" width="366" height="132" rx="20"/>
+  <text class="muted" x="32" y="81">Coast Calendar</text>
+  <text class="title" x="32" y="110">Tide clock</text>
+  <rect class="primary" x="32" y="124" width="86" height="44" rx="22"/>
+  <text class="inverse" x="49" y="151">Open it</text>
+  <rect class="panel" x="12" y="197" width="366" height="181" rx="20"/>
+  <text class="heading" x="32" y="226">Tell Rowan what to change</text>
+  <rect class="field" x="32" y="241" width="326" height="60" rx="10"/>
+  <text class="muted" x="44" y="268">Make it…</text>
+  <rect class="field" x="32" y="313" width="80" height="44" rx="22"/>
+  <text x="46" y="340">Dictate</text>
+  <rect class="field" x="120" y="313" width="142" height="44" rx="22"/>
+  <text x="136" y="340">Send to Rowan</text>
+  <rect class="panel" x="12" y="390" width="366" height="48" rx="20"/>
+  <text x="32" y="420">▸ Idea board</text>
+  <rect class="panel" x="12" y="450" width="366" height="48" rx="20"/>
+  <text x="32" y="480">▸ Keep or leave</text>
+</svg>
