@@ -169,7 +169,7 @@ export function Project({ slug, tab, sheet, row = null, field = null, experiment
           {/* Who finds, uses and buys it, beside how fast it ships. Nothing for a Project with no live product. */}
           {tab === "velocity" && <ProductUsage slug={slug} />}
           {tab === "settings" && <SettingsView project={p} row={row} field={field} />}
-          {tab === "site" && <ProjectSite slug={slug} />}
+          {tab === "site" && <ProjectSite key={slug} slug={slug} />}
           {tab === "experiments" && <ProjectExperiments slug={slug} title={p.title} experiment={experiment} />}
         </aside>
       )}

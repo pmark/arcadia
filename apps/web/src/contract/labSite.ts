@@ -123,7 +123,7 @@ export interface SitePlayCount { piece: string; host: string; plays: number; sec
 
 export interface LabSiteView {
   /** This week (UTC). `publish` means the live version needs updating. Null means a read failed. */
-  plays?: SitePlayCount[] | "publish" | null;
+  plays?: SitePlayCount[] | "publish" | "own-worker" | null;
   /** Visitors see what's hot (site.json hot, on unless false). */
   hot: boolean;
   publicAddress?: string;

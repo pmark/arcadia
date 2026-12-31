@@ -12,13 +12,14 @@ import { OPERATOR_API_PREFIX, type OperatorSource } from "../../src/contract/ope
 import { PROJECT_SITE_PATH } from "../../src/contract/projectSite.ts";
 import { operatorAppHandler } from "../host.ts";
 import { readReleaseRecord } from "../../../../src/loop/releases.ts";
-import { readSitePublish, readSiteSettings } from "../../../../src/loop/sitePublish.ts";
+import { readSitePublish, readSiteSettings, recordSitePublish } from "../../../../src/loop/sitePublish.ts";
 import { BEACON_SRC, loadsBeacon, tagFor } from "../../../../src/loop/siteCounting.ts";
 import type { CountingChoice, UsageSource } from "../../../../src/loop/productUsage.ts";
 import type { FetchOptions } from "../publicFetch.ts";
 import { createProjectSites, guessSite, type ProjectSitesOptions } from "./projectSite.ts";
 import type { Wrangler } from "./site.ts";
 import { setExperimentsOn } from "../experimentsOn.ts";
+import { LAB_SITE_PUBLISH_PATH } from "../../src/contract/labSite.ts";
 
 const OLD = "11111111-1111-4111-8111-111111111111";
 const NEW = "22222222-2222-4222-8222-222222222222";
@@ -102,6 +103,119 @@ const SETTINGS = {
   must: [{ label: "Visitor counting", file: "index.html", text: "count.example/c.js" }],
   counting: { choice: "counted-elsewhere" as const, where: "count.example" }
 };
+
+function piecesSite(kind?: "arcadia-lab") {
+  const repo = project({ counted: false });
+  mkdirSync(join(repo, "site"));
+  mkdirSync(join(repo, "experiments/maze"), { recursive: true });
+  writeFileSync(join(repo, "site/site.json"), JSON.stringify({ name: "Rover's pieces", pieces: [{ id: "maze", shown: false }] }));
+  writeFileSync(join(repo, "experiments/maze/index.html"), "<h1>Only the shown maze goes up</h1>");
+  writeFileSync(join(repo, "experiments/maze/experiment.json"), '{"title":"Maze"}');
+  if (kind) writeFileSync(join(repo, "lab.json"), JSON.stringify({ kind }));
+  git(repo, "add", "-A");
+  git(repo, "commit", "-q", "-m", "Add the piece manifest");
+  return repo;
+}
+
+const PIECE_SETTINGS = { ...SETTINGS, build: "", out: "public-site", must: [] };
+
+describe("a project's Your site", () => {
+  it("opens on the manifest alone, leaves Experiments off and preserves the Lab's original route", async () => {
+    const repo = piecesSite();
+    const fake = cloud({ out: "public-site" });
+    const { sites: made, stateDir } = sites(repo, fake);
+    expect(await made.open("rover")).toMatchObject({ pieces: true, guess: { build: "", out: "public-site" } });
+    expect((await made.openPieces("rover")).pieces).toMatchObject([{ id: "maze", shown: false }]);
+    expect(existsSync(join(stateDir, "web", "experiments-on.json"))).toBe(false);
+    const plain = sites(project(), fake).sites;
+    expect((await plain.open("rover")).pieces).toBeUndefined();
+    await expect(plain.openPieces("rover")).rejects.toThrow(/no Your site editor/);
+    const lab = sites(piecesSite("arcadia-lab"), fake).sites;
+    expect(await lab.open("rover")).toMatchObject({ lab: true, preview: null });
+    await expect(lab.openPieces("rover")).rejects.toThrow(/in the Lab/);
+    await expect(lab.preview("rover")).rejects.toThrow(/in the Lab/);
+    expect(fake.wrangler).not.toHaveBeenCalled();
+  });
+
+  it("builds a retained arrangement from merged main and sends only a fresh core preview", async () => {
+    const repo = piecesSite();
+    const fake = cloud({ out: "public-site" });
+    const { sites: made, stateDir } = sites(repo, fake);
+    await made.save("rover", PIECE_SETTINGS);
+    const before = (await made.preview("rover")).preview!;
+    expect((await fetchPreview(made, `${before.href}play/maze/`)).status).toBe(404);
+    await made.changePieces("rover", { op: "show", piece: "maze", shown: true });
+    await made.changePieces("rover", { op: "arrange", page: "front", places: [{ piece: "maze", size: "large" }] });
+    expect(await made.openPieces("rover")).toMatchObject({ draft: true, pages: [{ places: [{ piece: "maze", size: "large" }] }] });
+    expect(readFileSync(join(repo, "site/site.json"), "utf8")).toContain('"shown":false');
+    expect(git(repo, "status", "--porcelain")).toBe("");
+    expect((await made.open("rover")).preview).toBeNull();
+    await expect(made.publish("rover", { build: before.id, press: before.press! })).rejects.toThrow(/pieces changed/);
+    const preview = (await made.preview("rover")).preview!;
+    expect((await fetchPreview(made, `${preview.href}play/maze/`)).status).toBe(200);
+    expect((await fetchPreview(made, `${preview.href}experiments/maze/`)).status).toBe(404);
+    expect(fake.wrangler).not.toHaveBeenCalled();
+    await made.publish("rover", { build: preview.id, press: preview.press! });
+    expect(readSitePublish(stateDir, "rover")).toMatchObject({ piecePlays: true, pieces: { pieces: [{ id: "maze", shown: true }] } });
+    expect(fake.wrangler.mock.calls.filter(([args]) => args[0] === "deploy")).toHaveLength(1);
+  });
+
+  it("keeps a draft private if merged main changed its manifest and lets the operator restore that version", async () => {
+    const repo = piecesSite();
+    const fake = cloud({ out: "public-site" });
+    const { sites: made } = sites(repo, fake);
+    await made.save("rover", PIECE_SETTINGS);
+    await made.changePieces("rover", { op: "show", piece: "maze", shown: true });
+    commit(repo, "site/site.json", '{"name":"A new name on main"}', "Rename upstream");
+    expect((await made.openPieces("rover")).risk).toMatch(/repository's site settings changed/);
+    await expect(made.preview("rover")).rejects.toThrow(/differ from merged main/);
+    expect((await made.resetPieces("rover")).draft).toBe(false);
+    expect((await made.preview("rover")).preview?.press).toBeTruthy();
+    expect(fake.wrangler).not.toHaveBeenCalled();
+  });
+
+  it("refuses to send a project's build to the Lab's address or Worker", async () => {
+    const fake = cloud({ out: "public-site" });
+    const labDestination = async () => ({ address: "https://lab.example.com/", worker: "lab-site" });
+    const { sites: made } = sites(piecesSite(), fake, { labDestination });
+    for (const patch of [{ address: "https://lab.example.com/" }, { worker: "lab-site" }]) {
+      await made.save("rover", { ...PIECE_SETTINGS, ...patch });
+      const preview = (await made.preview("rover")).preview!;
+      await expect(made.publish("rover", { build: preview.id, press: preview.press! })).rejects.toThrow(/belongs to the Lab/);
+    }
+    expect(fake.wrangler).not.toHaveBeenCalled();
+  });
+
+  it("reads play totals only at each project's last confirmed address with a project-specific key", async () => {
+    const fake = cloud();
+    const repos = { rover: piecesSite(), kite: piecesSite() };
+    const { sites: made, stateDir } = sites(repos.rover, fake, {
+      project: (slug) => slug === "rover" || slug === "kite" ? { title: slug, repoPath: repos[slug] } : null
+    });
+    for (const [slug, count] of [["rover", 18], ["kite", 3]] as const) {
+      const address = `https://${slug}.example.com/`;
+      recordSitePublish(stateDir, slug, { address, worker: slug, sha: "1".repeat(40), buildId: "a".repeat(12), at: "2026-12-31", hashes: {}, piecePlays: true });
+      fake.network.get.mockImplementationOnce(async () => ({ status: 200, type: "application/json", location: null, close: () => {},
+        body: (async function* () { yield Buffer.from(JSON.stringify([{ piece: "maze", host: `${slug}.example.com`, plays: count, seconds: 0 }])); })() }));
+      expect((await made.openPieces(slug)).plays).toMatchObject([{ piece: "maze", plays: count }]);
+    }
+    const [rover, kite] = fake.network.get.mock.calls;
+    expect([rover[0].href, kite[0].href]).toEqual(["https://rover.example.com/_lab/plays", "https://kite.example.com/_lab/plays"]);
+    expect(rover[3]).toMatch(/^Bearer /);
+    expect(kite[3]).toMatch(/^Bearer /);
+    expect(rover[3]).not.toBe(kite[3]);
+  });
+
+  it("refuses a piece site's own Wrangler config if it serves a different folder than Preview", async () => {
+    const repo = piecesSite();
+    commit(repo, "wrangler.jsonc", '{"name":"rover-site","assets":{"directory":"./experiments"}}', "Point at experiment sources");
+    const fake = cloud({ out: "public-site" });
+    const { sites: made } = sites(repo, fake);
+    await made.save("rover", PIECE_SETTINGS);
+    await expect(made.preview("rover")).rejects.toThrow(/must serve the Site page's built folder, public-site/);
+    expect(fake.wrangler).not.toHaveBeenCalled();
+  });
+});
 
 /** What a preview serves at `href`, through the module's own handler. */
 async function fetchPreview(made: ReturnType<typeof createProjectSites>, href: string, headers: Record<string, string> = {}) {
@@ -343,11 +457,11 @@ describe("only the verified operator's press, in the app (criterion 3)", () => {
     const server = createServer(operatorAppHandler({ source, sites: made, authenticateActivation: (req) => req.headers["x-fixture-operator"] === "yes", distDir: mkdtempSync(join(tmpdir(), "site-dist-")) }));
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    const post = async (body: unknown, who: "operator" | "agent" | "other-site" = "operator") => {
+    const post = async (body: unknown, who: "operator" | "agent" | "other-site" = "operator", path = PROJECT_SITE_PATH) => {
       const headers: Record<string, string> = who === "operator" ? { origin: url, "sec-fetch-site": "same-origin", "x-fixture-operator": "yes" }
         // A worker or script on the host: no verified operator, whatever it sends.
         : who === "agent" ? {} : { origin: url, "sec-fetch-site": "same-origin" };
-      const res = await fetch(`${url}${OPERATOR_API_PREFIX}${PROJECT_SITE_PATH}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+      const res = await fetch(`${url}${OPERATOR_API_PREFIX}${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
       return { status: res.status, body: await res.json() };
     };
     return { url, stateDir, post, close: () => (server.closeAllConnections(), server.close()) };
@@ -378,6 +492,27 @@ describe("only the verified operator's press, in the app (criterion 3)", () => {
       const done = await h.post(press);
       expect(done.status).toBe(200);
       expect(done.body.view.live.buildId).toBe(preview.id);
+      expect((await h.post(press)).status).toBe(409);
+    } finally {
+      h.close();
+    }
+  });
+
+  it("has one verified press route for a project made of pieces", async () => {
+    const fake = cloud({ out: "public-site" });
+    const h = await app(piecesSite(), fake);
+    try {
+      expect((await h.post({ op: "open-pieces", project: "rover" })).status).toBe(200);
+      const toggle = { op: "change-pieces", project: "rover", change: { op: "show", piece: "maze", shown: true } };
+      expect((await h.post(toggle, "agent")).status).toBe(403);
+      expect((await h.post(toggle)).status).toBe(200);
+      expect((await h.post({ op: "save", project: "rover", settings: PIECE_SETTINGS })).status).toBe(200);
+      const preview = (await h.post({ op: "preview", project: "rover" })).body.preview;
+      const press = { op: "publish", project: "rover", build: preview.id, press: preview.press };
+      expect((await h.post(press, "agent")).status).toBe(403);
+      expect((await h.post(press, "operator", LAB_SITE_PUBLISH_PATH)).status).toBe(503);
+      expect(fake.wrangler).not.toHaveBeenCalled();
+      expect((await h.post(press)).status).toBe(200);
       expect((await h.post(press)).status).toBe(409);
     } finally {
       h.close();

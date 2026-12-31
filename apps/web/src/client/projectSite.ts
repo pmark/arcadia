@@ -1,9 +1,13 @@
 /** Browser side of a Project's Site view (src/contract/projectSite.ts, server/publishing/projectSite.ts). */
 import { OPERATOR_API_PREFIX } from "../contract/operator.ts";
-import { PROJECT_SITE_PATH, type ProjectSitePublished, type ProjectSiteSettings, type ProjectSiteView } from "../contract/projectSite.ts";
+import { PROJECT_SITE_PATH, type ProjectPiecesView, type ProjectSitePublished, type ProjectSiteSettings, type ProjectSiteView } from "../contract/projectSite.ts";
+import type { SiteChange, SiteChangeReport } from "../contract/labSite.ts";
 
 export interface ProjectSiteClient {
   open(project: string): Promise<ProjectSiteView>;
+  pieces?(project: string): Promise<ProjectPiecesView>;
+  changePieces?(project: string, change: SiteChange): Promise<SiteChangeReport>;
+  resetPieces?(project: string): Promise<ProjectPiecesView>;
   save(project: string, settings: ProjectSiteSettings): Promise<ProjectSiteView>;
   /** Builds merged main in a clean copy on the host and keeps it as the preview. */
   preview(project: string): Promise<ProjectSiteView>;
@@ -20,6 +24,9 @@ export function httpProjectSite(base = ""): ProjectSiteClient {
   };
   return {
     open: (project) => post<ProjectSiteView>({ op: "open", project }),
+    pieces: (project) => post<ProjectPiecesView>({ op: "open-pieces", project }),
+    changePieces: (project, change) => post<SiteChangeReport>({ op: "change-pieces", project, change }),
+    resetPieces: (project) => post<ProjectPiecesView>({ op: "reset-pieces", project }),
     save: (project, settings) => post<ProjectSiteView>({ op: "save", project, settings }),
     preview: (project) => post<ProjectSiteView>({ op: "preview", project }),
     publish: (project, build, press) => post<ProjectSitePublished>({ op: "publish", project, build, press })

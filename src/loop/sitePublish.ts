@@ -46,6 +46,9 @@ export interface SitePublish {
   at: string;
   /** Each file's sha256, so the next preview says what changed. */
   hashes: Record<string, string>;
+  /** The piece settings included in this build, if it was a site made of pieces. */
+  pieces?: Record<string, unknown>;
+  piecePlays?: boolean;
 }
 
 export const SITES_FILE = "sites.json";
@@ -166,9 +169,9 @@ export const siteVersion = (sha: string) => sha.slice(0, 12);
  * Adds the publish to the release record (releases.ts) once its new version answered: a release when the
  * site never had this commit, a rollback when it had it before, nothing when it already serves it.
  */
-export function recordSiteRelease(stateDir: string, input: { project: string; product: string; address: string; sha: string; buildId: string; changes: string | null; now: Date }): ReleaseEntry | null {
+export function recordSiteRelease(stateDir: string, input: { project: string; product: string; address: string; sha: string; buildId: string; changes: string | null; now: Date; pieceRevision?: string }): ReleaseEntry | null {
   const channel = `site:${input.address}`;
-  const version = siteVersion(input.sha);
+  const version = siteVersion(input.sha) + (input.pieceRevision ? `-${input.pieceRevision.slice(0, 12)}` : "");
   const history = channelHistory(readReleaseRecord(stateDir), input.project, channel);
   const latest = history.at(-1);
   if (latest?.version === version) return null;

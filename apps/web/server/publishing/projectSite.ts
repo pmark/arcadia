@@ -14,8 +14,10 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { delimiter, dirname, extname, join, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parse as parseToml } from "smol-toml";
 import {
-  firstSent, readSitePublish, recordFirstSent, recordSitePublish, recordSiteRelease, saveSiteSettings, siteSettingsFor, siteSettingsProblem, siteVersion,
+  firstSent, readSitePublish, readSitePublishes, recordFirstSent, recordSitePublish, recordSiteRelease, saveSiteSettings, siteSettingsFor, siteSettingsProblem,
   readSiteSettings, type SiteSettings
 } from "../../../../src/loop/sitePublish.ts";
 import { countingProblem, type CountingChoice, type UsageSource } from "../../../../src/loop/productUsage.ts";
@@ -24,8 +26,13 @@ import {
   type SiteCountDetails, type SiteCounting
 } from "../../../../src/loop/siteCounting.ts";
 import { OperatorError } from "../../src/contract/operator.ts";
-import { SITE_PREVIEW_PREFIX, shortSha, type ProjectSiteChanges, type ProjectSiteCountingView, type ProjectSiteGuess, type ProjectSitePreview, type ProjectSitePublished, type ProjectSiteSettings, type ProjectSiteView } from "../../src/contract/projectSite.ts";
-import type { FetchOptions } from "../publicFetch.ts";
+import { SITE_PREVIEW_PREFIX, shortSha, type ProjectPiecesView, type ProjectSiteChanges, type ProjectSiteCountingView, type ProjectSiteGuess, type ProjectSitePreview, type ProjectSitePublished, type ProjectSiteSettings, type ProjectSiteView } from "../../src/contract/projectSite.ts";
+import type { SiteChange, SiteChangeReport } from "../../src/contract/labSite.ts";
+import { isLabFolder } from "../lab.ts";
+import { jsonc, labSiteOn, writeDoc, type Doc } from "../labSite.ts";
+import { buildSitePieces, labWorker, parsePlayCounts, OUT } from "../labSitePublish.ts";
+import { fetchPublic, type FetchOptions } from "../publicFetch.ts";
+import { changePieces, hasPieceManifest, pieceDocument, pieceRevision, pieceView, readPieceCover, type PieceDraft } from "./projectPieces.ts";
 import { sendSite, siteAddress, versionMarker, type Wrangler } from "./site.ts";
 
 const fail = (message: string) => new OperatorError("conflict", message);
@@ -34,6 +41,8 @@ const BUILDS = "site-builds";
 const ID = /^[0-9a-f]{12}$/;
 const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const BUILD_MINUTES = 20;
+const PIECE_WORKER = "arcadia-piece-worker.mjs";
+const PIECE_TEMPLATE = fileURLToPath(new URL("../../../../templates/lab/", import.meta.url));
 
 /** Runs one program and says how it went; output is kept for the operator's own error line only. */
 export type Run = (file: string, args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number }) => Promise<{ ok: boolean; out: string }>;
@@ -61,10 +70,15 @@ export interface ProjectSitesOptions {
   wrangler?: Wrangler;
   fetch?: FetchOptions;
   now?: () => Date;
+  labDestination?: () => Promise<{ address: string | null; worker?: string } | null>;
 }
 
 export interface ProjectSites {
   open(slug: string): Promise<ProjectSiteView>;
+  openPieces(slug: string): Promise<ProjectPiecesView>;
+  changePieces(slug: string, change: SiteChange): Promise<SiteChangeReport>;
+  resetPieces(slug: string): Promise<ProjectPiecesView>;
+  pieceCover(slug: string, piece: string): { bytes: Buffer; type: string } | null;
   save(slug: string, settings: unknown): Promise<ProjectSiteView>;
   preview(slug: string): Promise<ProjectSiteView>;
   publish(slug: string, input: { build: string; press: string }): Promise<ProjectSitePublished>;
@@ -91,6 +105,9 @@ interface BuildRecord {
   refused?: string[];
   tag?: { added: number; own: boolean; uncounted?: number; skip: string[] } | null;
   press: string | null;
+  pieceDraft?: string | null;
+  pieces?: Doc;
+  pieceWorker?: string;
 }
 
 const readText = (file: string) => {
@@ -118,6 +135,13 @@ export function configName(text: string | null): string | null {
 /** The folder a Wrangler config serves, when it says. */
 const configAssets = (text: string | null) => (text ? /"?directory"?\s*[:=]\s*"(?:\.\/)?([^"]+?)\/?"/.exec(text)?.[1] ?? null : null);
 
+function checkPieceAssets(file: string, text: string, out: string) {
+  const config = (file.endsWith(".toml") ? parseToml(text) : jsonc(text)) as { assets?: { directory?: string }; build?: unknown; site?: unknown } | null;
+  if (config?.build || config?.site || config?.assets?.directory?.replace(/^\.\//, "").replace(/\/$/, "") !== out) {
+    throw fail(`${file} must serve the Site page's built folder, ${out}, without a second build or a legacy site bucket.`);
+  }
+}
+
 /** The guided setup's first answers, read from the Project's checkout. Never runs anything. */
 export function guessSite(repoPath: string | null, slug: string): { guess: ProjectSiteGuess; ownConfig: string | null } {
   const notes: string[] = [];
@@ -134,9 +158,10 @@ export function guessSite(repoPath: string | null, slug: string): { guess: Proje
   } catch {
     // No package.json: the folder is the site as it is.
   }
-  if (!build) notes.push("No build script was found, so the folder is published as it is.");
+  const pieces = !!repoPath && hasPieceManifest(repoPath);
+  if (!build) notes.push(pieces ? "With a piece manifest and no build command, Arcadia builds the pieces." : "No build script was found, so the folder is published as it is.");
   const fromConfig = configAssets(configText);
-  const out = fromConfig ?? ["dist", "build", "public", "out", "_site", "site"].find(has) ?? ".";
+  const out = fromConfig ?? (pieces && !build ? OUT : ["dist", "build", "public", "out", "_site", "site"].find(has) ?? ".");
   notes.push(fromConfig ? `${ownConfig} serves ${fromConfig}, so that folder holds the built site.` : out === "." ? "No usual build folder was found; the repository's top is the site." : `${out} looks like the built site's folder.`);
   const named = configName(configText);
   if (ownConfig) notes.push(`${ownConfig} is the site's own Cloudflare config; Publish uses it as it is.`);
@@ -221,6 +246,51 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
     if (!found) throw new OperatorError("not_found", `There's no project ${slug} on this host.`);
     return found;
   };
+  const projectRepo = (slug: string) => {
+    const { repoPath } = project(slug);
+    if (repoPath && isLabFolder(repoPath)) throw fail("Open Your site in the Lab to publish its site.");
+    return repoPath;
+  };
+  const draftFile = (slug: string) => join(opts.webState, "site-piece-drafts", `${slug}.json`);
+  const draftFor = (slug: string): PieceDraft | null => {
+    const text = readText(draftFile(slug));
+    return text ? JSON.parse(text) as PieceDraft : null;
+  };
+  const pieceRepo = (slug: string) => {
+    const repo = projectRepo(slug);
+    if (!labSiteOn(opts.env) || !repo || !hasPieceManifest(repo)) throw new OperatorError("not_found", "This project has no Your site editor.");
+    return repo;
+  };
+  const playKey = (slug: string, address: string) => tokenFor(slug, `plays/${address}`);
+  async function openPieces(slug: string, includePlays = true): Promise<ProjectPiecesView> {
+    const repo = pieceRepo(slug);
+    const base = pieceDocument(repo);
+    const draft = draftFor(slug);
+    const changed = draft && draft.base !== pieceRevision(base) && pieceRevision(draft.doc) !== pieceRevision(base);
+    const live = readSitePublish(opts.stateDir, slug);
+    const address = live?.address;
+    const view: ProjectPiecesView = { ...pieceView(repo, slug, draft?.doc ?? base, live?.pieces ?? null,
+      changed ? "The repository's site settings changed. Use the repository version to start editing again." : null), publicAddress: address, draft: !!draft };
+    if (!address || !includePlays) return view;
+    if (live?.piecePlays === false) return { ...view, plays: "own-worker" };
+    if (!live?.piecePlays) return { ...view, plays: "publish" };
+    try {
+      const response = await fetchPublic(new URL("/_lab/plays", address).href, { ...opts.fetch, authorization: `Bearer ${playKey(slug, address)}`, timeoutMs: 2500 });
+      return { ...view, plays: response.type === "application/json" ? parsePlayCounts(response.body.toString()) : null };
+    } catch {
+      return { ...view, plays: null };
+    }
+  }
+  async function guardDestination(slug: string, address: URL, worker: string) {
+    const lab = await opts.labDestination?.();
+    const legacy = JSON.parse(readText(join(opts.webState, "lab-site-published.json")) ?? "null") as { publicAddress?: string } | null;
+    const first = JSON.parse(readText(join(opts.webState, "lab-site-first.json")) ?? "null") as { address?: string; name?: string } | null;
+    const sameAddress = (at: string | null | undefined) => !!at && URL.canParse(at) && new URL(at).hostname === address.hostname;
+    if (lab?.worker === worker || first?.name === worker || [lab?.address, legacy?.publicAddress, first?.address].some(sameAddress)) throw fail("This address or Worker belongs to the Lab. Publish it from Your site in the Lab.");
+    const claims = [...Object.entries(readSitePublishes(opts.stateDir)), ...Object.entries(readSiteSettings(opts.stateDir))];
+    const other = claims.find(([key, site]) => key !== slug && (site.worker === worker || sameAddress(site.address)));
+    if (other) throw fail(`This address or Worker belongs to ${other[0]}. Open that project's Site to publish it.`);
+  }
   const buildsOf = (slug: string) => join(root, slug);
   const readBuild = (slug: string): { record: BuildRecord; dir: string } | null => {
     try {
@@ -297,10 +367,13 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
     const live = readSitePublish(opts.stateDir, slug);
     const kept = readBuild(slug)?.record;
     // A preview made with other settings than these (counting too) would publish something they don't say.
-    const preview = kept && settings && kept.settings === JSON.stringify(settings) ? previewOf(kept) : null;
+    const lab = !!found.repoPath && isLabFolder(found.repoPath);
+    const pieces = !lab && labSiteOn(opts.env) && !!found.repoPath && hasPieceManifest(found.repoPath);
+    const draft = kept?.pieces || pieces ? draftFor(slug) : null;
+    const preview = !lab && kept && settings && kept.settings === JSON.stringify(settings) && (kept.pieceDraft ?? null) === (draft ? pieceRevision(draft.doc) : null) ? previewOf(kept) : null;
     return {
       project: slug, title: found.title, settings, guess, ownConfig, live: live && { sha: live.sha, address: live.address, at: live.at, buildId: live.buildId }, preview,
-      counting: countingView(slug, found, siteSettingsFor(opts.stateDir, slug), settings?.address ?? guess.address), sending
+      counting: countingView(slug, found, siteSettingsFor(opts.stateDir, slug), settings?.address ?? guess.address), sending, ...(pieces ? { pieces } : {}), ...(lab ? { lab } : {})
     };
   }
 
@@ -343,6 +416,7 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
 
   async function makePreview(slug: string): Promise<ProjectSiteView> {
     const found = project(slug);
+    projectRepo(slug);
     const settings = siteSettingsFor(opts.stateDir, slug);
     if (!settings) throw fail("Set the site up first: how it is built, its folder and its address.");
     const choice = choiceOf(found);
@@ -359,17 +433,32 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
       const env = buildEnv(opts.env);
       const archived = await exec("/bin/sh", ["-c", 'git -C "$1" archive --format=tar "$2" | tar -x -f - -C "$3"', "sh", found.repoPath, sha, copy], { cwd: dir, env, timeoutMs: 300_000 });
       if (!archived.ok) throw fail(`Couldn't make a clean copy of merged main: ${tail(archived.out)}`);
+      if (isLabFolder(copy)) throw fail("Open Your site in the Lab to publish its site.");
       const ownConfig = OWN_CONFIGS.find((name) => existsSync(join(copy, name))) ?? null;
+      const draft = draftFor(slug);
+      const base = hasPieceManifest(copy) ? pieceDocument(copy) : null;
+      if (draft && (!base || (draft.base !== pieceRevision(base) && pieceRevision(draft.doc) !== pieceRevision(base)))) {
+        throw fail("The draft's site settings differ from merged main. Open Your site to check them before you preview.");
+      }
+      const pieces = draft?.doc ?? base;
+      if (draft) writeDoc(copy, draft.doc);
+      if (pieces && (settings.out === "." || settings.out === "site" || settings.out.startsWith("site/"))) {
+        throw fail("Choose a separate output folder for the built pieces, such as public-site.");
+      }
+      if (pieces && ownConfig) checkPieceAssets(ownConfig, readFileSync(join(copy, ownConfig), "utf8"), settings.out);
+      const outDir = settings.out === "." ? copy : join(copy, settings.out);
       if (settings.build) {
         const built = await exec("/bin/sh", ["-c", settings.build], { cwd: copy, env, timeoutMs: BUILD_MINUTES * 60_000 });
         if (!built.ok) throw fail(`The site's build failed, so there is nothing to preview: ${tail(built.out) || "it gave no reason"}`);
+      } else if (pieces) {
+        if (existsSync(outDir)) throw fail("The built pieces need an output folder that isn't already in the repository.");
+        await buildSitePieces(copy, outDir, PIECE_TEMPLATE);
       }
-      const outDir = settings.out === "." ? copy : join(copy, settings.out);
       if (!existsSync(outDir) || !lstatSync(outDir).isDirectory() || !realpathSync(outDir).startsWith(realpathSync(copy))) throw fail(`The build left no ${settings.out} folder. Check the site's folder in its settings.`);
       if (!existsSync(join(outDir, "index.html"))) throw fail(`${settings.out}/index.html isn't there, so the build isn't a site Publish can check.`);
       const files = siteFiles(outDir, settings);
       // An experiment never reaches customers by itself: while the project's Experiments are on, a build holding them isn't sent.
-      const trial = experimentsOnFor(opts.webState, slug) ? files.find((file) => file.startsWith("experiments/")) : undefined;
+      const trial = pieces || experimentsOnFor(opts.webState, slug) ? files.find((file) => file.startsWith("experiments/")) : undefined;
       if (trial) throw fail(`The build has ${trial} in it, and experiments never go live by themselves. Change the build or the site's folder so it leaves experiments/ out.`);
       // Cloudflare's tag goes in before the files are fixed, so Publish sends exactly what Preview checked.
       const { tag, refused } = prepareCounting(outDir, files, choice, details, settings.address);
@@ -379,10 +468,14 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
       // Publish confirms this build at the address by finding this mark in its front page.
       appendFileSync(join(outDir, "index.html"), versionMarker(id));
       const worker = settings.worker ?? configName(ownConfig ? readText(join(copy, ownConfig)) : null) ?? slug;
+      const pieceWorker = pieces && !ownConfig ? readFileSync(join(PIECE_TEMPLATE, "worker/index.js"), "utf8") : null;
+      if (pieceWorker) writeWhole(join(copy, PIECE_WORKER), pieceWorker);
       const record: BuildRecord = {
         id, slug, sha, builtAt: now().toISOString(), settings: JSON.stringify(shown(slug, found)), ownConfig, worker, files, hashes,
         digest: digestOf(outDir, files, ownConfig ? join(copy, ownConfig) : null), changes, missing, refused, tag,
-        press: missing.length || refused.length ? null : randomBytes(18).toString("base64url")
+        press: missing.length || refused.length ? null : randomBytes(18).toString("base64url"),
+        ...(pieces ? { pieces, pieceDraft: draft ? pieceRevision(draft.doc) : null } : {}),
+        ...(pieceWorker ? { pieceWorker: sha256(pieceWorker) } : {})
       };
       keep(dir, record);
       for (const other of readdirSync(buildsOf(slug))) if (other !== id) rmSync(join(buildsOf(slug), other), { recursive: true, force: true });
@@ -396,11 +489,14 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
 
   async function publish(slug: string, input: { build: string; press: string }): Promise<ProjectSitePublished> {
     const found = project(slug);
+    projectRepo(slug);
     const settings = siteSettingsFor(opts.stateDir, slug);
     const kept = readBuild(slug);
     if (!settings || !kept || kept.record.id !== input.build) throw fail("That preview isn't the latest one; open a fresh preview before publishing.");
     const { record, dir } = kept;
     if (record.settings !== JSON.stringify(shown(slug, found))) throw fail("The site's settings changed after this preview; preview again before publishing.");
+    const draft = draftFor(slug);
+    if ((record.pieceDraft ?? null) !== (draft ? pieceRevision(draft.doc) : null)) throw fail("The site's pieces changed after this preview; preview again before publishing.");
     if (record.missing.length) throw fail(`Publish is refused: ${record.missing.join("; ")}. Fix the site, merge it and preview again.`);
     if (record.refused?.length) throw fail(`Publish is refused: ${record.refused.join("; ")}. Fix it and preview again.`);
     if (!record.press || !same(record.press, input.press)) throw fail("Publish needs your press on this exact preview. Press Publish on it again.");
@@ -411,11 +507,15 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
     if (digestOf(outDir, record.files, record.ownConfig ? join(copy, record.ownConfig) : null) !== record.digest || siteFiles(outDir, settings).join("\n") !== record.files.join("\n")) {
       throw fail("The saved preview changed on this host; open a fresh preview before publishing.");
     }
+    if (record.pieceWorker && sha256(readFileSync(join(copy, PIECE_WORKER))) !== record.pieceWorker) throw fail("The saved preview changed on this host; open a fresh preview before publishing.");
     const duplicates = builtDuplicateTags(outDir, record.files, settings.address, settings.counting?.skip);
     if (duplicates.length) throw fail(`Publish is refused: ${duplicates.join("; ")}. Fix it and preview again.`);
     const address = siteAddress(settings.address);
+    await guardDestination(slug, address, record.worker);
     const live = readSitePublish(opts.stateDir, slug);
     const first = firstSent(opts.stateDir, slug);
+    const worker = record.pieceWorker ? labWorker(playKey(slug, address.href), { main: PIECE_WORKER, out: settings.out, site: address.hostname })
+      : { assets: { directory: settings.out === "." ? "." : `./${settings.out}` } };
     sending = true;
     try {
       try {
@@ -425,7 +525,7 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
           // Naming the Worker in the site's settings is the operator saying this Worker is this site's own.
           known: Boolean(settings.worker) || (live?.address === address.href && live.worker === record.worker) || (first?.address === address.href && first.worker === record.worker),
           addressHint: "name the Worker in the site's settings if it is this site's own",
-          ...(record.ownConfig ? { config: record.ownConfig } : { worker: { assets: { directory: settings.out === "." ? "." : `./${settings.out}` } } }),
+          ...(record.ownConfig ? { config: record.ownConfig } : { worker }),
           onFirst: () => recordFirstSent(opts.stateDir, slug, record.worker, address.href),
           env: opts.env, network: opts.fetch, wrangler: opts.wrangler
         });
@@ -435,11 +535,12 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
         throw error;
       }
       const at = now();
-      recordSitePublish(opts.stateDir, slug, { sha: record.sha, buildId: record.id, address: address.href, worker: record.worker, at: at.toISOString(), hashes: record.hashes });
+      recordSitePublish(opts.stateDir, slug, { sha: record.sha, buildId: record.id, address: address.href, worker: record.worker, at: at.toISOString(), hashes: record.hashes,
+        ...(record.pieces ? { pieces: record.pieces, piecePlays: !!record.pieceWorker } : {}) });
       const said = [`The new version (${shortSha(record.sha)}) answers at ${address.href}.`];
       const changes = record.changes.commits.length ? record.changes.commits.slice(0, 5).join("; ") : record.changes.first ? "First publish from Operator" : null;
-      const entry = recordSiteRelease(opts.stateDir, { project: slug, product: found.title, address: address.href, sha: record.sha, buildId: record.id, changes, now: at });
-      said.push(entry ? `Recorded as ${entry.kind === "rollback" ? "a return to" : "release"} ${siteVersion(record.sha)} on the Releases page.` : "That version was already the live release, so the record is unchanged.");
+      const entry = recordSiteRelease(opts.stateDir, { project: slug, product: found.title, address: address.href, sha: record.sha, buildId: record.id, changes, now: at, pieceRevision: record.pieceDraft ?? undefined });
+      said.push(entry ? `Recorded as ${entry.kind === "rollback" ? "a return to" : "release"} ${entry.version} on the Releases page.` : "That version was already the live release, so the record is unchanged.");
       const closed = await opts.afterPublish?.(slug).catch(() => null);
       if (closed && closed.length) said.push(`The waiting deploy step closed by itself (${closed.length === 1 ? "1 step" : `${closed.length} steps`}).`);
       else if (opts.afterPublish) said.push("No waiting deploy step had a site change this version holds yet; one closes once the board reads its pull requests.");
@@ -537,8 +638,29 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
 
   return {
     open: async (slug) => view(slug),
+    openPieces,
+    changePieces: (slug, change) => serial(async () => {
+      const repo = pieceRepo(slug);
+      const base = pieceDocument(repo);
+      const prior = draftFor(slug);
+      const current = await openPieces(slug, false);
+      if (current.risk) throw fail(current.risk);
+      const doc = prior?.doc ?? base;
+      const baseRevision = pieceRevision(base);
+      const report = changePieces(repo, doc, change);
+      if (pieceRevision(doc) === baseRevision) rmSync(draftFile(slug), { force: true });
+      else writeWhole(draftFile(slug), JSON.stringify({ base: baseRevision, doc } satisfies PieceDraft));
+      return { ...report, view: await openPieces(slug, false) };
+    }),
+    resetPieces: (slug) => serial(async () => {
+      pieceRepo(slug);
+      rmSync(draftFile(slug), { force: true });
+      return openPieces(slug, false);
+    }),
+    pieceCover: (slug, piece) => readPieceCover(pieceRepo(slug), piece),
     async save(slug, settings) {
       const found = project(slug);
+      projectRepo(slug);
       const input = settings && typeof settings === "object" ? (settings as ProjectSiteSettings) : null;
       const counting = input?.counting as SiteCounting | undefined;
       if (!counting) throw new OperatorError("invalid", "Say whether the site's visits are counted: counted, counted elsewhere, or not counted with a reason.");

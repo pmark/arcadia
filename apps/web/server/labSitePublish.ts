@@ -36,6 +36,16 @@ const load = async <T,>(templateDir: string, file: string): Promise<T> => (await
 export const BUILDS = "lab-site-builds";
 export const OUT = "public-site";
 
+/** Build just the pieces, using the shipped builder and the same file allowlist as the Lab. */
+export async function buildSitePieces(repo: string, out: string, templateDir: string) {
+  const builder = await load<Builder>(templateDir, "scripts/build-site.mjs");
+  const report = builder.buildSite(repo, { out });
+  const files = builder.listFiles(out);
+  const bad = unexpected(files, await expected(repo, templateDir), builder.WEB_TYPES);
+  if (bad.length) throw new OperatorError("conflict", `The build held ${bad.length === 1 ? "a file" : "files"} no shown piece accounts for, so nothing can be sent: ${bad.slice(0, 5).join(", ")}${bad.length > 5 ? ` and ${bad.length - 5} more` : ""}.`);
+  return { report, files };
+}
+
 export function parsePlayCounts(body: string): SitePlayCount[] | null {
   const rows: unknown = JSON.parse(body);
   if (!Array.isArray(rows)) return null;
@@ -166,17 +176,13 @@ export const wranglerConfig = (name: string) =>
  * nothing behind. Earlier builds are removed. Sends nothing.
  */
 export async function makeBuild(input: { lab: string; stateDir: string; templateDir: string; doc: Doc; live: Doc | null; titles: Map<string, string> }): Promise<Build> {
-  const builder = await load<Builder>(input.templateDir, "scripts/build-site.mjs");
   const root = join(input.stateDir, BUILDS);
   mkdirSync(root, { recursive: true });
   const id = randomBytes(6).toString("hex");
   const dir = join(root, id);
   mkdirSync(dir, { mode: 0o700 });
   try {
-    const report = builder.buildSite(input.lab, { out: join(dir, OUT) });
-    const files = builder.listFiles(join(dir, OUT));
-    const bad = unexpected(files, await expected(input.lab, input.templateDir), builder.WEB_TYPES);
-    if (bad.length) throw new OperatorError("conflict", `The build held ${bad.length === 1 ? "a file" : "files"} no shown piece accounts for, so nothing can be sent: ${bad.slice(0, 5).join(", ")}${bad.length > 5 ? ` and ${bad.length - 5} more` : ""}.`);
+    const { report, files } = await buildSitePieces(input.lab, join(dir, OUT), input.templateDir);
     const hashes = Object.fromEntries(files.map((file) => [file, createHash("sha256").update(readFileSync(join(dir, OUT, file))).digest("hex")]));
     const changes = changesAgainst(input.doc, input.live, report.shown, input.titles);
     if (input.live?.fileHashes && typeof input.live.fileHashes === "object") {
@@ -207,10 +213,10 @@ export async function makeBuild(input: { lab: string; stateDir: string; template
  * counts. The original Lab Worker already has this migration tag. The counter uses a separate object in the
  * same class, while the old saves remain untouched.
  */
-export const labWorker = (readKey: string): SiteWorker => ({
-  main: "worker.mjs",
-  assets: { directory: `./${OUT}`, binding: "ASSETS", run_worker_first: ["/_lab/plays", "/hot.json"] },
-  vars: { PLAY_READ_KEY: readKey },
+export const labWorker = (readKey: string, project?: { main: string; out: string; site: string }): SiteWorker => ({
+  main: project?.main ?? "worker.mjs",
+  assets: { directory: `./${project?.out ?? OUT}`, binding: "ASSETS", run_worker_first: ["/_lab/plays", "/hot.json"] },
+  vars: { PLAY_READ_KEY: readKey, ...(project ? { PLAY_SITE: project.site } : {}) },
   durable_objects: { bindings: [{ name: "STORE", class_name: "LabStore" }] },
   migrations: [{ tag: "v1", new_sqlite_classes: ["LabStore"] }]
 });

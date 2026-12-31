@@ -527,6 +527,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     stateDir: opts.stateDir,
     webState,
     env,
+    labDestination: lab ? () => lab.siteDestination() : undefined,
     project: (slug) => {
       const found = store.readProject(slug);
       return found ? { title: found.title, repoPath: found.repoPath ?? null, counting: found.settings.counting ?? null, usage: found.settings.usage } : null;
