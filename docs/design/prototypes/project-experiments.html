@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en" data-scheme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project experiments · Design sketch</title>
+<link rel="stylesheet" href="../../../apps/web/src/styles/tokens.css">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--color-surface-canvas); color: var(--color-ink-primary); font: var(--type-body-weight) var(--type-body-size)/var(--type-body-line-height) var(--type-body-family); }
+  p, h1, h2, ul { margin: 0; }
+  h1 { font: var(--type-title-weight) var(--type-title-size)/var(--type-title-line-height) var(--type-title-family); letter-spacing: var(--type-title-tracking); }
+  h2 { font: var(--type-heading-weight) var(--type-heading-size)/var(--type-heading-line-height) var(--type-heading-family); }
+  a { color: inherit; }
+  :focus-visible { outline: 2px solid var(--color-line-focus); outline-offset: 2px; }
+  .small { font: var(--type-small-weight) var(--type-small-size)/var(--type-small-line-height) var(--type-small-family); }
+  .muted { color: var(--color-ink-muted); }
+  .stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-gap-related); align-content: start; }
+  .row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-gap-related); }
+  .grow { flex: 1; min-width: 0; }
+  .shell { max-width: var(--size-column-list); margin-inline: auto; padding: var(--space-inset-control); }
+  .columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-gap-group); }
+  .panel { background: var(--color-surface-panel); border: 1px solid var(--color-line-subtle); border-radius: var(--radius-card); padding: var(--space-inset-card); overflow-wrap: anywhere; }
+  .project-head { border-inline-start: var(--space-gap-tight) solid var(--color-brand-accent); }
+  .nav { padding: var(--space-gap-tight) var(--space-inset-control); background: var(--color-surface-raised); }
+  .nav .shell { padding-block: 0; }
+  .nav strong { font-family: var(--font-display); }
+  .btn, summary { min-height: var(--size-target-min); min-width: var(--size-target-min); }
+  .btn { display: inline-flex; align-items: center; justify-content: center; padding-inline: var(--space-inset-control); border: 1px solid var(--color-line-strong); border-radius: var(--radius-round); text-decoration: none; color: inherit; background: var(--color-surface-raised); cursor: pointer; }
+  button, input, select, textarea { font: inherit; }
+  .primary { background: var(--color-intent-primary); color: var(--color-brand-accent-ink); border-color: transparent; }
+  .quiet { border-color: transparent; background: transparent; }
+  .field { width: 100%; min-height: var(--size-target-min); border: 1px solid var(--color-line-strong); border-radius: var(--radius-control); background: var(--color-surface-sunken); color: inherit; padding: var(--space-gap-related); }
+  label { display: grid; gap: var(--space-gap-tight); margin-block: var(--space-gap-tight); }
+  summary { cursor: pointer; padding-block: var(--space-gap-related); }
+  .inset { padding: var(--space-inset-control); border-radius: var(--radius-control); background: var(--color-surface-sunken); }
+  .inset .grow { min-height: var(--size-target-min); display: flex; align-items: center; gap: var(--space-gap-tight); }
+  .issue { border-inline-start: var(--space-gap-tight) solid var(--color-status-blocked); }
+  .warning { border-inline-start: var(--space-gap-tight) solid var(--color-line-strong); }
+  .preview { background: var(--color-preview-dark); color: var(--color-preview-dark-ink); text-align: center; padding: var(--space-gap-section) var(--space-inset-card); border-radius: var(--radius-control); }
+  .preview strong { display: block; font-size: var(--type-display-size); font-variant-numeric: tabular-nums; }
+  .sample { text-align: center; margin-block: var(--space-gap-group); }
+  @media (min-width: 56.25em) {
+    .columns { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: start; }
+  }
+</style>
+</head>
+<body>
+<nav class="nav small" aria-label="Operator">
+  <div class="shell row"><strong>arcadia</strong><span class="grow"></span><a class="btn quiet" href="#room">Projects</a></div>
+</nav>
+<main class="shell stack" id="screen"></main>
+<p class="sample small muted">Design sketch · Sample project</p>
+<script>
+  const scheme = matchMedia('(prefers-color-scheme: dark)');
+  const setScheme = () => { document.documentElement.dataset.scheme = scheme.matches ? 'dark' : 'light'; };
+  scheme.addEventListener('change', setScheme);
+  setScheme();
+
+  let enabled = false;
+  let made = false;
+  let disposition = '';
+  let words = '';
+  const screen = document.querySelector('#screen');
+
+  const link = (to, label, style = 'quiet') => `<a class="btn small ${style}" href="#${to}">${label}</a>`;
+  const home = label => `<div>${link('room', `‹ ${label}`)}</div>`;
+  const heading = label => `<h1 tabindex="-1">${label}</h1>`;
+
+  function room() {
+    return `<header class="panel project-head row">
+      <div class="grow">${heading('Coast Calendar')}</div>
+      <details><summary>Views</summary><div class="stack">
+        ${link('settings', 'Settings')}
+        ${enabled ? link('experiments', 'Experiments') : ''}
+      </div></details>
+    </header>
+    <section class="panel stack" aria-label="Room"><h2>Room</h2><p class="inset small">Rowan · The spring calendar is ready to review.</p></section>`;
+  }
+
+  function settings(refused, switchedOff) {
+    return `${home('Coast Calendar')}<header class="panel project-head">${heading('Settings')}</header>
+    <section class="panel stack" aria-label="Experiments setting">
+      <details ${switchedOff ? '' : 'open'}>
+        <summary class="row"><strong class="grow">Experiments</strong><span>${enabled ? 'On' : 'Off'}</span><span aria-hidden="true">⌄</span></summary>
+        <div class="stack">
+          ${refused ? `<div class="inset issue stack" role="alert"><h2>Experiments are still off</h2>
+            <p class="small">The Site publishes the repository root, which includes experiments/. Choose an output folder that leaves it out, then try again.</p>
+            <div>${link('site', 'Open Site settings')}</div></div>` : ''}
+          <p class="small muted">${enabled ? 'Turning this off hides Experiments and keeps your trials, ideas and saves.' : 'Try ideas in this project in a sandboxed preview.'}</p>
+          <div class="row">
+            ${enabled ? '<button class="btn small" data-action="off">Turn off</button>' : '<button class="btn small primary" data-action="on">Turn on Experiments</button>'}
+            ${enabled ? link('experiments', 'Open Experiments') : ''}
+          </div>
+        </div>
+      </details>
+      ${enabled ? '<p class="small muted" role="status">Experiments are on.</p>' : ''}
+      ${switchedOff ? '<p class="small muted" role="status">Experiments are off. Trials, ideas and saves are still here.</p>' : ''}
+    </section>`;
+  }
+
+  function experiments() {
+    return `${home('Coast Calendar')}<header class="panel project-head">${heading('Experiments')}</header>
+    <div class="columns">
+      <form class="panel stack" id="new"><h2>Try something new</h2>
+        ${made ? '<p class="small muted">Anyone can read what you send to this repository.</p>' : '<div class="inset warning stack"><h2>Public repository</h2><p class="small">Anyone can read what you send, including the idea, files and code on the experiment branch.</p></div>'}
+        <label class="small">Name<input class="field" name="title" value="Tide clock" required></label>
+        <label class="small">Starter<select class="field" name="starter"><option>Page</option><option>Game</option></select></label>
+        <label class="small">Idea<textarea class="field" name="idea" rows="3">A clock that shows the time until the next high tide.</textarea></label>
+        <div><button class="btn primary small">Start experiment</button></div>
+      </form>
+      <section class="panel stack"><h2>Your experiments</h2>
+        ${made ? `<div class="inset row"><a class="grow" href="#trial">Tide clock <span aria-hidden="true">›</span></a>${disposition ? `<span class="small muted">${disposition}</span>` : ''}${link('play', 'Open it')}</div>` : '<p class="small muted">No experiments yet.</p>'}
+      </section>
+    </div>`;
+  }
+
+  function trial() {
+    const status = { Kept: 'Kept. Rowan has one project task for Tide clock.', Left: 'Left here. You can try it again anytime.' }[disposition];
+    return `<div>${link('experiments', '‹ Experiments')}</div>
+    <header class="panel project-head stack">
+      <span class="small muted">Coast Calendar</span>${heading('Tide clock')}
+      <div>${link('play', 'Open it', 'primary')}</div>
+      ${status ? `<p class="small muted" role="status">${status}</p>` : ''}
+    </header>
+    <div class="columns">
+      <form class="panel stack" id="change"><h2>Tell Rowan what to change</h2>
+        <label class="small">Your words<textarea class="field" rows="3" name="words" placeholder="Make it…" required></textarea></label>
+        <p class="small muted">Changes to the branch are public.</p>
+        <div class="row"><button type="button" class="btn small" data-action="dictate">Dictate</button><button class="btn small">Send to Rowan</button></div>
+        ${words ? '<p class="small muted" role="status">Sent to Rowan about Tide clock.</p>' : ''}
+      </form>
+      <div class="stack">
+        <section class="panel"><details><summary>Idea board</summary><p class="small">Try a larger clock face after sunset.</p></details></section>
+        <section class="panel stack" aria-label="Experiment choices">
+          ${disposition ? '' : `<details><summary>Keep or leave</summary><div class="stack">
+            <p class="small">Keep it starts ordinary work in Coast Calendar. Leave it keeps this trial here with no follow-up.</p>
+            <div class="row"><button class="btn small" data-action="keep">Keep it</button><button class="btn small quiet" data-action="leave">Leave it</button></div>
+          </div></details>`}
+          ${disposition === 'Left' ? '<div><button class="btn small" data-action="resume">Resume trying</button></div>' : ''}
+          <details><summary>Make it a project</summary><p class="small">Open the Lab’s existing project setup for this trial.</p></details>
+        </section>
+      </div>
+    </div>`;
+  }
+
+  function render() {
+    const state = location.hash.slice(1);
+    const views = {
+      settings: () => settings(false, false), refused: () => settings(true, false), off: () => settings(false, true),
+      site: () => `${home('Coast Calendar')}<section class="panel stack">${heading('Site')}<p class="small">Published folder · public-site/</p><div>${link('settings', 'Back to Settings')}</div></section>`,
+      experiments: () => enabled ? experiments() : settings(false, true),
+      trial: () => enabled && made ? trial() : settings(false, true),
+      play: () => enabled && made ? `<div>${link('trial', '‹ Tide clock')}</div><section class="panel stack">${heading('Tide clock')}<div class="preview"><span>Next high tide in</span><strong>02:41</strong></div></section>` : settings(false, true),
+    };
+    screen.innerHTML = (Object.hasOwn(views, state) ? views[state] : room)();
+    if (state) screen.querySelector('h1').focus({ preventScroll: true });
+  }
+
+  screen.addEventListener('click', event => {
+    const action = event.target.closest('button')?.dataset.action;
+    if (action === 'on') {
+      enabled = !new URLSearchParams(location.search).has('unsafe');
+      if (!enabled) location.hash = 'refused';
+      else render();
+    }
+    if (action === 'off') {
+      enabled = false;
+      location.hash = 'off';
+    }
+    if (action === 'dictate') {
+      const field = document.querySelector('[name="words"]');
+      field.value = 'Make the numbers bigger after sunset.';
+      field.focus();
+    }
+    if (action === 'keep' || action === 'leave' || action === 'resume') {
+      disposition = { keep: 'Kept', leave: 'Left', resume: '' }[action];
+      render();
+    }
+  });
+
+  screen.addEventListener('submit', event => {
+    event.preventDefault();
+    if (event.target.id === 'new') {
+      made = true;
+      location.hash = 'trial';
+    }
+    if (event.target.id === 'change') {
+      words = new FormData(event.target).get('words');
+      render();
+    }
+  });
+
+  addEventListener('hashchange', render);
+  render();
+</script>
+</body>
+</html>
