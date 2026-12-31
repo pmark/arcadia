@@ -15,12 +15,63 @@ export interface ProjectSiteMust {
   text?: string;
 }
 
+/**
+ * Whether the site's visits are counted: the Project's one counting choice, and for a counted site what Preview
+ * and the daily report need. The token and the site tag are public; the operator copies them from one step.
+ */
+export interface ProjectSiteCounting {
+  choice: "counted" | "counted-elsewhere" | "not-counted";
+  /** counted-elsewhere: where. */
+  where?: string;
+  /** not-counted: why not. */
+  reason?: string;
+  /** counted: the site's key in the daily report (the project's name when absent). */
+  key?: string;
+  /** counted: Cloudflare's public beacon token, for the tag Preview adds when the build has none. */
+  token?: string;
+  /** counted: the Web Analytics site tag, for the daily report. */
+  siteTag?: string;
+  /** counted: the hosts whose visits are this site's (its address filter). */
+  hosts?: string[];
+  /** Folders left out of counting, like games. */
+  skip?: string[];
+  /** The daily report's config on this host. */
+  config?: string;
+}
+
 export interface ProjectSiteSettings {
   build: string;
   out: string;
   address: string;
   worker?: string;
   must: ProjectSiteMust[];
+  /** Asked for in setup; absent on a site set up before it was. */
+  counting?: ProjectSiteCounting;
+}
+
+/** One prepared operator step: the exact page, what to do there, where its answer goes and how long it takes. */
+export interface ProjectSiteStep {
+  page: string;
+  access: string;
+  keyPlace: string;
+  minutes: number;
+  command?: string;
+}
+
+/** What the Site page says about counting. */
+export interface ProjectSiteCountingView {
+  /** The Project's choice; null until one is made. */
+  choice: ProjectSiteCounting["choice"] | null;
+  /** "Visits are counted", "Counted elsewhere", "Not counted", "Needs a choice". */
+  label: string;
+  /** What it rests on, in a line. */
+  words: string;
+  /** Where the daily report's config stands for this site; null when it isn't counted here or has no config. */
+  report: { state: "written" | "hand-made" | "waiting" | "absent" | "removed" | "bad"; words: string } | null;
+  /** The one prepared step for a new domain's Cloudflare tag, while the token or site tag is missing (and no other site on its domain gives them). */
+  step: ProjectSiteStep | null;
+  /** What the host could tell: the daily report's config, and a site tag another site on this domain already uses. */
+  guess: { config: string | null; siteTag: string | null; token: string | null; hosts: string[] };
 }
 
 /** What the host could tell from the Project's checkout, to fill the guided setup in. */
@@ -56,6 +107,10 @@ export interface ProjectSitePreview {
   changes: ProjectSiteChanges;
   /** What must appear and doesn't; Publish is refused while any is listed. */
   missing: string[];
+  /** Why counting refuses Publish (no tag on a counted site, a policy that blocks it, a tag on an uncounted one). */
+  refused: string[];
+  /** What Preview did about Cloudflare's tag; null when the site isn't counted here. */
+  tag: { added: number; own: boolean; skip: string[] } | null;
   /** One press of Publish for this build. Null once used or while something is missing. */
   press: string | null;
 }
@@ -76,6 +131,7 @@ export interface ProjectSiteView {
   ownConfig: string | null;
   live: ProjectSiteLive | null;
   preview: ProjectSitePreview | null;
+  counting: ProjectSiteCountingView;
   /** A Publish is under way on this host. */
   sending: boolean;
 }

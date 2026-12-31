@@ -171,7 +171,15 @@
       "asked": "Same for each other missing connection.",
       "askedSource": "Plan live-products, task \"Show whether people find it, use it and buy it\", criterion 4",
       "built": "martianrover's site-analytics job has one prepared step (page, read-only access, Keychain item, 5 minutes, one command); Private Practice Now reads its own weekly report.",
-      "missing": "Number Trek's and MIDI Opener's sites aren't in the site-analytics report, so they say No report is set up, with no prepared step: adding a site needs its Cloudflare site tag and a beacon on the site, more than one step.",
+      "missing": "Number Trek's and MIDI Opener's sites aren't in the site-analytics report yet, so they say No report is set up. Setting a site up as counted in its Site view now gives one prepared step for its Cloudflare tag, writes it into the daily report's config and has Preview add the tag; nobody has done that for these two yet.",
+      "status": "open"
+    },
+    {
+      "id": "NB-site-counting-installed-device-proof",
+      "asked": "Works in the real installed app from host records, at 390 and 1440 px, publishing nothing. A sample rehearsal doesn't count.",
+      "askedSource": "Plan Arcadia Analytics: every site counted, or a reason why not, task \"Count a new site from its first Publish\", criterion 5",
+      "built": "Site setup's counting step, the daily report config write, the tag Preview adds and the Publish refusals run in the real host module (publishing/projectSite.ts) with real git builds; apps/web/scripts/check-site-counting.ts drives the built app's Site view through that module and LoopApi at 390 and 1440 pixels with Wrangler refusing every call.",
+      "missing": "An observed walk on the operator's installed app after this merges and the app updates: a real Project's Site view set up as counted from host records, its entry in the real daily report config, and a Preview with the tag, on a phone and a laptop, with Publish not pressed.",
       "status": "open"
     },
     {

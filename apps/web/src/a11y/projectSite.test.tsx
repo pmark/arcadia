@@ -35,10 +35,11 @@ async function render(node: React.ReactNode) {
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 const preview = (over: Partial<ProjectSitePreview> = {}): ProjectSitePreview => ({
   id: "abcdef012345", sha: SHA, builtAt: "2026-12-30T09:00:00Z", href: "/site-preview/rover/abcdef012345.t/", files: 3,
-  changes: { first: false, commits: ["0123456 Make the sky red"], more: 0, added: [], changed: ["site.css"], removed: [] }, missing: [], press: "press-1", ...over
+  changes: { first: false, commits: ["0123456 Make the sky red"], more: 0, added: [], changed: ["site.css"], removed: [] }, missing: [], refused: [], tag: null, press: "press-1", ...over
 });
 const base: ProjectSiteView = {
   project: "rover", title: "Rover", settings: null, ownConfig: "wrangler.toml", live: null, preview: null, sending: false,
+  counting: { choice: null, label: "Needs a choice", words: "Choose one: counted, counted elsewhere, or not counted with a reason. Publish waits for it.", report: null, step: null, guess: { config: null, siteTag: null, token: null, hosts: ["rover.example"] } },
   guess: { build: "npm ci && npm run build", out: "dist", worker: "rover", address: "https://rover.example/", notes: ["package.json has a build script."] }
 };
 
@@ -70,18 +71,41 @@ describe("a project's Site", () => {
     expect(document.querySelector(".pane-map .project-site")).not.toBeNull();
   });
 
-  it("sets the site up in four guided steps, filled in from the checkout, and keeps its own Cloudflare config", async () => {
+  it("sets the site up in five guided steps, filled in from the checkout, and keeps its own Cloudflare config", async () => {
     const client = fake(base);
     await render(<ProjectSite slug="rover" client={client} />);
-    expect(document.querySelectorAll(".site-steps > li")).toHaveLength(4);
+    expect(document.querySelectorAll(".site-steps > li")).toHaveLength(5);
     expect(document.body.textContent).toContain("This site has its own Cloudflare config, wrangler.toml. Publish uses it as it is");
     const inputs = [...document.querySelectorAll<HTMLInputElement>(".site-steps input")].map((i) => i.value);
     expect(inputs.slice(0, 3)).toEqual(["npm ci && npm run build", "dist", "https://rover.example/"]);
     act(() => [...document.querySelectorAll<HTMLButtonElement>(".site-offers button")].find((b) => b.textContent === "Add the feed")!.click());
+    act(() => document.querySelector<HTMLInputElement>('.site-count-choice input[value="counted"]')!.click());
+    await tick();
+    // Counted asks for the address filter, filled in from the address, and the public token and tag.
+    expect(document.querySelector<HTMLInputElement>('input[placeholder="example.com www.example.com"]')!.value).toBe("rover.example");
+    expect(document.body.textContent).toContain("Preview adds Cloudflare's tag with it");
     await act(async () => document.querySelector<HTMLFormElement>(".site-setup")!.requestSubmit());
     await tick();
     expect(client.calls).toEqual(["save"]);
     expect(document.querySelector(".site-settings")?.textContent).toContain("The feed");
+  });
+
+  it("says on the site's page whether visits are counted, and shows the one step for a new domain's tag", async () => {
+    const counting = { ...base.counting, choice: "counted" as const, label: "Visits are counted", words: "With Cloudflare Web Analytics.",
+      report: { state: "waiting" as const, words: "rover goes in the daily report's config once its Web Analytics site tag is in its settings." },
+      step: { page: "https://dash.cloudflare.com/x/web-analytics", access: "Add rover.example as a site, choose Enable with JS Snippet installation, then open Manage site", keyPlace: "the public token and the site tag go in this site's counting settings", minutes: 5 } };
+    await render(<ProjectSite slug="rover" client={fake({ ...base, counting, settings: { build: "", out: ".", address: "https://rover.example/", must: [], counting: { choice: "counted", hosts: ["rover.example"] } } })} />);
+    const said = document.querySelector(".site-counting")!.textContent;
+    expect(said).toContain("Visits are counted. With Cloudflare Web Analytics.");
+    expect(said).toContain("Add rover.example as a site");
+    expect(document.querySelector<HTMLAnchorElement>(".site-tag-step a")!.href).toBe("https://dash.cloudflare.com/x/web-analytics");
+  });
+
+  it("refuses Publish when counting says so, and says why", async () => {
+    const view = { ...base, settings: { build: "", out: ".", address: "https://rover.example/", must: [] }, preview: preview({ refused: ["Choose whether this site's visits are counted, in its settings"], press: null }) };
+    await render(<ProjectSite slug="rover" client={fake(view)} />);
+    expect(document.querySelector('.site-preview [role="alert"]')?.textContent).toContain("Publish is refused.Choose whether this site's visits are counted");
+    expect(document.querySelector<HTMLButtonElement>(".site-preview .btn-primary")!.disabled).toBe(true);
   });
 
   it("refuses Publish and says what is missing", async () => {
