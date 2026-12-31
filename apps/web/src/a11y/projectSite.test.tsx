@@ -97,6 +97,12 @@ describe("a project's Site", () => {
     window.location.hash = "#/p/ppn/site";
     for (let i = 0; i < 6; i++) await tick();
     expect(document.querySelector(".pane-map .project-site")).not.toBeNull();
+    const counted = () => document.querySelector<HTMLInputElement>('.site-count-choice input[value="counted"]')!;
+    await act(async () => counted().click());
+    expect(counted().checked).toBe(true);
+    window.location.hash = "#/p/arcadia/site";
+    for (let i = 0; i < 6; i++) await tick();
+    expect(counted().checked).toBe(false);
   });
 
   it("sets the site up in five guided steps, filled in from the checkout, and keeps its own Cloudflare config", async () => {
