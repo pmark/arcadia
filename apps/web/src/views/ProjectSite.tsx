@@ -280,6 +280,7 @@ function Preview({ preview, live, busy, publish }: { preview: ProjectSitePreview
       <h3 className="t-heading" id={`preview-${preview.id}`}>Preview of {shortSha(preview.sha)}</h3>
       <p className="t-small">Merged main, built {when(preview.builtAt)} in a clean copy: {preview.files} {preview.files === 1 ? "file" : "files"}.</p>
       <p><a className="btn" href={preview.href} target="_blank" rel="noopener noreferrer">Open this preview</a></p>
+      <p className="t-small">A preview remembers nothing: what a page saves is gone when you leave that page. The published site keeps it.</p>
       <div className="stack t-small">
         <strong>{c.first ? "What goes up: the first publish from Operator" : live ? "What changed since the live version" : "What changed"}</strong>
         {c.commits.length > 0 ? <ul>{c.commits.map((line) => <li key={line}>{line}</li>)}{c.more > 0 && <li>and {c.more} more commits</li>}</ul> : !c.first && <p>No new commits since the live version.</p>}

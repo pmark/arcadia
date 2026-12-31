@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 import { OPERATOR_API_PREFIX, type OperatorSource } from "../../src/contract/operator.ts";
 import { PROJECT_SITE_PATH } from "../../src/contract/projectSite.ts";
@@ -160,6 +161,32 @@ describe("Preview (criterion 2)", () => {
     const css = await fetchPreview(made, `${preview.href}site.css`);
     expect(css.body).toContain(`url(${preview.href}sky.png)`);
     expect((await fetchPreview(made, preview.href.replace(/\.[^./]+\/$/, ".wrongtokenwrongtokenwrongtokenwrongtokenxyz/"))).status).toBe(404);
+  });
+
+  it("gives each page storage of its own where the browser refuses it, and leaves the real one alone", async () => {
+    const repo = project();
+    const { sites: made } = sites(repo, cloud());
+    await made.save("rover", SETTINGS);
+    const { body } = await fetchPreview(made, (await made.preview("rover")).preview!.href);
+    expect(body).toMatch(/^<!doctype html><script>/);
+    const script = /<script>([\s\S]*?)<\/script>/.exec(body)![1];
+    // An opaque origin: reading either one throws.
+    const refused = { configurable: true, get: () => { throw new Error("SecurityError"); } };
+    const window = Object.defineProperties({}, { localStorage: refused, sessionStorage: refused }) as { localStorage: Storage; sessionStorage: Storage };
+    runInNewContext(script, { window });
+    const { localStorage } = window;
+    localStorage.setItem("who", "fox");
+    localStorage.setItem("n", 1 as unknown as string);
+    expect([localStorage.getItem("who"), localStorage.getItem("n"), localStorage.getItem("toString"), localStorage.length]).toEqual(["fox", "1", null, 2]);
+    expect(Object.keys(localStorage)).toEqual(["who", "n"]);
+    localStorage.removeItem("who");
+    expect(localStorage.key(0)).toBe("n");
+    localStorage.clear();
+    expect(localStorage.length).toBe(0);
+    expect(window.sessionStorage).not.toBe(localStorage);
+    const own = { localStorage: "real", sessionStorage: "real" };
+    runInNewContext(script, { window: own });
+    expect(own).toEqual({ localStorage: "real", sessionStorage: "real" });
   });
 
   it("says what changed since the live version", async () => {
