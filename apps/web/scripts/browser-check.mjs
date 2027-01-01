@@ -37,6 +37,7 @@ const ROOT = resolve(HERE, "..", "..", "..");
 /** The repository's own checks that run in the check browser with no port. */
 export const CHECKS = Object.freeze({
   scheduled: { file: "check-scheduled.ts", default: false },
+  "room-follow-up": { file: "check-room-follow-up.ts", default: false },
   "lab-site": { file: "check-lab-site.mjs", default: false },
   "site-counting": { file: "check-site-counting.ts", default: false },
   "walk-away": { file: "check-walk-away.mjs", default: true },

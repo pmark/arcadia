@@ -6,7 +6,7 @@
  *  1. an explicit about (the caller never routes those);
  *  2. plain reading, no model: "new thread", a Focus Board step code, "PR n",
  *     a thread's title in the words, the answer to the question Rowan just
- *     asked, or a follow-up about work started from the room minutes ago;
+ *     asked, or a follow-up to the latest exchange;
  *  3. a classifier (ARCADIA_ROUTE_MODEL, default haiku) over ROUTE_CANDIDATES
  *     threads or fewer plus the operator's last ROUTE_CORRECTIONS moves.
  *
@@ -23,8 +23,6 @@ import { GENERAL_KEY, GENERAL_TOPIC, REPLY_WINDOW_MS, ROUTE_CHOICES, TOPIC_TITLE
 
 export const ROUTE_CANDIDATES = 12;
 export const ROUTE_CORRECTIONS = 10;
-/** A follow-up this soon after the room started work goes to that work's thread. */
-export const FOLLOW_UP_MS = 10 * 60_000;
 /** This many of the last corrections to one thread make a Learned proposal. */
 export const REPEATED_CORRECTIONS = 3;
 
@@ -57,7 +55,7 @@ export interface RoutedMessage {
   route: MessageRoute;
   /** A new topic thread to start first (its title); `about` is then filled in by the caller. */
   newTopic?: string;
-  /** The running task the message follows up on: Rowan passes it to the worker. */
+  /** The running task that can receive a follow-up instruction. */
   relay?: { taskId: string; title: string };
 }
 
@@ -70,7 +68,8 @@ export interface ThreadRouter {
 const NEW_THREAD = /\b(?:new|separate|another|its own) (?:thread|topic)\b/i;
 const PR_NUMBER = /\b(?:PR|pull request)\s*#?\s*(\d{1,6})\b/gi;
 /** Words that point back at something just said ("make it bigger", "that too"). */
-const POINTS_BACK = /\b(?:it|its|it's|that|this|these|those|them|also|too|instead|again|as well|one more|bigger|smaller|larger|more|less)\b/i;
+const POINTS_BACK = /^(?:(?:please|(?:can|could|would) you|go ahead and)\s+)*(?:\S+\s+){0,2}(?:it|its|this|that|these|those|them)\b|^(?:simpler|bigger|smaller|larger|less|more|one more)\b/i;
+const CONSEQUENTIAL = /(?:^|[.;]\s*|\band\s+)(?:(?:please|(?:can|could|would) you|go ahead and)\s+)*(?:delete|erase|purge|wipe|drop|destroy|remove|publish|deploy|submit|merge|send|charge|pay|spend|buy|transfer|overwrite|revoke|reset|get rid of|make (?:it|this|that) public)\b/i;
 
 const norm = (text: string) => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
 const wordsOf = (m: ConversationMessage) => m.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join(" ").replace(/\s+/g, " ").trim();
@@ -86,9 +85,10 @@ export interface RouteContext {
   steps: BoardStep[];
 }
 
-/** Plain reading (step 2): a sure route, or null to ask the classifier. */
+/** Plain reading (step 2): a route or clarification, or null to ask the classifier. */
 export function readThreadPlainly(text: string, ctx: RouteContext): RoutedMessage | null {
   const sure = (about: About, by: MessageRoute["by"] = "plain"): RoutedMessage => ({ about, route: { sure: true, by } });
+  const clarify = (choices: { key: ThreadKey; title: string }[], question: string, about: About = { kind: "topic", id: GENERAL_TOPIC }): RoutedMessage => ({ about, route: { sure: false, by: "follow-up", choices, question } });
   if (NEW_THREAD.test(text)) return { about: { kind: "topic", id: GENERAL_TOPIC }, route: { sure: true, by: "new" }, newTopic: topicTitle(text.replace(NEW_THREAD, " ")) };
 
   const codes = [...new Set([...text.matchAll(STEP_CODE)].map((m) => m[1].toUpperCase()))];
@@ -111,47 +111,33 @@ export function readThreadPlainly(text: string, ctx: RouteContext): RoutedMessag
   const said = norm(text);
   const titled = ctx.threads.filter((t) => t.key !== GENERAL_KEY && norm(t.title).trim().length >= 8 && said.includes(norm(t.title)));
   if (titled.length === 1) return sure(titled[0].about);
+  if (titled.length > 1 && POINTS_BACK.test(text)) return clarify(titled.slice(0, ROUTE_CHOICES), "Which thread do you mean?");
 
-  // The answer to the question Rowan just asked: the newest message, a question, minutes ago.
-  const last = ctx.messages.at(-1);
-  if (last && last.from.kind === "persona" && /\?\s*$/.test(wordsOf(last)) && ctx.now - Date.parse(last.at) <= REPLY_WINDOW_MS) {
-    const key = last.thread?.key ?? (last.about ? threadKey(last.about) : GENERAL_KEY);
-    const about = parseThreadKey(key);
-    if (about) return sure(about, "reply");
+  // Background worker notices and card events never take over the exchange.
+  const last = ctx.messages.filter((m) => m.from.kind === "operator" || (m.from.kind === "persona" && m.from.persona === "rowan")).at(-1);
+  const about = last ? parseThreadKey(last.thread?.key ?? (last.about ? threadKey(last.about) : GENERAL_KEY)) : null;
+  if (POINTS_BACK.test(text)) {
+    const tasks = last?.parts.flatMap((p) => p.kind === "started" ? p.tasks : []) ?? [];
+    const choices = ctx.tasks.filter((t) => tasks.includes(t.id)).map((t) => ({ key: threadKey({ kind: "task", id: t.id }), title: t.title }));
+    if (choices.length > 1) return clarify(choices.slice(0, ROUTE_CHOICES), "Which thread do you mean?");
+    if (CONSEQUENTIAL.test(text)) {
+      const choices = choicesFor([about ? threadKey(about) : null], routeCandidates(ctx));
+      return clarify(choices, "Which thread should this affect?", about ?? undefined);
+    }
+    const target = about ?? { kind: "topic", id: GENERAL_TOPIC };
+    const task = followUpTask(target, ctx.tasks);
+    return { ...sure(target, "follow-up"), ...(task ? { relay: { taskId: task.id, title: task.title } } : {}) };
   }
-
-  const follow = followUpTask(text, ctx);
-  if (follow) return { about: { kind: "task", id: follow.id }, route: { sure: true, by: "follow-up" }, relay: { taskId: follow.id, title: follow.title } };
+  if (last && about && !last.route?.question && last.from.kind === "persona" && /\?\s*$/.test(wordsOf(last)) && ctx.now - Date.parse(last.at) <= REPLY_WINDOW_MS) return sure(about, "reply");
   return null;
 }
 
-/**
- * Work the room started in the last FOLLOW_UP_MS, still going, when the
- * words point back at it ("make it bigger"): the newest such task. None when
- * one turn started several at once: which one is the classifier's to weigh,
- * or the operator's to say.
- */
-export function followUpTask(text: string, ctx: Pick<RouteContext, "now" | "tasks" | "messages">): LoopTask | null {
-  if (!POINTS_BACK.test(text)) return null;
-  const startedAt = (t: LoopTask): number => {
-    // The note the start verb wrote in the task's thread, else the task's own time.
-    const note = ctx.messages.find((m) => m.about?.kind === "task" && m.about.id === t.id && m.from.kind === "system" && /^Started “/.test(wordsOf(m)));
-    return Date.parse(note?.at ?? t.createdAt ?? t.attempts[0]?.startedAt ?? "");
-  };
-  const fresh = ctx.tasks
-    .filter((t) => !finished(t) && (t.ask !== undefined || ctx.messages.some((m) => m.about?.kind === "task" && m.about.id === t.id)))
-    .map((t) => ({ t, at: startedAt(t) }))
-    .filter(({ at }) => Number.isFinite(at) && ctx.now - at >= 0 && ctx.now - at <= FOLLOW_UP_MS)
-    .sort((a, b) => b.at - a.at);
-  // Several started by one turn (a fan-out): "make it bigger" could mean any of them, so the words don't settle it.
-  if (fresh.length > 1 && fresh[0].at - fresh[1].at <= SAME_TURN_MS) return null;
-  return fresh[0]?.t ?? null;
+/** Only a running task in the chosen thread can receive an implicit worker note. */
+function followUpTask(about: About, tasks: LoopTask[]): LoopTask | undefined {
+  return about.kind === "task" ? tasks.find((t) => t.id === about.id && t.status === "running" && !t.withdrawn) : undefined;
 }
 
-/** Tasks started this close together came from one turn. */
-const SAME_TURN_MS = 2 * 60_000;
-
-/** The threads a classifier picks from: General, the follow-up's task, then the list's order (needs-you, then recent), ROUTE_CANDIDATES or fewer. */
+/** The threads a classifier picks from, including General and the most relevant open threads. */
 export function routeCandidates(ctx: RouteContext): RouteCandidate[] {
   const out: RouteCandidate[] = [];
   const add = (key: ThreadKey, title: string, preview = "") => {

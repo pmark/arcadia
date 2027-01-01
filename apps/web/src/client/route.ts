@@ -33,7 +33,7 @@ export function pairIds(messages: ConversationMessage[], saidId: string): string
   const ids = [saidId];
   for (const m of messages.slice(i + 1)) {
     if (m.from.kind === "operator") break;
-    if (!key || !m.thread || m.thread.key === key) ids.push(m.id);
+    if (m.from.kind === "persona" && (!key || !m.thread || m.thread.key === key)) ids.push(m.id);
   }
   return ids;
 }
@@ -53,6 +53,7 @@ export function routedSentence(threadName: string, words: string): string {
 export interface Moved {
   to: ThreadKey;
   title: string;
+  workerCorrection?: string;
   undo: () => Promise<void>;
 }
 
@@ -61,11 +62,12 @@ export async function moveRouted(source: OperatorSource, slug: string, messages:
   if (!source.addThread) throw new Error("Threads can't be changed on this host.");
   const from = said.thread?.key ?? null;
   const ids = pairIds(messages, said.id);
-  let title = to;
-  for (const id of ids) title = (await source.addThread(slug, { messageId: id, to })).title;
+  const { title, workerCorrection } = await source.addThread(slug, { messageId: said.id, to });
+  for (const id of ids.slice(1)) await source.addThread(slug, { messageId: id, to });
   return {
     to,
     title,
+    workerCorrection,
     undo: async () => {
       if (from) for (const id of ids) await source.addThread!(slug, { messageId: id, to: from });
     }

@@ -136,7 +136,7 @@ import { endHold, holdChoice } from "./hold.js";
 import { recoveryFor, recoveryOn } from "./recovery.js";
 import { HANDLED_SHOWN, handledSince, readTriageRecord, triage, triageFacts, triageOn, type Triage, type TriageView } from "./triage.js";
 import { troublesOf } from "./trouble.js";
-import { changeTaskNote, LaunchClaimedError, type CommitHold, launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, taskNotes, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
+import { changeTaskNote, correctWorkerNote, noteToWorker, LaunchClaimedError, type CommitHold, launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, taskNotes, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
 import type {
   CardBatch,
   DecisionCard,
@@ -2183,8 +2183,13 @@ export class LoopApi {
    * The operator's Resume: continues the task's latest session with their
    * message, as a new attempt. Every hand-launch rail holds.
    */
-  resumeTask(slug: string, taskId: string, message: string, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<LaunchResult> {
-    return resumeTask(this.workerDeps(deps), slug, taskId, message);
+  async resumeTask(slug: string, taskId: string, message: string, deps: Omit<TickDeps, "store" | "env" | "now">, noteOnly = false): Promise<LaunchResult> {
+    const worker = this.workerDeps(deps);
+    return noteOnly ? noteToWorker(worker, slug, taskId, message) : resumeTask(worker, slug, taskId, message);
+  }
+
+  correctWorkerNote(slug: string, taskId: string, attemptId: string, noteId: string, deps: Pick<TickDeps, "launcher">): string {
+    return correctWorkerNote({ ...deps, store: this.store }, slug, taskId, attemptId, noteId);
   }
 
   /** The operator's notes to the task's session: queued, delivered or missed (notes.ts). Read-only. */

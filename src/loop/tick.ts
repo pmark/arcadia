@@ -1512,6 +1512,7 @@ export interface LaunchResult {
   taskId: string;
   attemptId: string;
   persona: string;
+  noteId?: string;
 }
 
 /** The launch claimed its attempt, then its worker did not start (or its start is unknown): the attempt is the receipt. */
@@ -2025,8 +2026,34 @@ export function noteToWorker(deps: Pick<TickDeps, "store" | "launcher" | "now">,
   if (!attempt.workerId) throw new Error(`"${task.title}" is still starting; try again in a moment.`);
   const dir = deps.launcher.notesDir?.({ id: attempt.workerId }) ?? null;
   if (!dir) throw new Error(`"${task.title}" is running, and this worker can't take notes while it runs. Once it stops, write again to pick its session back up.`);
-  writeNote(dir, message, now());
-  return { taskId: task.id, attemptId: attempt.id, persona: task.persona };
+  const noteId = writeNote(dir, message, now()).slice(0, -3);
+  return { taskId: task.id, attemptId: attempt.id, persona: task.persona, noteId };
+}
+
+/** Withdraw a queued instruction or correct the worker that has already taken it. */
+export function correctWorkerNote(deps: Pick<TickDeps, "store" | "launcher" | "now">, slug: string, taskId: string, attemptId: string, noteId: string): string {
+  const task = deps.store.requireProject(slug).tasks.find((item) => item.id === taskId);
+  const attempt = task?.attempts.find((a) => a.id === attemptId);
+  const dir = attempt?.workerId ? deps.launcher.notesDir?.({ id: attempt.workerId }) : null;
+  if (!dir) return "Couldn’t verify the original worker instruction.";
+  try {
+    withdrawNote(dir, noteId);
+    return "Withdrew the instruction before the worker read it.";
+  } catch {
+    // A worker or the completion sweep may have claimed it during Move.
+  }
+  const original = listNotes(dir).find((note) => note.id === noteId);
+  if (original?.state === "missed") return "The worker finished before reading the instruction.";
+  const latest = task?.attempts.at(-1);
+  if (original?.state !== "delivered" || !task || !attempt || !latest || (latest.id !== attemptId && (!attempt.sessionId || latest.sessionId !== attempt.sessionId))) {
+    return "Couldn’t verify a correction with the original worker.";
+  }
+  try {
+    noteToWorker(deps, slug, taskId, `Correction from the operator: disregard this earlier instruction. It belonged in another thread. Stop acting on it and report any work already done from it.\n\n${original.text}`.slice(0, 4000));
+    return "Queued a correction for the original worker.";
+  } catch {
+    return "The worker took the instruction before Move. A correction could not be queued.";
+  }
 }
 
 /**

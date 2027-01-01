@@ -22,7 +22,7 @@ import { addPreference, PREFERENCE_MAX } from "./preferences.ts";
 import { LEARNING_MAX, redact, selfProject, type LearnedStore } from "./learned.ts";
 import { inForce, scopeWords, type LearnedMark, type Learning, type LearningKind, type LearningScope } from "../src/contract/learned.ts";
 import { appendFileSync, mkdirSync } from "node:fs";
-import { GENERAL_TOPIC, ownAbout, taskOfPr } from "../src/contract/threads.ts";
+import { GENERAL_TOPIC, ownAbout, taskOfPr, threadKey } from "../src/contract/threads.ts";
 import { nameIds, readNames } from "../src/contract/names.ts";
 import { dirname } from "node:path";
 import { execFile } from "node:child_process";
@@ -61,6 +61,8 @@ export interface ActionTurn {
   onStarted?: (taskId: string) => void;
   /** The operator's message this turn answers: what a draft item points back to (its "Why"). */
   messageId?: string;
+  /** An implicit follow-up can only tell this already-running worker. */
+  followUpTaskId?: string;
   /** What Arcadia already saved (or asked) from a reminder inside this turn's message; save_schedule never saves it again. */
   scheduled?: string[];
 }
@@ -123,7 +125,7 @@ function partsAbout(parts: MessagePart[] = []): About | undefined {
 }
 
 /** What a verb did: Rowan's words, the note's words and parts, and the thread the note belongs to when the verb names an item. */
-type VerbResult = { done: string; noteText: string; parts?: MessagePart[]; quiet?: boolean; about?: About };
+type VerbResult = { done: string; noteText: string; parts?: MessagePart[]; quiet?: boolean; about?: About; workerInstruction?: ConversationMessage["workerInstruction"] };
 
 const QUOTE: ParamSpec = {
   type: "string",
@@ -210,14 +212,15 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
     }
   };
   /** A system note in a Project's conversation, in the thread of what it is about (the item it names, else the turn's thread, else General). */
-  const note = async (slug: string, text: string, extra: MessagePart[] = [], about?: About) => {
+  const note = async (slug: string, text: string, extra: MessagePart[] = [], about?: About, workerInstruction?: ConversationMessage["workerInstruction"]) => {
     const message: ConversationMessage = {
       id: `coord-act-${now().getTime().toString(36)}-${(seq += 1).toString(36)}`,
       project: slug,
       at: now().toISOString(),
       from: { kind: "system" },
       // A note never shows a raw id: a known one becomes its thread's name as a link.
-      parts: [{ kind: "text", text: nameIds(text, await readNames(opts.source, slug)) }, ...extra]
+      parts: [{ kind: "text", text: nameIds(text, await readNames(opts.source, slug)) }, ...extra],
+      ...(workerInstruction ? { workerInstruction } : {})
     };
     message.about = about ?? ownAbout(message) ?? { kind: "topic", id: GENERAL_TOPIC };
     await opts.log.append(message);
@@ -262,7 +265,7 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
         if (!safeRecord({ project: turn.slug, verb: name, args: rest, quote: logQuote, outcome: "done", result: result.done })) problems.push("its log line couldn't be written");
         try {
           // A quiet verb's mark rides on the coordinator's reply instead of a note of its own.
-          if (!result.quiet) await note(turn.slug, `${result.noteText} (${personaName(persona)}, on your words: “${String(logQuote).trim()}”)`, result.parts, result.about ?? partsAbout(result.parts) ?? turn.about);
+          if (!result.quiet) await note(turn.slug, `${result.noteText} (${personaName(persona)}, on your words: “${String(logQuote).trim()}”)`, result.parts, result.about ?? partsAbout(result.parts) ?? turn.about, result.workerInstruction);
         } catch {
           problems.push("its note couldn't be added to the conversation; mention it in your reply");
         }
@@ -458,16 +461,22 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
         run: gated("tell_worker", async ({ taskId, message, quote }) => {
           if (typeof taskId !== "string" || !taskId.trim()) throw new Error("taskId is required.");
           if (typeof message !== "string" || !message.trim()) throw new Error("message is required.");
+          if (turn.followUpTaskId && taskId.trim() !== turn.followUpTaskId) throw new Error("This follow-up belongs to another thread.");
+          const original = turn.messageId ? (await opts.source.conversation(turn.slug)).find((m) => m.id === turn.messageId) : undefined;
+          if (original?.thread && original.about && original.thread.key !== threadKey(original.about)) throw new Error("The operator moved this message. Ask in its new thread before passing it on.");
           const words = String(quote ?? "").trim();
           // The worker sees the operator's own words beside Rowan's, so nothing is lost in the retelling.
           const text = message.includes(words) ? message.trim() : `${message.trim()}\n\n(The operator's words: “${words}”)`;
           const before = (await opts.source.project(turn.slug)).tasks.find((t) => t.id === taskId.trim());
-          const task = await opts.source.resumeTask(turn.slug, taskId.trim(), text.slice(0, 4000));
+          const task = turn.followUpTaskId
+            ? await opts.source.resumeTask(turn.slug, taskId.trim(), text.slice(0, 4000), true)
+            : await opts.source.resumeTask(turn.slug, taskId.trim(), text.slice(0, 4000));
           const name = personaName(task.persona);
           const asNote = before?.status === "running";
           return {
             done: asNote ? `Told ${name} on “${task.title}”; it picks this up after its next step.` : `${name} picked “${task.title}” back up with your words.`,
             noteText: asNote ? `Told ${name} on “${task.title}”` : `Resumed “${task.title}” with ${name}`,
+            ...(turn.messageId && task.workerNote ? { workerInstruction: { messageId: turn.messageId, taskId: task.id, ...task.workerNote } } : {}),
             parts: [{ kind: "ref", ref: { kind: "task", id: task.id } }]
           };
         })

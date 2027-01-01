@@ -39,13 +39,13 @@ async function sent(route: MessageRoute, opts: { reply?: boolean } = {}) {
   return { html, source, project, task, key, said, reply, messages, threads };
 }
 
-describe("2. sure: filed, above the composer with its mark; the reply under it with no second mark; no toast, no 'Sent to'", () => {
-  it("draws the pair above the composer, one mark, no 'Sent to' and nothing that pops up", async () => {
+describe("2. sure: both messages show their thread above the composer", () => {
+  it("draws the pair above the composer with a mark on each message", async () => {
     const { html, task } = await sent({ sure: true, by: "follow-up" });
     const pair = html.slice(html.indexOf('class="room-routed'), html.indexOf('class="room-composer"'));
     expect(pair).toContain("make it bigger");
     expect(pair).toContain("I passed that to Ellis.");
-    expect(pair.match(/class="thread-mark"/g)).toHaveLength(1);
+    expect(pair.match(/class="thread-mark"/g)).toHaveLength(2);
     expect(pair).toContain(`aria-label="in thread ${task.title}"`);
     expect(pair.indexOf("make it bigger")).toBeLessThan(pair.indexOf("I passed that to Ellis."));
     expect(html).not.toContain("Sent to");

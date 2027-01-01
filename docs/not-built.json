@@ -2,6 +2,62 @@
   "schema": "arcadia-not-built-v1",
   "items": [
     {
+      "id": "NB-one-conversation-coe-name",
+      "asked": "Renaming the coordinator to Coe.",
+      "askedSource": "One conversation with Coe across every project, plan leaves out (worker brief)",
+      "built": "The conversation uses the coordinator name from Settings.",
+      "missing": "The default-name cutover belongs to coe-default-name-cutover-20261230.",
+      "status": "open"
+    },
+    {
+      "id": "NB-one-conversation-session-controls",
+      "asked": "Any button or setting for the operator to start, stop, resume or hand off a session.",
+      "askedSource": "One conversation with Coe across every project, plan leaves out (worker brief)",
+      "built": "Move can withdraw or correct a note to a worker.",
+      "missing": "Session controls are outside this plan.",
+      "status": "open"
+    },
+    {
+      "id": "NB-one-conversation-old-relay",
+      "asked": "The older Rowan and Signal handoff relay and its spend check.",
+      "askedSource": "One conversation with Coe across every project, plan leaves out (worker brief)",
+      "built": "The existing worker note path handles corrections.",
+      "missing": "Engine work on the older relay and its spend check is paused.",
+      "status": "open"
+    },
+    {
+      "id": "NB-one-conversation-assignment-picker",
+      "asked": "The @ picker and the list of who was assigned under each reply",
+      "askedSource": "One conversation with Coe across every project, plan leaves out (worker brief)",
+      "built": "Messages show their thread and the conversation offers Move.",
+      "missing": "The picker and assignment list belong to pull request 4023 and its plan.",
+      "status": "open"
+    },
+    {
+      "id": "NB-one-conversation-new-approvals",
+      "asked": "New approvals.",
+      "askedSource": "One conversation with Coe across every project, plan leaves out (worker brief)",
+      "built": "The existing approval rules still cover work that needs operator approval.",
+      "missing": "A new approval mechanism is outside this plan.",
+      "status": "open"
+    },
+    {
+      "id": "NB-one-conversation-installed-follow-up",
+      "asked": "Checked in the installed app at 390 and 1440 px, by text and by voice.",
+      "askedSource": "Send ‘make that simpler’ to the latest topic, with Move, acceptance criterion 4 (worker brief)",
+      "built": "The built app passes text and simulated speech-input checks at 390 and 1440 px on isolated host records. START_HERE.md and docs/loop.md describe the flow.",
+      "missing": "The installed candidate walkthrough with the operator's microphone and real Project records at both widths.",
+      "status": "open"
+    },
+    {
+      "id": "NB-one-conversation-correction-ended-worker",
+      "asked": "An instruction already passed to a worker is withdrawn or corrected there, and the screen says which.",
+      "askedSource": "Send ‘make that simpler’ to the latest topic, with Move, acceptance criterion 3 (worker brief)",
+      "built": "Move withdraws an unread worker note or queues a correction for a running worker that read it. The screen reports the result and says when a correction could not be queued.",
+      "missing": "A worker that already read the instruction and exited cannot receive a correction through the live note channel.",
+      "status": "open"
+    },
+    {
       "id": "NB-weekly-audit-host",
       "asked": "pmark's own sites have no saved run, so make a first one of each.",
       "askedSource": "Once a week, suggest the one change most worth making, acceptance criterion 1",

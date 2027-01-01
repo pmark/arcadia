@@ -20,11 +20,9 @@ import { createAgentSdkThreadClassifier } from "./agentSdkRuntime.ts";
 import { routeModel, threadRouterFromEnv } from "./host.ts";
 import {
   DEFAULT_ROUTE_MODE,
-  FOLLOW_UP_MS,
   ROUTE_CANDIDATES,
   ROUTE_CORRECTIONS,
   createThreadRouter,
-  followUpTask,
   parseThreadGuess,
   readThreadPlainly,
   routeCandidates,
@@ -231,25 +229,55 @@ describe("7. the replay sets the mode", () => {
   });
 });
 
-describe("8. a follow-up within 10 minutes of work the room started goes to that task, and Rowan relays it", () => {
+describe("8. follow-ups use the latest exchange", () => {
+  it("files a subjectless follow-up in the latest exchange after a topic switch", () => {
+    const about = { kind: "topic", id: "billing" } as const;
+    const c = ctx({ tasks: [backTask], messages: [
+      ...backButton,
+      msg("switch", "2026-12-13T10:28:00Z", { kind: "operator" }, "Let's look at billing", about),
+      msg("billing-reply", "2026-12-13T10:29:00Z", { kind: "persona", persona: "rowan" }, "Here's the billing copy.", about),
+      msg("progress", "2026-12-13T10:29:30Z", { kind: "system" }, "The worker is still going.", { kind: "task", id: BACK_TASK })
+    ] });
+    expect(readThreadPlainly("make that simpler", c)).toEqual({ about, route: { sure: true, by: "follow-up" } });
+  });
+
   it("replays the Back-button exchange plus 'make it bigger': filed in the Back button's thread", () => {
     const at = Date.parse("2026-12-13T10:27:00.000Z");
     const c = ctx({ now: at, messages: backButton, tasks: [backTask], threads: [summary("topic:general", "General"), summary(`task:${BACK_TASK}`, BACK_TITLE)] });
     const r = readThreadPlainly("make it bigger", c)!;
     expect(r).toEqual({ about: { kind: "task", id: BACK_TASK }, route: { sure: true, by: "follow-up" }, relay: { taskId: BACK_TASK, title: BACK_TITLE } });
-    // Ten minutes on, or once the work is done, it is no longer a follow-up.
-    expect(followUpTask("make it bigger", { ...c, now: Date.parse("2026-12-13T10:24:10.705Z") + FOLLOW_UP_MS + 1 })).toBeNull();
-    expect(followUpTask("make it bigger", { ...c, tasks: [{ ...backTask, status: "done" }] })).toBeNull();
-    // Words that point at nothing just said are not a follow-up.
-    expect(followUpTask("what's on the roadmap", c)).toBeNull();
+    expect(readThreadPlainly("make it bigger", { ...c, now: NOW + 60 * 60_000 })).toEqual(r);
+    expect(readThreadPlainly("make it bigger", { ...c, tasks: [{ ...backTask, status: "done" }] })).toEqual({ about: r.about, route: r.route });
+    expect(readThreadPlainly("what's on the roadmap", c)).toBeNull();
   });
 
   it("isn't sure which task 'make it bigger' means when one turn started several", () => {
     const at = Date.parse("2026-12-13T10:27:00.000Z");
     const twin = { ...backTask, id: "task_twin", title: "Fix the copy" };
-    const twinNote: ConversationMessage = { ...backButton[1], id: "twin-note", about: { kind: "task", id: twin.id } };
-    const c = ctx({ now: at, messages: [...backButton, twinNote], tasks: [backTask, twin], threads: [summary("topic:general", "General")] });
-    expect(followUpTask("make it bigger", c)).toBeNull();
+    const reply: ConversationMessage = { ...backButton[2], parts: [...backButton[2].parts, { kind: "started", tasks: [BACK_TASK, twin.id] }] };
+    const c = ctx({ now: at, messages: [...backButton.slice(0, 2), reply], tasks: [backTask, twin] });
+    expect(readThreadPlainly("make it bigger", c)).toMatchObject({ route: { sure: false, question: "Which thread do you mean?", choices: [{ key: `task:${BACK_TASK}` }, { key: `task:${twin.id}` }] } });
+  });
+
+  it.each([
+    ["delete that", false, "Which thread should this affect?"],
+    ["make that simpler", true, "Which thread do you mean?"]
+  ])("asks once and runs no coordinator tools for %s when clarification is needed", async (text, fanOut, question) => {
+    let append: (m: ConversationMessage) => void = () => {};
+    const source = createFixtureSource({ exposeLog: (fn) => (append = fn) });
+    const log = { append: (m: ConversationMessage) => append(m) };
+    const tasks = (await source.project(SLUG)).tasks.slice(0, 2);
+    const latest = msg("last", "2026-12-31T10:00:00Z", { kind: "persona", persona: "rowan" }, "Here's what I found.", { kind: "task", id: tasks[0].id });
+    if (fanOut) latest.parts.push({ kind: "started", tasks: tasks.map((t) => t.id) });
+    append(latest);
+    let turns = 0;
+    const runtime: CoordinatorRuntime = { async *turn() { turns += 1; yield { kind: "done", text: "Unexpected runtime reply" }; } };
+    const coordinator = createCoordinatorChat({ source, log, runtime, router: createThreadRouter({ source }) });
+    await stream(coordinator, { text });
+    const all = await source.conversation(SLUG);
+    expect(turns).toBe(0);
+    expect(all.filter((m) => m.from.kind === "persona" && m.parts.some((p) => p.kind === "text" && p.text === question))).toHaveLength(1);
+    expect(all.at(-1)?.route?.question).toBe(question);
   });
 
   it("on a live host, the follow-up lands in the task's thread and Rowan passes it to the running worker with tell_worker", async () => {
@@ -270,7 +298,10 @@ describe("8. a follow-up within 10 minutes of work the room started goes to that
           yield { kind: "done", text: "I started Ellis on a Back button." };
         } else {
           const taskId = input.about!.join(" ").match(/task (task_[0-9a-f]+)/)![1];
-          told.push(await input.actions!.find((a) => a.name === "tell_worker")!.run({ taskId, message: "Make the Back button bigger.", quote: "make it bigger" }));
+          expect(input.actions!.map((a) => a.name)).toEqual(["tell_worker"]);
+          const tell = input.actions![0];
+          expect(await tell.run({ taskId: "older-task", message: "Make the older task bigger.", quote: "make it bigger" })).toMatch(/^Not done/);
+          told.push(await tell.run({ taskId, message: "Make the Back button bigger.", quote: "make it bigger" }));
           yield { kind: "done", text: "I passed that to Ellis." };
         }
       }

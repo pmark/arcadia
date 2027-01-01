@@ -280,7 +280,7 @@ export function RoomView({
   const routedMark: MarkOf | null = routedKey
     ? { name: byKey.get(routedKey)?.title ?? routedTitle, to: href({ name: "project", slug, tab: "map", sheet: { kind: "thread", id: routedKey } }), needsYou: !!byKey.get(routedKey) && asks(byKey.get(routedKey)!), sky: true }
     : null;
-  const replyMark = routed.reply && (routed.reply.thread?.key ?? routedKey) !== routedKey ? markOf(routed.reply, slug, byKey, true) : null;
+  const replyMark = routed.reply ? markOf(routed.reply, slug, byKey, true) : null;
 
   // The field stays where the operator has it while they type, send and read the reply (client/stayPut.ts):
   // in use while focus is in the composer or the pair just sent is on the page.

@@ -5,6 +5,9 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
+import { ConversationStore, createLoopSource } from "../apps/web/server/loopSource.ts";
+import { threadsFile } from "../apps/web/server/threads.ts";
+import { moveRouted } from "../apps/web/src/client/route.ts";
 import { editNote, listNotes, notesFlags, notesHookPath, waitingNotes, withdrawNote, workerSettingsFlags, writeNote } from "../src/loop/notes.js";
 import { DEFAULT_WORKER_ASK } from "../src/loop/workers.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
@@ -143,6 +146,48 @@ describe("telling a running worker", () => {
     expect(launcher.started).toBe(1);
     expect(waitingNotes(dir)).toHaveLength(1);
     expect(readFileSync(path.join(dir, waitingNotes(dir)[0]), "utf8")).toBe("Use the observability block from the docs.\n");
+  });
+
+  it.each([false, true])("Move corrects the original worker once (already read: %s)", async (read) => {
+    const dir = path.join(tempDir(), "notes");
+    mkdirSync(dir);
+    const { api, task, launcher, deps } = setup(dir);
+    await api.launchTask("ppn", task.id, deps);
+    const host = tempDir();
+    const conversationsDir = path.join(host, "conversations");
+    const source = createLoopSource(api, {
+      conversationsDir,
+      threadsFile: threadsFile(path.join(host, "operators")),
+      sessions: true,
+      resume: (slug, id, text, noteOnly) => api.resumeTask(slug, id, text, deps, noteOnly),
+      notes: {
+        list: (slug, id) => api.taskNotes(slug, id, deps),
+        change: (slug, id, noteId, text) => api.changeTaskNote(slug, id, noteId, text, deps),
+        correct: (slug, id, attemptId, noteId) => api.correctWorkerNote(slug, id, attemptId, noteId, deps)
+      }
+    });
+    const text = "Make that simpler.";
+    const log = new ConversationStore(conversationsDir);
+    const about = { kind: "task", id: task.id } as const;
+    const said = { id: "ask", project: "ppn", at: "2026-12-12T08:01:00Z", from: { kind: "operator" as const }, parts: [{ kind: "text" as const, text }], about };
+    log.append(said);
+    const { workerNote } = await source.resumeTask("ppn", task.id, text, true);
+    expect(workerNote).toBeDefined();
+    log.append({ ...said, id: "receipt", at: "2026-12-12T08:01:01Z", from: { kind: "system" }, workerInstruction: { messageId: said.id, taskId: task.id, ...workerNote! } });
+    log.append({ ...said, id: "reply", at: "2026-12-12T08:01:02Z", from: { kind: "persona", persona: "rowan" } });
+    if (read) expect(runHook(dir, "PostToolUse")).not.toBeNull();
+    const messages = await source.conversation("ppn");
+    const target = await source.addThread!("ppn", { title: "Billing" });
+    const moved = await moveRouted(source, "ppn", messages, messages.find((m) => m.id === said.id)!, target.key);
+    expect(moved.workerCorrection).toBe(read ? "Queued a correction for the original worker." : "Withdrew the instruction before the worker read it.");
+    expect(launcher.started).toBe(1);
+    const filed = await source.conversation("ppn", { about: target.key });
+    expect(filed.map((m) => m.id)).toEqual(["ask", "reply"]);
+    await moveRouted(source, "ppn", messages, messages.find((m) => m.id === said.id)!, target.key);
+    if (read) {
+      expect(JSON.stringify(runHook(dir, "PostToolUse"))).toContain(`disregard this earlier instruction`);
+      expect(runHook(dir, "PostToolUse")).toBeNull();
+    } else expect(runHook(dir, "PostToolUse")).toBeNull();
   });
 
   it("tells the operator when a note arrived after the worker finished", async () => {

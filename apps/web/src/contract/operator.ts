@@ -1365,6 +1365,8 @@ export interface ConversationMessage {
   thread?: { key: string; title: string };
   /** How the room filed an operator's message sent with no thread named (server/threadRoute.ts); absent when the operator named it. */
   route?: MessageRoute;
+  /** Receipt on a coordinator action note, tying a worker instruction to its originating message. */
+  workerInstruction?: { messageId: string; taskId: string; attemptId: string; noteId: string };
 }
 
 export interface Persona {
@@ -1815,7 +1817,7 @@ export interface OperatorSource {
    * note after its next step (where the host supports it); a stopped one
    * continues its latest session with them, as a new attempt, under the loop's rails.
    */
-  resumeTask(slug: string, taskId: string, message: string): Promise<LoopTask>;
+  resumeTask(slug: string, taskId: string, message: string, noteOnly?: boolean): Promise<LoopTask & { workerNote?: { attemptId: string; noteId: string } }>;
   /** Edits (text) or deletes (null) a note the running worker hasn't read yet. */
   changeTaskNote(slug: string, taskId: string, noteId: string, text: string | null): Promise<TaskNote[]>;
   /** The since-you-were-away digest (src/design/digest.ts). Optional, so an older host still serves the rest. */
