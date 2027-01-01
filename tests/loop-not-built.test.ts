@@ -204,7 +204,7 @@ describe("what a started plan already said it leaves out", () => {
     for (const report of [
       undefined,
       { notBuilt: [gap("Renaming the trail.", "The name belongs to trail-name."), gap("Any sound", "Sound is outside this plan."), gap("The map on each sign", "It belongs to pull request 12.")] },
-      { notBuilt: [gap(RENAME, "The new name."), gap(ASKED, NO_SOUND)] }
+      { notBuilt: [gap(RENAME, "The new name.")] }
     ]) expect((await holds(report))(), JSON.stringify(report)).toEqual([]);
   });
 
@@ -214,6 +214,9 @@ describe("what a started plan already said it leaves out", () => {
     expect((await holds({ notBuilt: [gap("", "The signs.")] }))()).toHaveLength(1);
     expect((await holds({ notBuilt: [gap("The map on each sign (in all six regions).", "The maps.")] }))()).toHaveLength(1);
     expect((await holds({ deferred: [LATER] }))()[0]).toMatch(/may leave out/);
+    expect((await holds({ notBuilt: [gap(ASKED, NO_SOUND)] }))()).toHaveLength(1);
+    // An entry on the list clears the worker's gap, not a line the operator never accepted.
+    expect((await holds({ notBuilt: [GAP] }, { acceptedGaps: [RENAME, NO_MAP] }))([ASKED])[0]).toMatch(/Any sound/);
     // The two exceptions add up: one gap the plan named, one the change lists.
     expect((await holds({ notBuilt: [gap("Any sound.", "Sound."), GAP] }))([ASKED])).toEqual([]);
   });

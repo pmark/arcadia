@@ -265,7 +265,8 @@ function quotes(text: string, lines: readonly string[]): boolean {
 export function mergeHold(plan: LoopPlan, task: LoopTask, listed: readonly string[] = []): string | null {
   const accepted = acceptedLines(plan);
   if (accepted.length > 0) {
-    const others = (items: NotBuiltItem[]) => items.filter((item) => !quotes(item.asked, accepted) && !quotes(item.missing, accepted));
+    // Only `asked` says what the operator wanted; `missing` can echo the plan inside a bigger gap.
+    const others = (items: NotBuiltItem[]) => items.filter((item) => !quotes(item.asked, accepted));
     plan = { ...plan, leavesOut: plan.leavesOut!.filter((line) => !accepted.includes(line)) };
     task = {
       ...task,
