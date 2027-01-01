@@ -405,6 +405,7 @@ export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
         aria-keyshortcuts="/"
         data-open={open ? "" : undefined}
         data-urgent={urgent ? "" : undefined}
+        data-unread={count > 0 ? "" : undefined}
         onClick={() => {
           if (open) fold();
           else if (focusComposer()) setPeek(null);

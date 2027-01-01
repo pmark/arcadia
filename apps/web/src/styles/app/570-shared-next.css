@@ -110,8 +110,7 @@
 }
 /* On a phone a Project page has its own composer, rows and mic, so nothing floats over it unless it needs the operator or is playing. */
 @media (max-width: 900px) {
-  .shell:has(.project-next) .companion-fab,
-  .shell:has(.project-next) .companion-peek,
+  .shell:has(.project-next) .companion-fab:not([data-unread]),
   .shell:has(.project-next) .merge-fab[data-quiet],
   .shell:has(.project-next) .catchup:has(.catchup-fab[data-phase="idle"]) {
     display: none;

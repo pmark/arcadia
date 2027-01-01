@@ -18,6 +18,7 @@
  * writes a picture of each screen with a finding; CHROMIUM names a browser.
  */
 import { chromium } from "@playwright/test";
+import { launchCheckBrowser } from "./check-browser.mjs";
 import { mkdir, readFile } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -77,14 +78,22 @@ function look() {
     pen.font = style.font;
     const room = field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
     const lines = field.tagName === "TEXTAREA" ? Math.max(1, Math.floor((field.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) + 2) / parseFloat(style.lineHeight))) : 1;
-    if (pen.measureText(field.placeholder).width > room * lines + 1) found.add(`cut ${said(field, field.placeholder)}`);
+    // Word by word, as it wraps.
+    let [needs, line] = [1, ""];
+    for (const word of field.tagName === "TEXTAREA" ? field.placeholder.split(" ") : [field.placeholder]) {
+      const longer = line ? `${line} ${word}` : word;
+      if (line && pen.measureText(longer).width > room + 1) [needs, line] = [needs + 1, word];
+      else line = longer;
+      if (pen.measureText(line).width > room + 1) needs = Infinity;
+    }
+    if (needs > lines) found.add(`cut ${said(field, field.placeholder)}`);
   }
   const over = document.documentElement.scrollWidth - window.innerWidth;
   if (over > 1) found.add(`wide the page is ${over} px too wide`);
   return [...found];
 }
 
-const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
+const browser = process.env.CHROMIUM ? await chromium.launch({ executablePath: process.env.CHROMIUM }) : await launchCheckBrowser();
 const problems = [];
 /** Each screen has a device of its own: what one remembers never changes another. */
 async function visit(size, [name, [query, hash, saved = {}]]) {

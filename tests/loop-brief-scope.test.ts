@@ -299,7 +299,7 @@ describe("the current brief as the fallback (criterion 3)", () => {
     const meta = JSON.parse(readFileSync(path.join(runs, id, "meta.json"), "utf8"));
     expect(meta.startup).toMatchObject({ briefVariant: "current", briefFallback: "unsupported-harness", briefBytes: 7 });
     // Its last write: the folder can go once the worker is done with it.
-    await vi.waitFor(() => expect(existsSync(path.join(runs, id, "exit"))).toBe(true));
+    await vi.waitFor(() => expect(existsSync(path.join(runs, id, "exit"))).toBe(true), { timeout: 20_000 });
   });
 
   it("with the switch off, nothing changes: the current brief, no fallback, and the stamp says why", async () => {

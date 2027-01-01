@@ -61,7 +61,7 @@ export function SharedNext({ project = null, pause = true, rows, children, budge
   if (project) {
     return (
       <>
-        <ProjectNext view={view} data={data} stale={stale} now={now} rows={rows} control={nextControl(status?.next ?? { kind: "refresh", label: "Check again", consequence: "" })}>{children}</ProjectNext>
+        <ProjectNext project={project} view={view} data={data} stale={stale} now={now} rows={rows} control={nextControl(status?.next ?? { kind: "refresh", label: "Check again", consequence: "" })}>{children}</ProjectNext>
         {error && <Failed error={error} />}
       </>
     );
