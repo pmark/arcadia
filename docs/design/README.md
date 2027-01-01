@@ -8,6 +8,8 @@
 
 - [Open a task's live session](task-session/README.md) — Iris's design for opening a loop worker's session from the task sheet in the web app, reading it as a conversation and telling the worker something, with mocks (proposal, 2026-12-11; nothing built).
 
+- [One conversation across every project](one-conversation/README.md): a draft for the plan step of that name: one place to talk to the coordinator, the project and thread over each message, Move between projects, the question when the project is unclear, and finding an older thread, with a throwaway [sketch](prototypes/one-conversation.html) (draft, 2027-01-01; nothing built).
+
 - [Velocity](velocity/README.md): Iris's design for how fast work is planned and merged, per Project and across the portfolio. It has phone-first sketches, merged and planned tiles for this week against last week, a 7-day chart (filled merged bars beside outlined planned bars), the unsized count, T-shirt points, a screen-reader summary and table, and a throwaway [sketch](prototypes/velocity.html) (design, 2026-12-13; nothing built).
 
 - [The eyes-free loop](eyes-free-loop/README.md): Iris's design for running the loop by voice, hands-free or with VoiceOver and eyes closed: hearing what needs you, answering a card, starting a plan and adding a task, each with its read-back and spoken yes; the yes contract (expiry, re-check, one pending), talk triggers without a wake word, earcon twins, build slices and the riskiest assumption (design, 2026-12-13; nothing built).
