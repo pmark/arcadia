@@ -1,8 +1,12 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
 import type { CommandSuccess } from "../cli/response.js";
 import { createSuccess } from "../cli/response.js";
 import { resolveReadyWorkspace } from "../cli/workspace.js";
 import { assertCoordinatorCustody } from "../coordinator/generations.js";
 import { withDatabase } from "../db/connection.js";
+import { pingChoices } from "../loop/pingKinds.js";
+import { LoopStore } from "../loop/store.js";
 import {
   listPendingOperatorPings,
   markOperatorPingSent,
@@ -28,6 +32,15 @@ export interface PingSendOptions {
    * liveness and momentum timers) pass none and are not coordinator commands.
    */
   env?: NodeJS.ProcessEnv;
+  /** News about agents' own housekeeping, however it is worded: kept off the phone with the other notes from agents. */
+  routine?: boolean;
+}
+
+/** Notes from agents stay in the app unless the operator asked for them (src/loop/pingKinds.ts). Only where the loop is set up: elsewhere Discord is the only place a note shows. */
+function keptInApp(workspacePath: string, options: PingSendOptions): boolean {
+  if (!options.routine && options.kind?.trim().toLowerCase() === "attention") return false;
+  const stateDir = path.join(workspacePath, "loop");
+  return existsSync(path.join(stateDir, "config.json")) && !pingChoices(new LoopStore(stateDir).readConfig()).agents;
 }
 
 export function runPingSendCommand(options: PingSendOptions): CommandSuccess<QueuedOperatorPing> {
@@ -36,13 +49,14 @@ export function runPingSendCommand(options: PingSendOptions): CommandSuccess<Que
     // Only the current custodian of a relay-launched coordinator role may ping
     // (coordinator handoff design, section c step 5); others are unfenced.
     if (options.env) assertCoordinatorCustody(db, { command: "ping", env: options.env, now: options.now });
-    return queueOperatorPing(db, options);
+    return queueOperatorPing(db, { ...options, kept: keptInApp(workspacePath, options) });
   });
   return createSuccess({ command: "ping.send", workspace: workspacePath, data: queued });
 }
 
 export function renderPingSendSuccess(response: CommandSuccess<QueuedOperatorPing>): string[] {
-  const { ping, deduplicated, warnings } = response.data;
+  const { ping, deduplicated, kept, warnings } = response.data;
+  if (kept) return [`Ping ${ping.id} recorded, not sent: the operator keeps notes from agents off their phone (Settings, "What pings me"). A blocker only they can clear goes with --kind attention.`];
   const destination = ping.channel ? `channel "${ping.channel}"` : "the default channel";
   return [
     deduplicated

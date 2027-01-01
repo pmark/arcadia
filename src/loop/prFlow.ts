@@ -522,6 +522,29 @@ export function escalate(ledger: FlowLedger, prs: readonly FlowPr[], now: Date, 
   return { message: `Arcadia: ${loud}${what}.${tail}`, link, kind: "attention", rung };
 }
 
+/** What the operator chose to hear about merges (pingKinds.ts). */
+export interface MergePings { merge: boolean; reminders: boolean }
+
+/**
+ * Each change that is ready for the operator to merge, said once: after a
+ * quarter of an hour, so a quick merge never pings, and at most one ping an
+ * hour. One already mentioned stays so while it is open, even if it leaves
+ * the line for a while. What is stuck or safe to archive waits in the app.
+ */
+export function announce(ledger: FlowLedger, prs: readonly FlowPr[], now: Date, appUrl?: string | null): FlowPing | null {
+  const previous = ledger.escalation;
+  const open = new Set(prs.map(prKey));
+  const told = previous.keys.filter((key) => open.has(key));
+  ledger.escalation = { rung: told.length ? 1 : 0, at: previous.at, keys: told };
+  const fresh = prs.filter((pr) => waitsOnOperator(pr) && pr.stage === "ready" && pr.waitingMinutes >= ESCALATION_LADDER[0] && !told.includes(prKey(pr)));
+  if (!fresh.length || (previous.at && now.getTime() - Date.parse(previous.at) < JOINED_PING_MINUTES * 60_000)) return null;
+  ledger.escalation = { rung: 1, at: now.toISOString(), keys: [...told, ...fresh.map(prKey)].sort() };
+  const base = appUrl?.trim().replace(/\/+$/, "");
+  const title = fresh[0].title.trim().replace(/\s+/g, " ");
+  const what = fresh.length === 1 ? `Ready for you to merge: ${title.length > 100 ? `${title.slice(0, 99).trimEnd()}…` : title}` : `${fresh.length} changes are ready for you to merge.`;
+  return { message: what, link: base ? `${base}/#/merge` : fresh[0].url, kind: "attention", rung: 1 };
+}
+
 /**
  * Quiet nights (quietNights.ts): no ping, and the ladder isn't climbed, so the first sweep after it sends one ping for the
  * rung reached by then. The rung still comes down when the oldest wait does, or a pull request that joined overnight could

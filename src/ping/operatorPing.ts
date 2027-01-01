@@ -41,6 +41,8 @@ export interface OperatorPingInput {
   /** Rows at or before this time belong to an earlier, closed episode. */
   episodeAfter?: string | null;
   now?: Date;
+  /** The operator keeps this kind of news off their phone (src/loop/pingKinds.ts): recorded, never delivered. */
+  kept?: boolean;
 }
 
 export interface OperatorPing {
@@ -63,7 +65,12 @@ export interface QueuedOperatorPing {
   warnings?: string[];
   /** True when an identical recent ping already existed and was reused rather than queued again. */
   deduplicated: boolean;
+  /** True when the operator's settings keep this kind of ping off their phone: recorded, and the bot never sends it. */
+  kept?: boolean;
 }
+
+/** Stands where a delivered ping has its Discord message id: nobody was pinged. */
+export const KEPT_PING = "kept-in-app";
 
 export function ensureOperatorPingTable(db: Database.Database): void {
   db.exec(`CREATE TABLE IF NOT EXISTS operator_pings (
@@ -103,8 +110,8 @@ export function queueOperatorPing(db: Database.Database, input: OperatorPingInpu
       .get(fields.message, fields.channel ?? "", fields.todoKey ?? "", new Date(now.getTime() - OPERATOR_PING_DEDUP_WINDOW_MS).toISOString());
     if (duplicate) return { ping: toPing(duplicate as PingRow), deduplicated: true, warnings: linkWarnings(fields) };
 
-    const recent = db.prepare("SELECT COUNT(*) AS n FROM operator_pings WHERE created_at >= ?")
-      .get(new Date(now.getTime() - 60 * 60 * 1000).toISOString()) as { n: number };
+    const recent = db.prepare("SELECT COUNT(*) AS n FROM operator_pings WHERE created_at >= ? AND COALESCE(discord_message_id, '') <> ?")
+      .get(new Date(now.getTime() - 60 * 60 * 1000).toISOString(), KEPT_PING) as { n: number };
     if (recent.n >= OPERATOR_PING_HOURLY_CAP) {
       throw validationError(
         `Ping not sent: ${OPERATOR_PING_HOURLY_CAP} pings already queued in the last hour. Batch what you have into one message, or record it in the PR handoff.`,
@@ -113,12 +120,13 @@ export function queueOperatorPing(db: Database.Database, input: OperatorPingInpu
     }
 
     const id = `ping_${randomUUID().replaceAll("-", "").slice(0, 18)}`;
-    db.prepare(`INSERT INTO operator_pings (id, message, kind, channel, link, todo_key, agent, status, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)`)
-      .run(id, fields.message, fields.kind, fields.channel, fields.link, fields.todoKey, fields.agent, createdAt);
+    db.prepare(`INSERT INTO operator_pings (id, message, kind, channel, link, todo_key, agent, status, discord_message_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, fields.message, fields.kind, fields.channel, fields.link, fields.todoKey, fields.agent, input.kept ? "sent" : "pending", input.kept ? KEPT_PING : null, createdAt);
     return {
-      ping: { id, ...fields, status: "pending", discordMessageId: null, createdAt, sentAt: null },
+      ping: { id, ...fields, status: input.kept ? "sent" : "pending", discordMessageId: input.kept ? KEPT_PING : null, createdAt, sentAt: null },
       deduplicated: false,
+      ...(input.kept ? { kept: true } : {}),
       warnings: linkWarnings(fields)
     };
   });

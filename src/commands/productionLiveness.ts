@@ -386,6 +386,8 @@ export interface LivenessPingInput {
   episodeKey?: string;
   episodeAfter?: string | null;
   now: Date;
+  /** Housekeeping among agents (ping.ts). */
+  routine?: boolean;
 }
 
 export interface ProductionLivenessDependencies {

@@ -12,6 +12,7 @@
  * authority: an answered card is a record of the operator's choice, and the
  * loop decides what it permits.
  */
+import type { PingChoices } from "../../../../src/loop/pingKinds.ts";
 import type { LearnedMark } from "./learned.ts";
 import type { Output } from "./outputs.ts";
 import type { FoundLink, PlaceLink, PlacesDetection } from "./places.ts";
@@ -112,6 +113,8 @@ export interface PortfolioSettings {
   triage?: boolean;
   /** Agents' steps start without a press, except deploys (src/loop/selfStart.ts). */
   startSteps?: boolean;
+  /** Which news pings the operator (src/loop/pingKinds.ts). Absent from an older host. */
+  pings?: PingChoices;
   /** Where pings link to; null when unset. */
   appUrl: string | null;
   push: {
@@ -227,6 +230,8 @@ export interface PortfolioSettingsPatch {
   triage?: boolean;
   /** Agents' steps start without a press, except deploys (src/loop/selfStart.ts). */
   startSteps?: boolean;
+  /** Only the kinds given change. */
+  pings?: Partial<PingChoices>;
   appUrl?: string | null;
   ntfy?: { enabled?: boolean; server?: string; topic?: string };
   pushover?: { enabled?: boolean };

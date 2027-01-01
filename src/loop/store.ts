@@ -18,6 +18,7 @@
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { threadId } from "node:worker_threads";
+import type { PingChoices } from "./pingKinds.js";
 import { LOOP_SCHEMA, type AgentSettings, type CardBatch, type DecisionCard, type LoopProject, type LoopProjectSettings, type PersonaId } from "./types.js";
 import { normalizePushConfig, type LoopPushConfig } from "./push.js";
 import { blockedOptions } from "./closeout.js";
@@ -85,6 +86,8 @@ export interface LoopConfig {
   triage?: boolean;
   /** Start agents' Focus Board steps without a press, except deploys (selfStart.ts). Absent means on. */
   startSteps?: boolean;
+  /** Which news pings the operator (pingKinds.ts). A kind that is absent has its default. */
+  pings?: Partial<PingChoices>;
   discord: LoopDiscordConfig;
   /** Phone push (ntfy, Pushover), beside or instead of Discord. All off by default. */
   push: LoopPushConfig;

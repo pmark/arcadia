@@ -12,6 +12,7 @@
  */
 import { useEffect, useState } from "react";
 import { DIGEST_MAX_MINUTES, PERSONA_NAME_MAX, type AgentModelDefaults, type AgentSettings, type AgentSettingsView, type ModelChoice, type OperatorSource, type PersonaId, type PersonaNameRow, type PortfolioSettings, type PortfolioSettingsPatch } from "../contract/operator.ts";
+import { DEFAULT_PINGS, PING_KINDS, type PingChoices, type PingKind } from "../../../../src/loop/pingKinds.ts";
 import { useRead, useWrite } from "../client/data.tsx";
 import { saveWorld, worldOn } from "../client/oneScreen.ts";
 import { saveHome, useSavedHome } from "../client/zen.ts";
@@ -31,6 +32,7 @@ export const PORTFOLIO_LABEL: Record<PortfolioRow, string> = {
   models: "Models and effort",
   names: "Agent names",
   push: "Push channels",
+  pings: "What pings me",
   digest: "Ping at most",
   "app-link": "App address"
 };
@@ -124,6 +126,8 @@ export function portfolioLine(row: Exclude<PortfolioRow, "autopilot">, s: Portfo
       const problem = pushProblem(s);
       return { value: problem ?? pushLine(s), problem };
     }
+    case "pings":
+      return { value: s.pings ? pingsLine(s.pings) : "Update the Arcadia checkout to choose", problem: null };
     case "digest":
       return { value: `${digestWords(s.digestEveryMinutes)}${s.quietNights ? ", quiet at night" : ""}`, problem: null };
     case "app-link":
@@ -271,6 +275,7 @@ function SharedSettings({ row, field }: { row: string | null; field: string | nu
                   {r === "models" && s.agents && <ModelsRow agents={s.agents} onSaved={(words, undo) => done(r, words, undo)} />}
                   {r === "names" && s.personaNames && <NamesRow rows={s.personaNames} onSaved={(words, undo) => done(r, words, undo)} />}
                   {r === "push" && <PushRow settings={s} onSaved={(words, undo) => done(r, words, undo)} />}
+                  {r === "pings" && s.pings && <PingsRow choices={s.pings} onSaved={(words, undo) => done(r, words, undo)} />}
                   {r === "digest" && <DigestRow settings={s} onSaved={(words, undo) => done(r, words, undo)} />}
                   {r === "app-link" && <AppLinkRow settings={s} onSaved={(words, undo) => done(r, words, undo)} />}
                   <a className="ref t-small settings-link" href={portfolioSettingsHref(r)}>
@@ -613,6 +618,48 @@ function PushRow({ settings, onSaved }: { settings: PortfolioSettings; onSaved: 
         </p>
       )}
       <p className="t-small">A project can follow these, keep quiet, or pick some of them, in its own Settings.</p>
+      <Confirm save={row} label="Save" />
+    </RowForm>
+  );
+}
+
+/** Every kind of news, in the operator's words; the ones only they can move come first. */
+const PING_WORDS: Record<PingKind, string> = {
+  merge: "A change is ready for me to merge",
+  stopped: "A project has stopped until I answer",
+  broken: "Something live is broken for customers",
+  setup: "Arcadia itself has stopped",
+  dates: "A date is close, or something I put off is back",
+  questions: "Every other question",
+  permission: "An agent asks permission for a technical step",
+  reminders: "Reminders about a merge I already heard of",
+  done: "Work that finished",
+  agents: "Notes agents send about their own work"
+};
+
+export function pingsLine(choices: PingChoices): string {
+  const on = PING_KINDS.filter((kind) => choices[kind]).length;
+  return on === 0 ? "Nothing" : PING_KINDS.every((kind) => choices[kind] === DEFAULT_PINGS[kind]) ? "Only what needs me" : `${on} of ${PING_KINDS.length} kinds of news`;
+}
+
+function PingsRow({ choices, onSaved }: { choices: PingChoices; onSaved: Saved }) {
+  const [draft, setDraft] = useState(choices);
+  const row = useRowSave(choices, onSaved);
+  const words = (on: boolean) => on ? "on" : "off";
+  const changed = (to: PingChoices, from: PingChoices): Partial<PingChoices> => Object.fromEntries(PING_KINDS.filter((kind) => to[kind] !== from[kind]).map((kind) => [kind, to[kind]]));
+  return (
+    <RowForm
+      save={row}
+      onPropose={() => row.propose(draft, readBack(PING_KINDS.map((kind) => ({ label: PING_WORDS[kind], before: words(choices[kind]), after: words(draft[kind]) }))))}
+      onConfirm={() => void row.confirm((src, to, from) => save({ pings: changed(to, from) })(src))}
+    >
+      {PING_KINDS.map((kind) => (
+        <label key={kind} className="row">
+          <input id={fieldDomId("pings", kind)} type="checkbox" checked={draft[kind]} onChange={(event) => setDraft({ ...draft, [kind]: event.target.checked })} />
+          {PING_WORDS[kind]}
+        </label>
+      ))}
+      <p className="t-small">Everything else waits here in the app. An agent that asks permission and hears nothing for 30 minutes is told no, and works around it.</p>
       <Confirm save={row} label="Save" />
     </RowForm>
   );

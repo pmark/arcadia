@@ -11,6 +11,7 @@
  */
 import type { AgentRouter } from "./agents.js";
 import type { BoardCameBack } from "./backBurner.js";
+import type { PingChoices } from "./pingKinds.js";
 import type { PlanParked } from "./planBurner.js";
 import type { PlainAsk } from "./plain.js";
 import type { ReleaseWatch } from "./releases.js";
@@ -550,6 +551,8 @@ export interface PortfolioSettings {
   triage: boolean;
   /** Agents' Focus Board steps start without a press, except deploys (selfStart.ts). */
   startSteps: boolean;
+  /** Which news pings the operator (pingKinds.ts). */
+  pings: PingChoices;
   /** Where pings link to; null when unset. */
   appUrl: string | null;
   push: {
@@ -581,6 +584,8 @@ export interface PortfolioSettingsPatch {
   quietNights?: boolean;
   triage?: boolean;
   startSteps?: boolean;
+  /** Only the kinds given change. */
+  pings?: Partial<PingChoices>;
   appUrl?: string | null;
   ntfy?: { enabled?: boolean; server?: string; topic?: string };
   pushover?: { enabled?: boolean };
