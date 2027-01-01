@@ -646,11 +646,30 @@
 .world[data-flat][data-says]:has(> .say-bar) > .world-foot {
   inset-block-end: calc(var(--say-bar-room) + var(--say-bar-end) + var(--space-gap-related));
 }
-/* A long question or answer leaves the rovers' controls less room: then they scroll, and none is out of reach. */
-.world:not([data-flat]):has(> .say-bar :is(.ask-question, .one-exchange)) > .world-foot {
-  max-height: calc(100dvh - var(--say-bar-room) - var(--say-bar-end) - 2 * var(--space-gap-related));
+/* On a short screen, or beside a long question or answer, the request shortens first and its controls stay; then the foot scrolls, so nothing is out of reach. */
+.world:not([data-flat]):has(> .say-bar) > .world-foot {
+  --foot-room: calc(100dvh - var(--say-bar-room) - var(--say-bar-end) - 2 * var(--space-gap-related));
+  max-height: var(--foot-room);
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+.world:not([data-flat]):has(> .say-bar) > .world-foot .world-ask {
+  /* Less the rows of controls around it. */
+  max-height: max(calc(3 * var(--size-target-min)), min(60dvh, calc(var(--foot-room) - 3 * var(--size-target-min) - 5 * var(--space-gap-related))));
+  /* At its end, the scroll goes on to the foot. */
+  overscroll-behavior: auto;
+}
+/* One thing is asked at a time: an unanswered request steps aside while their own message asks where to go. An Undo, or what went wrong, stays. */
+.world:not([data-flat]):has(> .say-bar .ask-question) > .world-foot .world-ask[data-unanswered] {
+  display: none;
+}
+/* There it is only its words and its buttons, all in view: an Undo lasts a few seconds. */
+.world:not([data-flat]):has(> .say-bar .ask-question) > .world-foot .world-ask:not([data-unanswered]) {
+  min-height: min-content;
+}
+.world:not([data-flat]):has(> .say-bar .ask-question) > .world-foot .world-ask:not([data-unanswered]) > :is(.world-ask-where, details),
+.world:not([data-flat]):has(> .say-bar .ask-question) > .world-foot:has(.world-ask:not([data-unanswered])) > .world-nav {
+  display: none;
 }
 .say-bar .ask-composer {
   padding: 0;

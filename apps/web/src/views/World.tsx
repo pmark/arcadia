@@ -103,8 +103,8 @@ export function World({ recap, recapOn = false }: { recap?: React.ReactNode; /**
       if (document.hidden) return leave();
       const field = document.activeElement;
       const writing = (field instanceof HTMLTextAreaElement || (field instanceof HTMLInputElement && field.type === "text")) && field.value.trim() !== ""
-        // Its question takes the cursor while the words wait in the box.
-        || !!document.querySelector<HTMLTextAreaElement>(".say-bar textarea")?.value.trim();
+        // Its open question would be lost. Words only waiting in the box are kept as a draft, so they don't hold the page back.
+        || !!document.querySelector(".say-bar .ask-question");
       if (!shown.current || !wasAway() || writing) return;
       shown.current = null;
       setVisit(({ n }) => ({ n: n + 1, since: lastSeen() }));
@@ -246,15 +246,17 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
 
   // Each finished change is its own OK to give; everything else is one request.
   const asked = fronts.filter(({ key }) => !later.has(key)).reduce((n, item) => n + (item.kind === "merge" ? item.count : 1), 0);
-  // The tour waits while something is asked, while the operator turns the view, and while nothing current can be shown.
-  const busy = !!lost || sheet || elsewhere || saying || roster || refused !== null;
+  // The tour waits while something is asked, while the operator turns the view or is at the message box, and while nothing current can be shown.
+  const busy = !!lost || sheet || elsewhere || roster || refused !== null;
+  // A launch they pressed still reports while they write; only what comes by itself waits for that.
+  const unhurried = !busy && !saying;
   // A launch waits while an answer can still be undone, so its Undo stays in reach.
   const undoing = usePendingAnswer(id ?? "")?.kind === "waiting";
   const { act } = facts;
   const bump = useBump();
   // After "Not now", or from above, the first report doesn't ask again: it names what is there when they're ready.
   const stops = world ? tourOf({ world, projects, drawn, handled, releases, now: new Date(), waiting: rest || above }) : [];
-  const touring = !busy && !launches.length && !flat && !decision && visiting === null && !!world?.rovers.length;
+  const touring = unhurried && !launches.length && !flat && !decision && visiting === null && !!world?.rovers.length;
   const tour = useTour(stops, !quiet && touring && !held && !cheer.length && more === null);
   // What merges while the operator is here is seen first: each project's own launch, then on as before.
   const launched = !busy && !undoing && cheer.length ? cheer[0] : null;
@@ -300,7 +302,7 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
     return () => window.clearTimeout(timer);
   }, [held]);
   // A visit with nothing to decide has no button to end it: it ends by itself, and the tour goes on.
-  const looking = visiting !== null && (!decision || alone) && !busy && more === null;
+  const looking = visiting !== null && (!decision || alone) && unhurried && more === null;
   const sound = useSound();
   const onward = looking && playing && !quiet && !held && rover ? afterPart(rover, here) : null;
   useEffect(() => {
@@ -454,14 +456,14 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   const stuck = flat && !lost && !launching && !grounded ? coverOf(flow, projects) : null;
   /** The glass was tapped, and says what is going on. */
   const [glass, setGlass] = useState<string | null>(null);
-  const aloud = !busy && !alone && !flat && !recapOn;
+  const aloud = unhurried && !alone && !flat && !recapOn;
   // A visit, or a report of the tour, at one part of a project.
   const card = rover ? spotWords(rover, here, new Date()) : null;
   const told = !card && stop?.part && navRover ? { ...spotWords(navRover, stop.part, new Date()), title: stop.title, said: stop.said } : null;
   const spotKey = spot ? `${spot.slug}\n${spot.part}` : "";
   const spoken = launching ? (launched ? `${launched.title}. ${launched.said}` : null) : grounded ? [grounded.title, ...grounded.lines].join(" ") : refused ?? (rover && !decision && !lost ? `${card!.title}. ${card!.said}` : null);
   // What a visit says comes often, so the device says it: the host's voice is kept for what matters more.
-  useAloud(!recapOn && !sheet && !elsewhere && !roster && !alone && !flat && !(cover && glass === cover.key) ? spoken : null, overHttp && (launching || !!grounded || refused !== null));
+  useAloud(!recapOn && !saying && !sheet && !elsewhere && !roster && !alone && !flat && !(cover && glass === cover.key) ? spoken : null, overHttp && (launching || !!grounded || refused !== null));
   const other = (
     <button type="button" className="btn btn-quiet" aria-haspopup="dialog" onClick={() => setElsewhere(true)}>
       Something else
