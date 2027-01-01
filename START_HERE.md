@@ -36,10 +36,11 @@ up when you need it.
   groups sessions; the Map draws them by the work they share. There is nothing
   to manage there. See [every agent session](docs/loop.md#every-agent-session).
 - **Talking with Arcadia in Zen.** Open **Talk with Arcadia** in Zen or
-  **Something else → Talk with Arcadia** from the rovers. Zen offers a few
-  current topics, such as a waiting question, a step to review, or pull
-  requests ready for your merge. Choose a topic to start with its context,
-  open the item to act on it, or speak or type about something else.
+  **Something else → Talk with Arcadia** from the rovers. Zen shows waiting
+  questions ahead of routine work and keeps a spot for any pull requests
+  ready for your merge. Choose a question to talk about it, or use **Open this
+  item** to see the choices and answer. The pull request topic opens the
+  review sheet. You can also speak or type about something else.
 - **Publishing a project's site.** Set the site up once in the project's
   **Site** view. After that, each merge builds a fresh preview by itself, and
   Zen shows a card when it is ready. Press **Look at it**, then **Publish**.

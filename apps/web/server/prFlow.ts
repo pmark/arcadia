@@ -207,7 +207,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
     baseRef: pr.baseRef
   });
 
-  const summarize = (prs: FlowPr[], problems: string[], repos: string[], rung: number): PrFlowView => {
+  const summarize = (prs: FlowPr[], problems: string[], repos: string[], unreadRepos: string[], rung: number): PrFlowView => {
     const waiting = prs.filter(waitsOnOperator);
     return {
       on: true,
@@ -220,6 +220,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       autoMerge: !!opts.autoMerge,
       repos,
       problems,
+      unreadRepos,
       landed: opts.api.prFlowLedger().landed ?? []
     };
   };
@@ -558,7 +559,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
       }
     }
     // Once more: a merge can be pressed while the ping is on its way.
-    current = summarize(unmerged(prs).map((pr) => ({ ...pr, project: slugOf.get(prKey(pr)) ?? null })), problems, repos, ledger.escalation.rung);
+    current = summarize(unmerged(prs).map((pr) => ({ ...pr, project: slugOf.get(prKey(pr)) ?? null })), problems, repos, unread, ledger.escalation.rung);
     return current;
   }
 
@@ -572,7 +573,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
   /** The view with one pull request changed in place, until the next sweep reads GitHub again. */
   const patch = (repo: string, number: number, change: ((pr: FlowPr) => FlowPr) | null): PrFlowView => {
     const prs = current.prs.flatMap((pr) => (pr.repo === repo && pr.number === number ? (change ? [change(pr)] : []) : [pr]));
-    current = summarize(prs, current.problems, current.repos, current.rung);
+    current = summarize(prs, current.problems, current.repos, current.unreadRepos ?? [], current.rung);
     return current;
   };
 
