@@ -12,6 +12,7 @@ import { PR_FLOW_OFF, type PrFlowView } from "../contract/prFlow.ts";
 import { createFixturePrFlow } from "../fixtures/prFlow.ts";
 import { lately, everythingWords } from "../design/everything.ts";
 import { adoptOneScreenLink } from "../client/oneScreen.ts";
+import { onwards } from "../views/Ask.tsx";
 import { createFixtureSource } from "../fixtures/source.ts";
 
 vi.mock("../world/scene.ts", () => ({ createScene: () => null, canDraw: () => false }));
@@ -47,8 +48,10 @@ it("counts what needs the operator as the home list does, in its sentence and in
   expect(home).toBeGreaterThan(1);
   await draw("#/everything");
   expect([number(line()), badge()]).toEqual([home, home]);
-  const keys = ["card:card-ppn-icons", ...[...document.querySelectorAll<HTMLAnchorElement>("[aria-labelledby=everything-needs] a")].map((a) => a.getAttribute("href")!.replace("#/focus/card/", "card:"))];
-  const put = keys.find((key) => key.startsWith("card:") && keys.indexOf(key) > 0)!;
+  // A request opens by itself, ready to answer, and answering it leads back here.
+  const asked = document.querySelector<HTMLAnchorElement>('[aria-labelledby=everything-needs] a[href^="#/ask/"]')!;
+  const put = `card:${asked.getAttribute("href")!.slice("#/ask/".length)}`;
+  expect(onwards({ name: "everything" })).toEqual({ name: "everything" });
   localStorage.setItem("arcadia.one.later", JSON.stringify({ later: [put], missed: [] }));
   await draw("#/everything");
   expect([number(line()), badge()]).toEqual([home - 1, home - 1]);

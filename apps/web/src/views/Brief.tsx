@@ -17,7 +17,7 @@ import { Reading, Failed, Stale } from "../components/Reading.tsx";
 import { ProjectName } from "../components/ProjectGroups.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { TapFold } from "../components/TapRow.tsx";
-import { priorityHref, useWorkPriority } from "../components/WorkPriority.tsx";
+import { askHref, priorityHref, useWorkPriority } from "../components/WorkPriority.tsx";
 import { greeting } from "../design/brief.ts";
 import { briefGlance, glanceWords } from "../design/briefGlance.ts";
 import { plainTitle } from "./one.ts";
@@ -156,7 +156,7 @@ function BriefPanel({ brief, hello }: { brief: Brief; hello: string | null }) {
         </details>}
         <div className="row brief-actions">
           {first && (
-            <a className="btn grow" href={href({ name: "board", step: null, focus: { kind: first.kind === "step" ? "step" : "card", id: first.id } })}>
+            <a className="btn grow" href={first.kind === "step" ? href({ name: "board", step: null, focus: { kind: "step", id: first.id } }) : askHref(first.id)}>
               Show me
             </a>
           )}

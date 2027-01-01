@@ -37,11 +37,11 @@ async function read(source: OperatorSource, slug = SLUG) {
 
 const wrap = (source: OperatorSource, el: ReactElement) => renderToStaticMarkup(createElement(SourceProvider, { source, children: createElement(TalkProvider, { children: el }) }));
 
-async function room(opts: { source?: OperatorSource; before?: string[]; tweak?: (d: Awaited<ReturnType<typeof read>>) => void } = {}) {
+async function room(opts: { source?: OperatorSource; before?: string[]; leads?: string; tweak?: (d: Awaited<ReturnType<typeof read>>) => void } = {}) {
   const source = opts.source ?? createFixtureSource();
   const d = await read(source);
   opts.tweak?.(d);
-  return { html: wrap(source, createElement(RoomView, { ...d, before: opts.before })), d, source };
+  return { html: wrap(source, createElement(RoomView, { ...d, before: opts.before, leads: opts.leads })), d, source };
 }
 
 const entities = (s: string) => s.replace(/&amp;/g, "&").replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ");
@@ -496,4 +496,14 @@ describe("8. every message from GET conversation carries its thread key and titl
     expect(one.length).toBeGreaterThan(0);
     expect(one.every((m) => m.thread?.key === "task:talk-email")).toBe(true);
   });
+});
+
+it("never asks again, as a card, for what the page above already leads with", async () => {
+  const first = await room();
+  const id = first.d.threads.find((t) => t.openCardId && first.html.includes(first.d.cards.find((c) => c.id === t.openCardId)!.options[0]?.consequence ?? "\0"))!.openCardId!;
+  const said = first.d.cards.find((c) => c.id === id)!;
+  const second = await room({ leads: id });
+  expect(entities(first.html)).toContain(said.options[0].label);
+  expect(entities(second.html)).not.toContain(said.options[0].consequence);
+  expect(entities(second.html)).toContain(said.title);
 });

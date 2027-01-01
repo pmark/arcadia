@@ -179,7 +179,7 @@ describe("a failure Arcadia can clear", () => {
     h.launcher.finish(1, blocked("The spending limit was reached."));
     await h.tick();
     const [card] = h.open();
-    expect(card.options[0].consequence).toContain("fresh worker");
+    expect(card.options[0].consequence).toContain("works on the blocker itself");
     h.api.answerCard(card.id, { optionId: "escalate", note: "The log is in the build folder." });
     await h.tick();
     expect(h.launcher.started).toHaveLength(2);

@@ -202,14 +202,12 @@ export function Compass({ project, cards, people, rows }: { project: LoopProject
       <section className="compass project-top" aria-label="Where this project stands" data-state={compass.state} data-you={compass.operatorHolds ? "" : undefined}>
         {answering}
         <SharedNext project={slug} rows={rows}>
-          <div className="panel tap-rows">
-            <TapFold title="What Arcadia sees">
-              <p className="t-heading compass-sentence">{compass.read}</p>
-              {evidence}
-              {heldLine && <p>{heldLine}</p>}
-              {menu}
-            </TapFold>
-          </div>
+          <TapFold title="What Arcadia sees">
+            <p className="t-heading compass-sentence">{compass.read}</p>
+            {evidence}
+            {heldLine && <p>{heldLine}</p>}
+            {menu}
+          </TapFold>
         </SharedNext>
         {error && <Failed error={error} />}
       </section>

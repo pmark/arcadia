@@ -103,8 +103,7 @@ describe("the morning brief", () => {
     await draw(s, "#/brief", false);
     expect(document.querySelector(".brief-lines")?.textContent).toContain("Approve icon");
     const link = document.querySelector<HTMLAnchorElement>(".brief-actions a")!;
-    await draw(s, link.hash, false);
-    expect(title()).toBe("Approve icon");
+    expect(link.hash).toBe("#/ask/request-0");
     await draw(s, "#/focus", false);
     expect(title()).toBe("Approve icon");
     await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "n" })); });
@@ -214,9 +213,9 @@ describe("the morning brief", () => {
     await draw(source, "#/brief", false);
     expect(document.querySelector("#brief-hello")?.textContent).toBe(greeting(new Date(brief.at)));
     expect([...document.querySelectorAll(".brief-lines p")].map((p) => p.textContent)).toEqual(brief.lines);
-    // Show me puts the first card that needs the operator on Focus's stage.
+    // Show me puts the first card that needs the operator by itself.
     const show = [...document.querySelectorAll(".brief-actions a")].find((a) => a.textContent === "Show me");
-    expect(show?.getAttribute("href")).toBe(`#/focus/card/${brief.needYou[0].id}`);
+    expect(show?.getAttribute("href")).toBe(`#/ask/${brief.needYou[0].id}`);
   });
 
   it("stays silent with voice off until Hear it is pressed, then reads it aloud", async () => {

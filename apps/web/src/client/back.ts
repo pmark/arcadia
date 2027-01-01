@@ -83,6 +83,8 @@ export function placeName(place: Place, titleOf: (slug: string) => string | unde
       return "Next step";
     case "todo":
       return "To-do list";
+    case "ask":
+      return "the request";
     case "diary":
       return "Operator diary";
     case "brief":

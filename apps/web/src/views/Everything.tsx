@@ -13,7 +13,7 @@ import { siteHref } from "../client/siteWaiting.ts";
 import { ProjectGroups } from "../components/ProjectGroups.tsx";
 import { Failed, Reading, Stale } from "../components/Reading.tsx";
 import { TapFold, TapRow } from "../components/TapRow.tsx";
-import { priorityHref } from "../components/WorkPriority.tsx";
+import { askHref, priorityHref } from "../components/WorkPriority.tsx";
 import type { ProjectSummary } from "../contract/operator.ts";
 import { withNames } from "../contract/personaNames.ts";
 import { agoWords, everythingWords, lately, moving, type Lately } from "../design/everything.ts";
@@ -26,14 +26,12 @@ const FIRST = 6;
 /** What belongs to no one project. */
 const NONE = "";
 
-const cardHref = (id: string) => href({ name: "board", step: null, focus: { kind: "card", id } });
-
 /** Where one tap on a request goes: the place it is answered. */
 export function frontHref(front: Front): string {
   if (front.kind === "merge") return "#/merge";
   if (front.kind === "site") return siteHref(front.site.project);
   if (front.kind === "work") return priorityHref(front.work);
-  return cardHref(front.kind === "cause" ? front.cause.members[0].card.id : front.card.id);
+  return askHref(front.kind === "cause" ? front.cause.members[0].card.id : front.card.id);
 }
 
 export function EverythingPage() {
@@ -68,7 +66,7 @@ export function EverythingPage() {
           {put.length > 0 && <TapFold title={`You put off ${put.length}`}><Requests fronts={put} projectOf={projectOf} /></TapFold>}
           {held.length > 0 && (
             <TapFold title={`${held.length} ${held.length === 1 ? "waits" : "wait"} for something else first`}>
-              <ProjectGroups items={held} projectOf={projectOf} keyOf={({ id }) => id}>{(card) => <TapRow to={cardHref(card.id)}>{withNames(withoutCode(card.title))}</TapRow>}</ProjectGroups>
+              <ProjectGroups items={held} projectOf={projectOf} keyOf={({ id }) => id}>{(card) => <TapRow to={askHref(card.id)}>{withNames(withoutCode(card.title))}</TapRow>}</ProjectGroups>
             </TapFold>
           )}
         </Part>

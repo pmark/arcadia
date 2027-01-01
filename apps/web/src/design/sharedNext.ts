@@ -90,6 +90,10 @@ export interface SharedView {
   batch: RankedWork[];
   /** A higher-impact step in another project (Project scope only). */
   elsewhere: RankedWork | null;
+  /** Project scope: why the top step is next, as the opening list says it; null from an older host, or for work that list leaves out. */
+  why: string | null;
+  /** The step the shared order itself puts right after the top one; the record behind the order speaks only of that. */
+  passed: RankedWork | undefined;
   status: ProjectWorkStatus | null;
   moving: { project: string; taskId: string; title: string }[];
   /** Focus: other projects that are stale, failed or off, one line each, so the top project's status hides none. */
@@ -102,7 +106,10 @@ export interface SharedView {
 /** One project's slice of the shared order, or the whole portfolio's (`scope` null). */
 export function sharedView(priority: WorkPriority, scope: string | null): SharedView {
   const statuses = priority.statuses ?? [];
-  const ranked = scope ? priority.ranked.filter((item) => item.project === scope) : priority.ranked;
+  // One project leads with the same step as the opening list and the to-do list; the rest keep the shared order.
+  const mine = scope ? (priority.next?.order ?? []).filter((step) => step.project === scope) : [];
+  const place = (id: string) => mine.findIndex((step) => step.id === id) >>> 0;
+  const ranked = scope ? priority.ranked.filter((item) => item.project === scope).sort((a, b) => place(a.id) - place(b.id)) : priority.ranked;
   const top = ranked[0] ?? null;
   const status = scope ? statuses.find((s) => s.project === scope) ?? null :
     (top && statuses.find((s) => s.project === top.project)) ||
@@ -110,7 +117,7 @@ export function sharedView(priority: WorkPriority, scope: string | null): Shared
   const elsewhere = scope ? priority.ranked.find((item) => item.project !== scope && (item.impact ?? 0) > (top?.impact ?? 0)) ?? null : null;
   const movingIn = (here: boolean) => statuses.filter((s) => !scope || (s.project === scope) === here).flatMap((s) => s.moving.map((m) => ({ project: s.title, ...m })));
   return {
-    revision: priority.revision, top, batch: ranked.slice(1, 4), elsewhere, status, moving: movingIn(true),
+    revision: priority.revision, top, why: mine.find((step) => step.id === top?.id)?.why ?? null, passed: top && ranked[1] && priority.ranked.indexOf(ranked[1]) > priority.ranked.indexOf(top) ? ranked[1] : undefined, batch: ranked.slice(1, 4), elsewhere, status, moving: movingIn(true),
     movingElsewhere: scope ? movingIn(false) : [], rotationAvailable: priority.rotationAvailable,
     alerts: scope ? [] : statuses.filter((s) => s !== status && (s.cause === "stale" || s.cause === "failed" || s.cause === "off"))
   };
