@@ -18,7 +18,7 @@ import { VoiceProvider } from "../voice/VoiceProvider.tsx";
 import { parse as hear } from "../voice/grammar.ts";
 import { earlierSentence, lineSentence, threadSentence } from "../voice/sentences.ts";
 import { contrast, hexToRgb } from "../design/brand.ts";
-import { markedMessages, matchThread, speakerOf, threadFold, threadOfCard, THREAD_NEWEST } from "../design/thread.ts";
+import { matchThread, speakerOf, threadFold, threadOfCard, THREAD_NEWEST } from "../design/thread.ts";
 import { ThreadMark } from "../components/ThreadMark.tsx";
 import { ThreadView, forwardedIn, turnIn } from "./ThreadView.tsx";
 import { HistoryView } from "./Conversation.tsx";
@@ -289,14 +289,8 @@ describe("5. ThreadMark: 13 units of ink.secondary, a 1.5-unit arc, ▲ only whe
   });
 });
 
-describe("6. the mark is in History and the room, never in a thread; once per run", () => {
-  it("marks the first of each run; a new thread, a day divider or a time pill starts a new mark", () => {
-    const m = (id: string, thread: string | null) => ({ kind: "message" as const, id, thread });
-    const marked = markedMessages([m("a", "t:1"), m("b", "t:1"), m("c", "t:2"), m("d", "t:2"), { kind: "day" }, m("e", "t:2"), { kind: "time" }, m("f", "t:2"), m("g", "t:1"), m("h", null)]);
-    expect([...marked]).toEqual(["a", "c", "e", "f", "g"]);
-  });
-
-  it("History draws one mark per run, linking into the thread, with ▲ where a question waits", async () => {
+describe("6. History and the room label each message's thread", () => {
+  it("History links each message to its thread and marks threads with questions", async () => {
     // Cards in History ask whether this is a phone.
     (globalThis as { window?: unknown }).window = { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }), location: { hash: "", search: "" } };
     const s = await setting();
@@ -304,31 +298,19 @@ describe("6. the mark is in History and the room, never in a thread; once per ru
     const threads = (await s.source.threads!(SLUG, { all: true, limit: 100 })).threads;
     const html = wrap(s.source, createElement(HistoryView, { project: s.project, people: s.people, messages, cards: s.cards, threads }));
     const marks = [...html.matchAll(/<a class="thread-mark" href="([^"]*)" data-sky="" aria-label="in thread ([^"]*)">/g)];
-    expect(marks.length).toBeGreaterThan(1);
-    expect(marks.length).toBeLessThan(messages.length);
-    // Never twice in a row for the same thread, unless a day divider came between.
-    const items = [...html.matchAll(/<li class="(msgs-day|msg)"[^>]*>(.*?)(?=<li class="(?:msgs-day|msg)"|<\/ol>)/gs)];
-    let last: string | null = null;
-    for (const [, kind, body] of items) {
-      if (kind === "msgs-day") {
-        last = null;
-        continue;
-      }
-      const to = /<a class="thread-mark" href="([^"]*)"/.exec(body)?.[1] ?? null;
-      if (to) expect(to).not.toBe(last);
-      if (to) last = to;
-    }
-    for (const [, to, name] of marks) {
+    expect(marks).toHaveLength(messages.length);
+    for (const [i, [, to, name]] of marks.entries()) {
       const place = parse(entities(to));
       expect(place.name === "project" && place.sheet?.kind).toBe("thread");
       const key = place.name === "project" ? place.sheet!.id : "";
+      expect(key).toEqual(messages[i].thread?.key);
       expect(entities(name)).toBe(threads.find((t) => t.key === key)?.title ?? entities(name));
     }
     const asking = threads.find((t) => t.openCardId && messages.some((m) => m.thread?.key === t.key))!;
     expect(html).toMatch(new RegExp(`href="${href({ name: "project", slug: SLUG, tab: "map", sheet: { kind: "thread", id: asking.key } }).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"[^>]*>.*?<span class="thread-mark-ask"`, "s"));
   });
 
-  it("the room's routed pair carries its thread's mark; the thread view carries none", async () => {
+  it("the routed pair labels both messages and the thread view uses its heading", async () => {
     const source = createFixtureSource();
     const s = await setting(source);
     const before = (await source.conversation(SLUG)).map((m) => m.id);
@@ -336,7 +318,7 @@ describe("6. the mark is in History and the room, never in a thread; once per ru
     const messages = await source.conversation(SLUG);
     const threads = (await source.threads!(SLUG, { all: true, limit: 100 })).threads;
     const room = wrap(source, createElement(RoomView, { project: s.project, people: s.people, threads, messages, cards: s.cards, before }));
-    expect(room.match(/class="thread-mark"/g)).toHaveLength(1);
+    expect(room.match(/class="thread-mark"/g)).toHaveLength(2);
     expect(room).toMatch(/<section class="room-routed stack" aria-label="Just said">.*?<a class="thread-mark" href="#\/p\/ppn\/thread\/topic%3Ageneral" data-sky="" aria-label="in thread General">/s);
     const general = messages.filter((m) => m.thread?.key === "topic:general");
     const inside = await view(general, { key: "topic:general", about: { kind: "topic", id: "general" }, title: "General" }, source);
