@@ -5,6 +5,8 @@ import { taskStatus } from "../design/status.ts";
 import { barParts, tileLabel, tileStatusWord, TASK_MEANING, TASK_ORDER, TASK_WORD, type BarPart } from "../design/taskBar.ts";
 import { useMenu } from "../components/useMenu.ts";
 import { DecisionCardView } from "../components/DecisionCardView.tsx";
+import { Chevron } from "../components/Chevron.tsx";
+import { TapRow } from "../components/TapRow.tsx";
 import { Mark } from "../components/Mark.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph, StatusPair } from "../components/StatusGlyph.tsx";
@@ -45,13 +47,10 @@ export function Portfolio() {
     <div className="stack-group">
       {/* The place's name for screen readers; the header already shows Projects as the current place. */}
       <h1 className="sr-only">Projects</h1>
-      <a className="btn" href={href({ name: "vision" })}>Portfolio Vision</a>
-      <a className="btn" href={href({ name: "display" })}>Room display</a>
       <Stale read={portfolio} />
       <Stale read={cards} />
       {cards.data ? <NeedsYou cards={asking} steps={steps} portfolio={p} focusId={focusId} total={total} /> : cards.state === "error" ? <Failed error={cards.error} /> : <Reading what="what needs you" card="standard" />}
-      <section aria-label="Projects">
-        <BarKey />
+      <section className="stack" aria-label="Projects">
         <div className="portfolio-grid">
           {projects.map((proj) => (
             <ProjectTile key={proj.slug} project={proj} />
@@ -66,20 +65,24 @@ export function Portfolio() {
             </span>
           </a>
         </div>
+        <BarKey />
       </section>
-      <ReleasesHomeRow />
-      <a className="panel row velocity-home" href={href({ name: "scheduled" })}>
-        <span className="t-heading grow">Scheduled work</span>
-        <span className="chevron" aria-hidden="true" />
-      </a>
-      <VelocityHomeRow />
-      <a className="panel row settings-home" href={portfolioSettingsHref()}>
-        <span className="grow">Settings shared by every project</span>
-        <span aria-hidden="true">›</span>
-      </a>
+      {/* Every other place about the whole portfolio, one calm list after the projects. */}
+      <nav className="panel tap-rows" aria-label="About every project">
+        <ReleasesHomeRow />
+        <VelocityHomeRow />
+        <TapRow to={href({ name: "scheduled" })}>Scheduled work</TapRow>
+        <TapRow to={href({ name: "vision" })}>Portfolio Vision</TapRow>
+        <TapRow to={href({ name: "display" })}>Room display</TapRow>
+        <TapRow to={portfolioSettingsHref()}>Settings shared by every project</TapRow>
+      </nav>
     </div>
   );
 }
+
+/** Whose step it is, what it holds up and how long it takes: "Garden · 3 steps wait for it · about 5 min". */
+const stepFacts = (step: YourStep, project: string): string =>
+  [project, step.waiting.count > 0 ? (step.waiting.count === 1 ? "1 step waits for it" : `${step.waiting.count} steps wait for it`) : "", step.minutes ? `about ${step.minutes} min` : ""].filter(Boolean).join(" · ");
 
 /**
  * What needs the operator, folded to one row that goes to Focus, where cards
@@ -127,19 +130,22 @@ export function NeedsYou({ cards, steps = [], portfolio, focusId, total }: { car
         <span className="chevron" aria-hidden="true" />
       </a>
       {steps.length > 0 && (
-        <ul className="stack needs-stopped" aria-label="Plans stopped at you">
-          {steps.map((step) => (
-            <li key={`${step.project}:${step.taskId}`}>
-              <a className="panel row" href={href({ name: "board", step: null, focus: { kind: "step", id: step.code } })}>
-                <span className="grow t-small">
-                  {portfolio.projects.find((x) => x.slug === step.project)?.title ?? step.project}: “{step.plan.title}” has stopped at your step “{step.title}”.
-                  {step.waiting.count > 0 && step.waiting.next ? ` “${step.waiting.next}”${step.waiting.count > 1 ? ` and ${step.waiting.count - 1} more` : ""} wait${step.waiting.count > 1 ? "" : "s"} on it.` : ""}
-                  {step.minutes ? ` About ${step.minutes} min.` : ""}
-                </span>
-                <span className="chevron" aria-hidden="true" />
-              </a>
-            </li>
-          ))}
+        <ul className="panel tap-rows needs-stopped" aria-label="Plans stopped at you">
+          {steps.map((step) => {
+            const project = projectOf(step.project);
+            return (
+              <Scope key={`${step.project}:${step.taskId}`} as="li" kind="project" brand={project?.brand ?? null}>
+                <a className="tap-row" href={href({ name: "board", step: null, focus: { kind: "step", id: step.code } })}>
+                  <Mark brand={project?.brand ?? null} size="md" fallback={project?.title ?? step.project} project={step.project} decorative />
+                  <span className="grow">
+                    <span className="t-heading">{step.title}</span>{" "}
+                    <span className="t-small needs-why">{stepFacts(step, project?.title ?? step.project)}</span>
+                  </span>
+                  <Chevron open={false} />
+                </a>
+              </Scope>
+            );
+          })}
         </ul>
       )}
       {spoken && <DecisionCardView key={spoken.id} card={spoken} project={projectOf(spoken.project)} />}

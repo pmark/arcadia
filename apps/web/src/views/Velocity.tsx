@@ -16,6 +16,7 @@ import { OperatorError } from "../contract/operator.ts";
 import { useRead } from "../client/data.tsx";
 import { href } from "../client/router.ts";
 import { Reading, Failed, Stale } from "../components/Reading.tsx";
+import { TapRow } from "../components/TapRow.tsx";
 import { Mark } from "../components/Mark.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import {
@@ -87,13 +88,9 @@ export function VelocityHomeRow() {
   const now = weekValues(view.thisWeek, unit).merged;
   const was = weekValues(view.lastWeek, unit).merged;
   return (
-    <a className="panel row velocity-home" href={href({ name: "velocity" })} aria-label={`Velocity. ${tilePhrase("Merged", now, was, unit)}. Open velocity.`}>
-      <span className="t-heading" aria-hidden="true">Velocity</span>
-      <span className="grow t-small velocity-was" aria-hidden="true">
-        · {now} {unitShort(unit)} merged this week {arrow(now, was)}
-      </span>
-      <span className="chevron" aria-hidden="true" />
-    </a>
+    <TapRow to={href({ name: "velocity" })}>
+      <span>Velocity</span> <span className="t-small home-row-fact">{tilePhrase("Merged", now, was, unit)}</span>
+    </TapRow>
   );
 }
 

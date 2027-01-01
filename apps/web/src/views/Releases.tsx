@@ -12,6 +12,7 @@ import { OperatorError } from "../contract/operator.ts";
 import { useRead } from "../client/data.tsx";
 import { href } from "../client/router.ts";
 import { Failed, Reading, Stale } from "../components/Reading.tsx";
+import { TapRow } from "../components/TapRow.tsx";
 import { ExtLink } from "../components/ExtLink.tsx";
 import { SiteCounting } from "./Usage.tsx";
 import { WAITS_ON_WORDS, channelWords, countWords, momentWords, releasesSentence, waitWords, waitingGroups, weekName } from "../design/releases.ts";
@@ -149,12 +150,8 @@ export function ReleasesHomeRow() {
   const week = read.data.weeks[0];
   const words = week && week.products.length > 0 ? `${week.count} reached customers this week` : "not tracked yet";
   return (
-    <a className="panel row velocity-home" href={href({ name: "releases" })} aria-label={`Releases: ${words}. Open releases.`}>
-      <span className="t-heading" aria-hidden="true">Releases</span>
-      <span className="grow t-small velocity-was" aria-hidden="true">
-        · {words}
-      </span>
-      <span className="chevron" aria-hidden="true" />
-    </a>
+    <TapRow to={href({ name: "releases" })}>
+      <span>Releases</span> <span className="t-small home-row-fact">{words}</span>
+    </TapRow>
   );
 }

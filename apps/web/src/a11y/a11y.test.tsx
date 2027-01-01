@@ -90,7 +90,6 @@ async function key(k: string, opts: { shiftKey?: boolean; target?: Element } = {
 const SUMMARY_ROWS: [row: string, title: string][] = [
   ["a.tile", ".t-heading"],
   ["a.velocity-project", ".velocity-name"],
-  ["a.velocity-home", ".t-heading"],
   ["button.learned-row", ".learned-text"],
   [".room-shipped-row > button.thread-open", ".room-shipped-titles"],
   ["a.output-row", ".output-name"]

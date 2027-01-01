@@ -106,6 +106,12 @@ function saveLater(store: LaterStore): void {
   for (const changed of laterWatchers) changed();
 }
 
+/** "Not now" said away from the home screen (views/Ask.tsx): the home screen and its count read the same list. */
+export function putOff(key: string): void {
+  const { later, missed } = loadLater();
+  saveLater({ later: new Set([...later, key]), missed: new Set([...missed].filter((other) => other !== key)) });
+}
+
 /**
  * One full read's say on what was put off. A key it lists stays; a key it
  * misses for the first time stays too, marked; only a second read in a row

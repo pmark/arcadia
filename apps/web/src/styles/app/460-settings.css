@@ -1,33 +1,58 @@
-/* ---------- Settings (views/Settings.tsx): one line per row, opened in place ---------- */
+/* ---------- Settings (views/Settings.tsx): one panel, a row each, opened in place ---------- */
 .settings-rows {
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: var(--space-gap-related) var(--space-gap-group);
 }
-.settings-row {
-  padding: 0;
+.settings-page {
+  width: 100%;
+  max-width: var(--size-column-list);
+  margin-inline: auto;
 }
+/* What a field is for reads as words, not as a stencil. */
+.settings-body .t-label {
+  font: inherit;
+  font-size: var(--type-small-size);
+  letter-spacing: normal;
+  text-transform: none;
+}
+.settings-row + .settings-row {
+  border-block-start: 1px solid var(--color-line-subtle);
+}
+/* The name, with what it is set to under it in full: nothing is cut off, however long the words. */
 .settings-line {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
   width: 100%;
   min-height: var(--size-target-min);
-  padding: var(--space-inset-control);
-  gap: var(--space-gap-related);
+  padding: var(--space-inset-control) 0;
   border: 0;
   background: transparent;
   color: inherit;
+  font: inherit;
   text-align: start;
   cursor: pointer;
 }
+.settings-line > .glyph {
+  grid-column: 1;
+  margin-inline-end: var(--space-inset-control);
+}
+.settings-line > .glyph:last-child {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  margin-inline: var(--space-inset-control) 0;
+}
 .settings-name {
-  flex: none;
+  grid-column: 2;
   font-weight: 600;
 }
 .settings-value {
+  grid-column: 2;
+  grid-row: 2;
   min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
   color: var(--color-ink-secondary);
+  overflow-wrap: anywhere;
 }
 .settings-mark[data-source="set"] {
   color: var(--color-ink-secondary);
@@ -38,7 +63,7 @@
 .settings-body,
 .settings-saved,
 .settings-row > .settings-problem {
-  padding: 0 var(--space-inset-control) var(--space-inset-control);
+  padding: 0 0 var(--space-inset-control);
   margin: 0;
 }
 .settings-choices {
@@ -67,12 +92,6 @@
   background-color: var(--tint-cast);
 }
 /* Links into Settings from elsewhere (design/settings §5.4): Projects, a project's Settings foot, a refusal that names a rail. */
-.settings-home {
-  min-height: var(--size-target-min);
-  padding: var(--space-inset-control);
-  text-decoration: none;
-  color: inherit;
-}
 .settings-shared,
 .settings-fix {
   display: inline-flex;

@@ -162,15 +162,15 @@ export function SettingsView({ project, row, field }: { project: FullProject; ro
           That setting isn't here any more.
         </p>
       )}
-      <ul className="settings-rows stack" role="list">
+      <ul className="settings-rows panel" role="list">
         {ROOM_ROWS.map((r) => {
           const line = rowLine(r, project);
           const isOpen = open === r;
           return (
-            <li key={r} id={rowDomId(r)} className="settings-row panel" data-open={isOpen || undefined}>
+            <li key={r} id={rowDomId(r)} className="settings-row" data-open={isOpen || undefined}>
               <button
                 type="button"
-                className="settings-line row"
+                className="settings-line"
                 aria-expanded={isOpen}
                 aria-controls={`${rowDomId(r)}-body`}
                 onClick={() => toggle(r)}
@@ -179,7 +179,7 @@ export function SettingsView({ project, row, field }: { project: FullProject; ro
                 {/* The name is the whole line, said in order; the mark's meaning is in words too, never the shape alone. */}
                 <span className="settings-name">{ROW_LABEL[r]}</span>
                 <span className="sr-only">, </span>
-                <span className="settings-value grow">{line.value}</span>
+                <span className="settings-value">{line.value}</span>
                 <span className="sr-only">, {line.source === "set" ? "set for this project" : "follows the portfolio or the default"}.</span>
                 <Chevron open={isOpen} />
               </button>
