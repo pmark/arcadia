@@ -79,7 +79,7 @@ describe("4. the mark opens the thread; ··· (8 seconds) or a long-press offer
   it("··· shows for 8 seconds; open, it offers Move and New; Move lists threads; all at least 44 units", async () => {
     expect(ROUTED_MORE_MS).toBe(8_000);
     const { html, source, project, said, reply, messages, threads } = await sent({ sure: true, by: "plain" });
-    expect(html).toMatch(/class="btn btn-quiet room-routed-more"[^>]*aria-label="Change its thread"/);
+    expect(html).toMatch(/class="btn btn-quiet room-routed-more"[^>]*aria-label="Move to another thread"/);
     const props = { said, reply, pending: undefined, messages, threads, project, people: await source.personas(), cards: new Map(), coordinator: "rowan" as const, mark: null, replyMark: null };
     const open = wrap(source, createElement(RoutedPair, { ...props, startMenu: "open" }));
     expect(open).toMatch(/role="menu"/);

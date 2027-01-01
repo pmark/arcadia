@@ -150,7 +150,7 @@ export function RoutedPair({
 
       <div className="row-tight room-routed-tools">
         {(more || menu !== "closed") && !asking && (
-          <button type="button" className="btn btn-quiet room-routed-more" disabled={moving || waiting} aria-haspopup="menu" aria-expanded={menu !== "closed"} aria-label="Change its thread" onClick={() => setMenu(menu === "closed" ? "move" : "closed")}>
+          <button type="button" className="btn btn-quiet room-routed-more" disabled={moving || waiting} aria-haspopup="menu" aria-expanded={menu !== "closed"} aria-label="Move to another thread" onClick={() => setMenu(menu === "closed" ? "move" : "closed")}>
             Move
           </button>
         )}

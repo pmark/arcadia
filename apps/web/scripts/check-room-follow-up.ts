@@ -78,7 +78,7 @@ try {
       await page.getByRole("button", { name: /^Send$/ }).click();
       await expect(pair.getByRole("link", { name: /in thread Billing copy/ }).first()).toBeVisible();
       await expect.poll(latest).toBe(billing.key);
-      await pair.getByRole("button", { name: "Change its thread" }).click();
+      await pair.getByRole("button", { name: "Move to another thread" }).click();
       await pair.getByRole("menuitem", { name: "Move to Clinic hours" }).click();
       await expect(pair.getByRole("status")).toContainText("Moved to Clinic hours");
       await expect.poll(latest).toBe(clinic.key);
