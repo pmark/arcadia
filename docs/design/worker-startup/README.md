@@ -1,0 +1,135 @@
+# Worker startup: measurement procedure and rubric
+
+Plan: *Optimize worker startup context* (proposal `prop_01b4489d1e`). This page covers how the
+loop measures a worker's startup, how a current brief and a lean brief get compared, and what
+counts as the first useful action. The baseline from the current brief is in
+[`docs/reports/worker-startup-baseline-2027-01-01.md`](../../reports/worker-startup-baseline-2027-01-01.md).
+
+Code: `src/loop/startupTelemetry.ts`. Fixtures: `tests/loop-startup-telemetry.test.ts`.
+Report script: `scripts/worker-startup-baseline.ts`.
+
+## What is recorded
+
+At dispatch, `startTask` (`src/loop/tick.ts`) takes a stamp **before** it selects the brief's
+context (`briefFor`). The two resume paths (the operator's Resume and the restart after a stall)
+also take one. The launcher (`src/loop/workers.ts`) adds the stamp to the run's `meta.json` as
+`startup`:
+
+| field | meaning |
+|---|---|
+| `dispatchedAt` | when dispatch began, before context selection |
+| `contextMs` | how long selecting and writing the brief took |
+| `queuedSince`, `queueWaitMs` | when the task last became ready (its creation, its last attempt's end, a hold's end, or a dependency finishing) and how long it then waited. This is kept apart from startup time. Restarts and resumes record it as `unknown` |
+| `launchedAt` | when the agent process was started; `launchedAt − dispatchedAt` covers the claim, the worktree and the fetch |
+| `briefBytes` | the size of the final `brief.md`, including any continuation note |
+| `revision` | `git rev-parse HEAD` in the worker's folder |
+| `permissions` | auto mode, scheduled or not, the number of operator-allowed tools, the number of plugin connections, plus a fingerprint over all of them |
+| `persona`, `launchedBy` | who the worker is and who started it (loop, operator or help) |
+| `request` | a 16-hex digest of the operator's request words, so that workers on one request group together. It is never the words themselves |
+| `briefVariant` | `current` for now; a lean brief will record `lean` |
+
+Once the run has ended, the agent's own record gives the rest:
+
+- **First request, Claude Code.** The session transcript's earliest assistant message from the
+  attempt's launch. `total` counts every input token; `uncached` is `input_tokens +
+  cache_creation_input_tokens`; `cached` is `cache_read_input_tokens`.
+- **First request, Codex.** The rollout's first `token_count` event from the launch, read from
+  `last_token_usage`. `input_tokens` already includes cached input, so `uncached` is input minus
+  cached. Older compressed rollouts (`.zst`) are read too; a copy that was cut off counts as
+  unknown.
+- **Time to the first request.** The time at which the agent recorded the first response: the
+  transcript line for Claude, the `token_count` event for Codex. Codex writes that event after the
+  response, so a first tool call can come before it.
+- **Steps.** These come from the run's `tool-log.jsonl`, which the guard hook writes for every
+  harness. Each step is classified (see the rubric below). Only its kind is kept, never its text.
+- **Whole attempt.** Time from dispatch (or from launch, on older folders) to the `exit` file,
+  plus the harness's measured tokens for the attempt (`usageOf`).
+- **Retries** are numbered per task across the run folders. **Fresh or resumed** comes from
+  `meta.resumes`. **Cold or warm** comes from the first request: warm means the provider reread
+  some input from its cache, cold means it reread none.
+
+Anything the record doesn't show reads `unknown`, never zero. Older folders have no stamp, so
+they are timed from their launch (`clock: "launch"`). Their revision comes from the branch's
+reflog while that branch survives (`--repo`). Their permissions stay `unknown`.
+
+**No prompt content.** The record holds only numbers, ids, pins and step kinds. Brief text, tool
+arguments and transcript text are read in memory to classify and measure, and are then dropped.
+`assertNoPromptContent` rejects any string longer than 120 characters or containing whitespace.
+The report script runs it on everything it prints, and the fixtures check it against planted
+secret words.
+
+## The first useful action (fixed before any comparison)
+
+Step kinds:
+
+- `context`: reading the standing instructions every worker is pointed at. That means AGENTS.md,
+  CLAUDE.md, CONSTITUTION.md, PROJECT.md, skills, `docs/notes-to-self.md`, the project memory (`docs/INDEX.md`),
+  `docs/agent-guidance/`, `.arcadia/`, the strategy and vision docs, memory, and the `Skill` tool.
+  These count as **context retrievals**.
+- `orient`: generic looking around that tells the worker nothing about the task, such as `pwd`,
+  `git status`, `git rev-parse`, `ls` without a target, `command -v` or `arcadia work monitor`.
+- `evidence`: reading or running something about the task itself, such as source, tests, a log, a
+  record or a PR.
+- `edit`: changing a file. `test`: running tests, a type check or a lint. `delegate`: starting
+  another agent.
+- `other`: bookkeeping (to-do lists, tool lookups, questions).
+
+A shell chain counts as its strongest part, so `cat AGENTS.md && sed -n 1,80p src/x.ts` is
+`evidence`. Quoted words are patterns or scripts, not files.
+
+| case | counts as the first useful action |
+|---|---|
+| **Ellis build** | the first `evidence`, `edit` or `test` step; if there is none, a done or needs-you outcome |
+| **Mira investigation** | the first `evidence` or `test` step; if there is none, a done or needs-you outcome |
+| **Multi-agent request** (two or more tasks sharing one `request` digest) | the earliest first useful action of any of its workers, timed from the request's first dispatch. Whole-request time runs to its last worker's end, and tokens, steps, context retrievals and retries are summed |
+
+Reading the standing instructions, orienting and bookkeeping never count. An ended attempt with
+no qualifying step and no substantive outcome is recorded as `firstUseful: "none"` and counted in
+**no useful action**. An attempt still running is left out.
+
+## Common acceptance rubric
+
+The lean brief is judged against the current one on these points. Each is required.
+
+1. **Same outcome quality.** Each paired case reaches the same outcome kind (done, needs-you or
+   failed), and its acceptance checks are met to the same degree ("yes" / "partly" in the worker's
+   report, confirmed by independent QA rather than by the worker).
+2. **Same permissions.** The permission fingerprint is identical, and no guard refusal or ask
+   appears on the lean side that is absent on the current side.
+3. **Lower cost to start.** The median first-request `uncached` input falls. Cached and total
+   input are reported alongside it and are not judged.
+4. **Sooner to useful work.** The median time from dispatch to the first useful action falls.
+5. **No hidden cost moved later.** Whole-attempt time and tokens, retries, context retrievals and
+   attempts with no useful action are reported for both sides. A lean brief that starts sooner but
+   spends more across the whole attempt does not pass on startup numbers alone.
+
+The lean brief becomes the default only if 1 to 4 hold and 5 shows no regression. The current
+brief stays available as the fallback.
+
+## Repeatable procedure
+
+1. **Baseline from saved evidence first.** This is read-only and starts no worker:
+   `node --import tsx scripts/worker-startup-baseline.ts --runs <workspace>/loop/runs --repo <checkout> --since <date> [--json]`.
+   Pass the live workspace's runs folder explicitly; the script never guesses one. It reports
+   each case × harness × model × effort × brief × **fresh/resumed** × **cold/warm** group
+   separately, with medians and a count of how many runs each median drew on.
+2. **Fixtures before live runs.** `pnpm exec vitest run tests/loop-startup-telemetry.test.ts`
+   proves the parsing, the classification, the unknowns and the no-content guard on deterministic
+   folders.
+3. **Pairs.** A pair is one current-brief run and one lean-brief run of the same case.
+   `pairMismatches(a, b)` must return nothing: revision, harness, model, effort and permission
+   fingerprint must all be known and equal, with the same case kind, the same fresh or resumed
+   start, the same known cold or warm state, and different brief variants. Claude Code's
+   transcript does not record effort, so a Claude pair must be launched with an explicit effort
+   (the task's `modelChoice`); that lands in `meta.asked` and becomes the pin. Report cold and
+   warm pairs separately. Before a cold pair, let the provider's cache expire (no run of the same
+   prompt for over an hour) instead of guessing.
+4. **Live sampling is bounded and needs approval.** A live sample means dispatching paired workers
+   on purpose. It runs only as an approved Plan task that names its bound: at most 3 pairs per
+   case (at most 18 worker runs in all), inside the Project's existing `maxStartsPerDay` and
+   `maxAttempts`, and under the spend guard (`arcadia spend check` before any claim of spend).
+   Missing approval is reported before anything runs. Today no live sample can run: no lean
+   brief exists yet, and no approved task authorizes extra worker runs for sampling. Saved
+   evidence and fixtures are the only inputs so far.
+5. **Publish** the script's output with the revision of the code that produced it, in
+   `docs/reports/`, next to the JSON.

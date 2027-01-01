@@ -51,6 +51,7 @@ import { operatorPort } from "./serveLock.js";
 import type { CardsFile, LoopStore } from "./store.js";
 import type { CardBatch, DecisionCard, LoopPlan, LoopProject, LoopTask, ModelChoice, TaskAttempt, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
 import type { VisionCheckpoints } from "./visionCheckpoint.js";
+import { beginDispatch } from "./startupTelemetry.js";
 
 export interface TickDeps {
   deployHost?: DeployHost;
@@ -789,9 +790,13 @@ async function restartAttempt(deps: TickDeps, slug: string, taskId: string, stal
   const current = fresh.tasks.find((t) => t.id === taskId)!;
   let handle: { id: string; sessionId?: string | null };
   try {
+    const dispatch = beginDispatch();
+    const brief = resume ? withVisionHandoff(deps, slug, taskId, resumeBrief(STALL_RESUME_NOTE, attemptId, "Arcadia restarted this session and says:")) : briefFor(deps, fresh, plan, current, attemptId);
+    // A restart after a stall never waited in the queue.
+    const startup = dispatch.end(null, current, "loop");
     handle = resume
-      ? await deps.launcher.start({ agent, project: fresh, plan, task: current, attemptId, brief: withVisionHandoff(deps, slug, taskId, resumeBrief(STALL_RESUME_NOTE, attemptId, "Arcadia restarted this session and says:")), resume })
-      : await deps.launcher.start({ agent, project: fresh, plan, task: current, attemptId, brief: briefFor(deps, fresh, plan, current, attemptId), prior: priorOf(current, attemptId) });
+      ? await deps.launcher.start({ agent, project: fresh, plan, task: current, attemptId, brief, resume, startup })
+      : await deps.launcher.start({ agent, project: fresh, plan, task: current, attemptId, brief, prior: priorOf(current, attemptId), startup });
   } catch (error) {
     applyOutcome(deps.store, slug, taskId, { kind: "failed", summary: `${summary} The restart did not start: ${(error as Error).message}`, retryable: false }, at);
     return { ok: true };
@@ -1370,7 +1375,10 @@ export async function startTask(
     return null;
   }
   const attemptId = newId("att");
+  // Dispatch is timed from here, before the brief's context is selected (startupTelemetry.ts).
+  const dispatch = beginDispatch();
   const brief = `${briefFor(deps, project, plan, task, attemptId)}${recovery ? `\n\n${recoveryNote(recovery)}` : ""}`;
+  const startup = dispatch.end(project, task, launchedBy);
   const prior = priorOf(task, attemptId);
   // One worker per task: an earlier worker that is somehow still running blocks a new one.
   if (prior?.workerId) {
@@ -1457,7 +1465,7 @@ export async function startTask(
       return { taskId: task.id, attemptId, persona: task.persona };
     }
     preparingRelease = false;
-    handle = await deps.launcher.start({ agent, project, plan, task, attemptId, brief, prior });
+    handle = await deps.launcher.start({ agent, project, plan, task, attemptId, brief, prior, startup });
   } catch (error) {
     const summary = `${preparingRelease ? "Deployment did not start" : "The worker did not start"}: ${(error as Error).message}`;
     const starts = startsBeforeRetry;
@@ -2002,7 +2010,11 @@ export async function resumeTask(deps: TickDeps, slug: string, taskId: string, m
     if (openCard) deps.store.updateCards((file) => answerCard(file, openCard.id, { optionId: "retry", note: `Resumed the session: ${text}`.slice(0, 2000) }, at));
     let handle: { id: string; sessionId?: string | null };
     try {
-      handle = await deps.launcher.start({ agent: ready.agent, project, plan, task, attemptId, brief: withVisionHandoff(deps, slug, taskId, resumeBrief(text, attemptId)), resume: { sessionId: from.sessionId!, workerId: from.workerId } });
+      const dispatch = beginDispatch();
+      const brief = withVisionHandoff(deps, slug, taskId, resumeBrief(text, attemptId));
+      // The operator's message resumes at once: no queue wait.
+      const startup = dispatch.end(null, task, "operator");
+      handle = await deps.launcher.start({ agent: ready.agent, project, plan, task, attemptId, brief, resume: { sessionId: from.sessionId!, workerId: from.workerId }, startup });
     } catch (error) {
       applyOutcome(deps.store, slug, task.id, { kind: "failed", summary: `The session did not resume: ${(error as Error).message}`, retryable: true }, at);
       throw new Error(`The session did not resume: ${(error as Error).message}`, { cause: error });

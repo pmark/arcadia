@@ -36,6 +36,7 @@ import { activePlugins, connectionsFor, type PluginHost, WORKER_RUN_ENV } from "
 import { asksDirOf, readAsks, workerAutoMode } from "./permit.js";
 import { processAlive } from "./store.js";
 import { freshBase } from "./syncMain.js";
+import { launchStartup, permissionPins, type DispatchStamp } from "./startupTelemetry.js";
 import type { AttemptRanOn, AttemptUsage, WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
 
 export { cleanAllowTools, DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY } from "./harness/policy.js";
@@ -257,6 +258,7 @@ export class CliWorkerLauncher implements WorkerLauncher {
     const runMinutes = request.project.settings?.maxRunMinutes ?? 360;
     const deadline = new Date(Date.now() + Math.max(1, runMinutes - 5) * 60_000);
     let argv: string[];
+    let launchPins = { autoMode: false, scheduled: !!request.task.scheduleId, allowTools: [] as string[], connections: 0 };
     if (this.options.command) {
       argv = this.options.command;
     } else {
@@ -280,7 +282,10 @@ export class CliWorkerLauncher implements WorkerLauncher {
       // Every harness runs under the worker policy, or not at all.
       if (!launch.guard) throw new Error(`${harness.label} couldn't set up Arcadia's worker guard on this host, so the worker wasn't started.`);
       argv = launch.argv;
+      launchPins = { autoMode: workerAutoMode(request.project.settings, base), scheduled: !!request.task.scheduleId, allowTools: cleanAllowTools(request.task.allowTools), connections: pluginHost && !request.task.scheduleId ? connectionsFor(pluginHost, plugins).length : 0 };
     }
+    // Startup telemetry (startupTelemetry.ts): sizes, times and pins only, never the brief's words.
+    if (request.startup) recordStartup(dir, cwd, request.startup, launchPins);
     const quoted = argv.map(shellQuote).join(" ");
     const script = `echo $$ > ${shellQuote(path.join(dir, "pid"))}; ${quoted} < ${shellQuote(path.join(dir, "brief.md"))} > ${shellQuote(path.join(dir, "out.log"))} 2>&1; echo $? > ${shellQuote(path.join(dir, "exit"))}`;
     // The child runs with every billing variable removed, the same rule as every Arcadia launcher.
@@ -570,6 +575,20 @@ function neverStarted(dir: string): boolean {
     return Date.now() - statSync(dir).mtimeMs > START_GRACE_MS;
   } catch {
     return true;
+  }
+}
+
+/** Adds the startup record to a run's meta.json; a failure to write it never stops the worker. */
+function recordStartup(dir: string, cwd: string, stamp: DispatchStamp, pins: Parameters<typeof permissionPins>[0]): void {
+  try {
+    const file = path.join(dir, "meta.json");
+    const meta = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    const head = spawnSync("git", ["-C", cwd, "rev-parse", "HEAD"], { encoding: "utf8", timeout: GIT_TIMEOUT_MS });
+    const briefBytes = statSync(path.join(dir, "brief.md")).size;
+    meta.startup = launchStartup(stamp, briefBytes, new Date(), head.status === 0 ? head.stdout.trim() : null, permissionPins(pins));
+    writeFileSync(file, JSON.stringify(meta, null, 2), "utf8");
+  } catch {
+    // Unmeasured, not unstarted.
   }
 }
 
