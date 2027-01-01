@@ -50,7 +50,7 @@ export const isThreadSheet = (sheet: Sheet | undefined): sheet is ThreadSheet =>
 export type BoardFocus = { kind: "step" | "card"; id: string };
 /** The Sessions screen's three views. */
 export type SessionsTab = "overview" | "list" | "map";
-export type Place = VisionPlace | { name: "board"; step: string | null; focus?: BoardFocus | null; home?: "zen" | "full" | "start" } | { name: "portfolio" } | { name: "display" } | { name: "new" } | { name: "remote" } | { name: "pair"; code: string | null } | { name: "learned" } | { name: "plugins" } | { name: "lab"; experiment?: string | null } | { name: "health" } | { name: "velocity" } | { name: "releases" } | { name: "scheduled" } | { name: "voice-menu" } | { name: "activity" } | { name: "sessions"; tab: SessionsTab } | { name: "brief" } | { name: "diary" } | { name: "settings"; row: string | null; field: string | null } | { name: "project"; slug: string; tab: Tab; sheet: Sheet; row?: string | null; field?: string | null; experiment?: string | null };
+export type Place = VisionPlace | { name: "board"; step: string | null; focus?: BoardFocus | null; home?: "zen" | "full" | "start" } | { name: "portfolio" } | { name: "display" } | { name: "new" } | { name: "remote" } | { name: "pair"; code: string | null } | { name: "learned" } | { name: "plugins" } | { name: "lab"; experiment?: string | null } | { name: "health" } | { name: "velocity" } | { name: "releases" } | { name: "scheduled" } | { name: "voice-menu" } | { name: "activity" } | { name: "sessions"; tab: SessionsTab } | { name: "brief" } | { name: "diary" } | { name: "zen-talk" } | { name: "settings"; row: string | null; field: string | null } | { name: "project"; slug: string; tab: Tab; sheet: Sheet; row?: string | null; field?: string | null; experiment?: string | null };
 
 export function parse(hash: string): Place {
   let parts: string[];
@@ -111,6 +111,7 @@ export function parse(hash: string): Place {
   if (parts[0] === "board" && parts[1]) return { name: "board", step: parts[1] };
   if (parts[0] === "focus" && parts.length === 1) return { name: "board", step: null, home: "full" };
   if (parts[0] === "zen" && parts.length === 1) return { name: "board", step: null, home: "zen" };
+  if (parts[0] === "zen" && parts[1] === "talk" && parts.length === 2) return { name: "zen-talk" };
   if (parts[0] === "zen" && parts[1] === "start" && parts.length === 2) return { name: "board", step: null, home: "start" };
   return { name: "board", step: null };
 }
@@ -143,6 +144,7 @@ export function href(place: Place): string {
     return place.suggestion ? `${base}/synthesis/${encodeURIComponent(place.suggestion)}` : base;
   }
   if (place.name === "diary") return "#/diary";
+  if (place.name === "zen-talk") return "#/zen/talk";
   if (place.name === "brief") return "#/brief";
   if (place.name === "settings") return `#/settings${place.row ? `/${encodeURIComponent(place.row)}${place.field ? `/${encodeURIComponent(place.field)}` : ""}` : ""}`;
   const base = `#/p/${encodeURIComponent(place.slug)}`;

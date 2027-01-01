@@ -54,6 +54,7 @@ import { OfflineBar } from "./components/OfflineBar.tsx";
 import { isZenHome, useSavedHome } from "./client/zen.ts";
 import { Ambient } from "./views/Ambient.tsx";
 import { Zen } from "./views/Zen.tsx";
+import { ZenTalk } from "./views/ZenTalk.tsx";
 import { One } from "./views/One.tsx";
 import { World } from "./views/World.tsx";
 import { oneScreenOn, worldOn } from "./client/oneScreen.ts";
@@ -202,7 +203,9 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
             <OfflineBar />
             {place.name === "board" && !place.step && !place.focus && !holding && <ResumeStep />}
             {asRemote && !diary && place.name !== "remote" && place.name !== "pair" && <ShowOnBigScreenBar />}
-            {diary ? (
+            {place.name === "zen-talk" ? (
+              <ZenTalk />
+            ) : diary ? (
               <UseDiary />
             ) : holding ? (
               <Held label={holding.label} />
@@ -212,6 +215,7 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
               <>
                 <PassingIdea project={portfolio.data?.projects.find(({ slug }) => slug === catchUpProject(null, portfolio.data?.projects ?? []))} />
                 <Zen />
+                <MergeDock button={false} />
               </>
             ) : place.name === "board" ? (
               <Focus step={place.step} focus={place.focus ?? null} goal={goal} reservation={reservation} />
