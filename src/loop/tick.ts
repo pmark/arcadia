@@ -2064,7 +2064,7 @@ export function changeTaskNote(deps: Pick<TickDeps, "store" | "launcher">, slug:
 }
 
 /** A hand launch's rails on the project it is about to claim in: refusing throws, before anything is written. */
-function handLaunchHeld(project: LoopProject, taskId: string, at: Date): void {
+export function handLaunchHeld(project: LoopProject, taskId: string, at: Date): void {
   const task = project.tasks.find((item) => item.id === taskId);
   if (!task) throw new Error(`Task ${taskId} is gone.`);
   if (task.withdrawn) throw new Error(`Task ${taskId} was withdrawn from its plan.`);

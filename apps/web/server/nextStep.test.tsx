@@ -26,10 +26,11 @@ afterEach(() => {
 
 const LAUNCH = { on: true, reason: null, launch: async () => { throw new Error("Not in this test"); } } as unknown as BoardLauncher;
 
-async function open(node: ReactNode = <NextStepPage />, only?: (next: NextSteps) => NextSteps) {
+async function open(node: ReactNode = <NextStepPage />, only?: (next: NextSteps) => NextSteps, startSteps = true) {
   const dir = mkdtempSync(join(tmpdir(), "arcadia-next-"));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   const { api } = nextStepState(dir);
+  if (!startSteps) api.updatePortfolioSettings({ startSteps });
   const source = createLoopSource(api, { now: () => NEXT_AT, conversationsDir: join(dir, "conversations"), launch: LAUNCH });
   if (only) {
     const answer = calculatePriority(api, true)!;
@@ -63,7 +64,7 @@ it("Zen leads with one button to the next step, and names the step that screen o
 it("shows one step, offers another, and comes round without losing any", async () => {
   const { title, press, el } = await open();
   expect(title()).toBe("Choose the home page copy");
-  expect(el.textContent).toContain("4 things can leave your list first");
+  expect(el.textContent).toContain("3 things can leave your list first");
   await press("Show me another");
   expect(title()).toBe("Pick the store pictures");
   await press("Show me another");
@@ -87,8 +88,18 @@ it("puts a step off or lets it go, and Undo puts it back", async () => {
   expect(find("Undo")).toBeUndefined();
 });
 
+it("asks nothing about an agent's step that starts by itself, and says what it is", async () => {
+  const { el, press, find } = await open();
+  expect(el.textContent).toContain("One agent's step starts by itself when an agent is free.");
+  expect(find("Crop the seed photos")?.getAttribute("href")).toContain("GP-4");
+  expect(find("Change this in Settings")?.getAttribute("href")).toBe("#/settings/starts");
+  await press("Look at them");
+  expect(find("Start this one")).toBeDefined();
+  expect(el.querySelector(".next-shorter")?.textContent).not.toContain("Crop the seed photos");
+});
+
 it("starts only the ticked agent work, one press each, and keeps a refusal beside its step", async () => {
-  const { source, el, press } = await open();
+  const { source, el, press } = await open(undefined, undefined, false);
   const launchStep = vi.fn(async (code: string) => {
     if (code === "PT-3") throw new OperatorError("conflict", "Pocket Tuner can't start another worker: 2 of 2 workers running.");
     return (await source.board()).steps.find((step) => step.code === code)!;
@@ -148,7 +159,7 @@ it("leaves the order alone when the next step can't be worked out", () => {
 });
 
 it("starts a step only as it reads on screen, and leaves what the operator put off unticked", async () => {
-  const { source, el, press, api } = await open();
+  const { source, el, press, api } = await open(undefined, undefined, false);
   const launchStep = vi.fn();
   source.launchStep = launchStep;
   const answer = calculatePriority(api, true)!;

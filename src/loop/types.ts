@@ -542,6 +542,8 @@ export interface PortfolioSettings {
   /** Pings that can wait are held from 10 PM to 7 AM. */
   quietNights: boolean;
   triage: boolean;
+  /** Agents' Focus Board steps start without a press, except deploys (selfStart.ts). */
+  startSteps: boolean;
   /** Where pings link to; null when unset. */
   appUrl: string | null;
   push: {
@@ -572,6 +574,7 @@ export interface PortfolioSettingsPatch {
   digestEveryMinutes?: number;
   quietNights?: boolean;
   triage?: boolean;
+  startSteps?: boolean;
   appUrl?: string | null;
   ntfy?: { enabled?: boolean; server?: string; topic?: string };
   pushover?: { enabled?: boolean };

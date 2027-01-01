@@ -11,14 +11,14 @@ Operator's job here is to keep the list small and honest, then make starting eas
 ## The screen, top to bottom
 
 1. **What can leave the list first.** One line says what it is, and nothing changes until it is opened and pressed:
-   - agents' work that only waits for a press, started together. A deploy still asks for Allow on its exact command;
+   - agents' work that waits for a press (see "What starts by itself"), started together. A deploy still asks for Allow on its exact command;
    - steps that arrived with no time, recommendation, link or message and aren't written out in parts, which the project's coordinator is asked to prepare;
    - steps whose every part is ticked, which only lack "done";
    - old groups nobody has touched: "still yours to do?", with **Keep** beside **Set aside**;
    - requests from agents that nobody answered for a week. Nothing starts ticked, each opens in full, and one press turns down what is ticked through the request's own **Reject**.
 2. **One step**, with why now, how long it takes, and whether it needs the Mac. **Show me another** passes it over for this visit only. **Not now, or not me** asks Arcadia to do it, brings it back Monday, or drops it; the last two have Undo.
 3. **How long do you have?** 5, 15, 30 or 60 minutes lists what fits, best first. Starting goes through those steps one at a time and ends with "That's your 15 minutes", not with the rest of the list.
-4. **What waits its turn**, by name, and a link to the whole list.
+4. **What Arcadia started, or will start, by itself**, by name, with the setting. **What waits its turn**, by name, and a link to the whole list.
 
 ## The order
 
@@ -39,14 +39,29 @@ Groups written by hand are lists in order, so a later step waits for the first o
 ## Rules
 
 - **Age asks, it never decides.** An old group gets a question with no recommendation, once for the same steps (`setAside.ts` keeps the answer). A step's age counts from when it became the operator's, or came back from the back burner; without that record nothing is called old.
-- **Nothing starts, leaves or is sent without a press.**
+- **Nothing leaves or is sent without a press**, and only the agents' steps below start without one.
 - **An untimed step is never said to fit**, and on a phone neither is one that needs the Mac.
 - **Plans and ideas sent by agents are counted, not ranked.** They can wait for a quiet moment. After a week they are asked about, because most old ones have been overtaken.
 - **Zen, the rovers and the one calm screen name the same first step.** They all follow `next.order`; an agent's work and later steps come after it.
 - No score, streak or countdown.
 - When the sorting can't be worked out, the host leaves `next` out and Zen works as it did before.
 
+## What starts by itself
+
+pmark, 2027-01-01, asked whether Arcadia may start agents' steps without a press, except deploys: "Yes". `src/loop/selfStart.ts` holds the rule.
+
+An agent's step on the Focus Board starts once every step before it in its group is finished (one only ticked through, or set aside, isn't), one step at a time, by the process that has `ARCADIA_LOOP=1` (the loop's timer, or the app). Autopilot must be on, and the project's pause, its limits, the spend guard and the OFF switch all hold.
+
+These still wait for the press:
+
+- a deploy, and any step whose words say it puts something live: deploy, publish, release, go live, production, TestFlight, App Store and the like. Reading one into a harmless step costs one press. The worker's own permission cards stay the real guard on outward commands;
+- a step that gives its worker extra permissions, because the press is the yes to them;
+- a step the operator left for now, put off or stopped. A failed one follows the loop's own rules for trying again.
+
+The screen says a step starts by itself only while a process that starts them has looked within the hour. Without one, the step keeps its press.
+
+Turn it off in **Settings > Agents' steps**. Then every agent's step waits for a press again.
+
 ## Not built yet
 
-- Starting agents' work that isn't a deploy without a press. That is the operator's decision to make.
 - Answering several steps that are one decision in one go.

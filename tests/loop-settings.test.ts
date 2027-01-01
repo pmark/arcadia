@@ -280,6 +280,7 @@ describe("the portfolio's shared settings", () => {
       digestEveryMinutes: 60,
       quietNights: true,
       triage: true,
+      startSteps: true,
       appUrl: null,
       push: {
         ntfy: { enabled: false, server: "https://ntfy.sh", topic: null, keySet: false },

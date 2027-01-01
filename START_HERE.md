@@ -144,6 +144,11 @@ up when you need it.
   Triage. It is on by default and sorts open work by importance first. Save it
   off to sort by how many steps each item unblocks first. The next read uses
   your choice.
+- **Agents' steps start by themselves.** While Autopilot is on, a step written
+  for an agent starts when nothing before it is open and an agent is free.
+  Deploys, anything that goes live, and steps that give an agent extra
+  permissions wait for your press. To approve each one yourself, turn it off in
+  Projects › Settings › Agents' steps.
 - **When a live product stops answering.** Focus puts a confirmed outage
   first with triage on. Open the request to see what customers encountered
   and when Arcadia first saw it. Arcadia compares saved health and release

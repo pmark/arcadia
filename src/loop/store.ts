@@ -83,6 +83,8 @@ export interface LoopConfig {
   quietNights?: boolean;
   /** Prioritize open work with triage. Absent means on. */
   triage?: boolean;
+  /** Start agents' Focus Board steps without a press, except deploys (selfStart.ts). Absent means on. */
+  startSteps?: boolean;
   discord: LoopDiscordConfig;
   /** Phone push (ntfy, Pushover), beside or instead of Discord. All off by default. */
   push: LoopPushConfig;

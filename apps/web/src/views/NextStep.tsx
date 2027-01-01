@@ -17,7 +17,8 @@ import { usePhone } from "../client/ui.ts";
 import { isAskCard, type Board, type DecisionCard, type OperatorSource, type ProjectSummary, type StepPatch } from "../contract/operator.ts";
 import { NOT_DOING } from "../design/anotherWay.ts";
 import { needsYouNow } from "../design/attention.ts";
-import { canClear, canLeave, clearTitle, clearWords, handTitle, minutesWords, oldAsks, startedWords } from "../design/nextWords.ts";
+import { byItselfWords, canClear, canLeave, clearTitle, clearWords, handTitle, minutesWords, oldAsks, startedWords, toPress } from "../design/nextWords.ts";
+import { portfolioSettingsHref } from "../design/settingsRows.ts";
 import { timeBox } from "../design/timeBox.ts";
 import { OldAsks } from "./OldAsks.tsx";
 import { plainTitle } from "./one.ts";
@@ -36,7 +37,8 @@ export function withoutCovered(next: NextSteps, covered: ReadonlySet<string>): N
  * The next best step (docs/design/next-step/README.md): what can leave the
  * list first, then one step with an easy way to another, then the rest in
  * sittings that fit the time there is. The order and the sorting are the
- * host's (src/loop/nextStep.ts). Nothing starts, leaves or is sent without a press.
+ * host's (src/loop/nextStep.ts). Nothing leaves or is sent without a press, and
+ * only agents' steps that put nothing live start without one (src/loop/selfStart.ts).
  */
 export function NextStepPage() {
   const priority = useWorkPriority();
@@ -104,6 +106,15 @@ export function NextStepView({ next, projects, board, live, requests = [] }: { n
       )}
       {!run && next.order.length > 1 && <Sitting order={next.order} phone={phone} live={live} projectOf={projectOf} onStart={(steps, minutes) => setVisit({ run: { ids: steps.map(({ id }) => id), minutes }, skipped: [] })} />}
       <div className="t-small panel next-rest">
+        {byItselfWords(next) && (
+          <details className="record">
+            <summary>{byItselfWords(next)}</summary>
+            <ul className="next-list">
+              {[...(next.started ?? []), ...next.hand.filter(({ starts }) => starts)].map((step) => <li key={step.code}><a href={href({ name: "board", step: step.code })}>{plainTitle(step.title)}</a></li>)}
+            </ul>
+            <p><a href={portfolioSettingsHref("starts")}>Change this in Settings</a></p>
+          </details>
+        )}
         {next.behind.length > 0 && (
           <details className="record">
             <summary>{next.behind.length === 1 ? "One later step waits its turn" : `${next.behind.length} later steps wait their turn`}</summary>
@@ -308,7 +319,7 @@ function Shorter({ next, old, projectOf, board, live, open, onOpen }: { next: Ne
             {did.undo && <button type="button" className="btn" disabled={off} onClick={() => void run(did.undo!).then((value) => value !== undefined && setDid(null))}>Undo</button>}
           </p>
         )}
-        {next.hand.length > 0 && <Hand hand={next.hand} named={named} board={board} live={live} />}
+        {toPress(next).length > 0 && <Hand hand={toPress(next)} named={named} board={board} live={live} />}
         {next.prepare.length > 0 && <Prepare steps={next.prepare} named={named} live={live} />}
         {next.finished.map((step) => (
           <div key={step.code} className="stack next-part">

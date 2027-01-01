@@ -110,6 +110,8 @@ export interface PortfolioSettings {
   /** Pings that can wait are held from 10 PM to 7 AM. Absent from an older host. */
   quietNights?: boolean;
   triage?: boolean;
+  /** Agents' steps start without a press, except deploys (src/loop/selfStart.ts). */
+  startSteps?: boolean;
   /** Where pings link to; null when unset. */
   appUrl: string | null;
   push: {
@@ -223,6 +225,8 @@ export interface PortfolioSettingsPatch {
   digestEveryMinutes?: number;
   quietNights?: boolean;
   triage?: boolean;
+  /** Agents' steps start without a press, except deploys (src/loop/selfStart.ts). */
+  startSteps?: boolean;
   appUrl?: string | null;
   ntfy?: { enabled?: boolean; server?: string; topic?: string };
   pushover?: { enabled?: boolean };
