@@ -11,12 +11,10 @@ import { useAloud } from "../client/aloud.ts";
 import { notifyWrote, useBump, useOverHttp, useSource } from "../client/data.tsx";
 import { homeReadGeneration, homeReadsLive } from "../client/network.ts";
 import { href } from "../client/router.ts";
-import { AskBox } from "../components/AskBox.tsx";
 import { Mark } from "../components/Mark.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { useSheetFocus } from "../components/useSheetFocus.ts";
 import { careFor, waitKey, type Decision, type Does } from "./decision.ts";
-import { draftKeyOf, Reply } from "./One.tsx";
 import { zenResult, zenWords } from "./zen.ts";
 
 /** A page that slept through the wait never sends late: the question comes back instead. */
@@ -148,12 +146,9 @@ export function Decide({ aloud, decision, project, sure, onSure, onSay, onOpen, 
 }
 
 /** Everything the operator rarely needs, in one place and out of sight until asked for. */
-export function SomethingElse({ decision, projects, writing, onWrite, onSay, onLater, onOpen, onClose, children }: {
+export function SomethingElse({ decision, onSay, onLater, onOpen, onClose, children }: {
   /** What is being asked right now, if anything. */
   decision: Decision | null;
-  projects: ProjectSummary[];
-  writing: boolean;
-  onWrite: () => void;
   onSay: (does: Does) => void;
   onLater: () => void;
   onOpen: () => void;
@@ -165,10 +160,6 @@ export function SomethingElse({ decision, projects, writing, onWrite, onSay, onL
   const close = useRef(onClose);
   close.current = onClose;
   useSheetFocus(sheet, "else");
-  const field = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    if (writing) field.current?.focus();
-  }, [writing]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented) close.current();
@@ -176,18 +167,16 @@ export function SomethingElse({ decision, projects, writing, onWrite, onSay, onL
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, []);
-  const [sentTo, setSentTo] = useState<string | null>(null);
   const card = decision?.card ?? null;
-  const titleOf = (to: string) => projects.find((project) => project.slug === to)?.title ?? to;
   return (
     <>
       <div className="scrim" aria-hidden="true" onClick={onClose} />
       <div ref={sheet} className="sheet stack-group world-else" role="dialog" aria-modal="true" aria-labelledby="world-else" tabIndex={-1}>
         <div className="spread">
-          <h2 id="world-else" className="t-title">{writing ? "Say anything" : "Something else"}</h2>
+          <h2 id="world-else" className="t-title">Something else</h2>
           <button type="button" className="btn btn-quiet" onClick={onClose}>Back</button>
         </div>
-        {!writing && decision && (
+        {decision && (
           <section className="stack" aria-label="Other answers">
             <p>{decision.sentence}</p>
             {decision.others.map((choice) => (
@@ -197,16 +186,10 @@ export function SomethingElse({ decision, projects, writing, onWrite, onSay, onL
             {decision.yes.does.kind !== "open" && <button type="button" className="btn" onClick={onOpen}>See all about it</button>}
           </section>
         )}
-        {writing ? (
-          <section className="stack" aria-label="Message Arcadia">
-            <Reply projects={projects} slug={sentTo} onSlug={setSentTo} />
-            <AskBox slug={null} name="Arcadia" label="Message Arcadia" field={field} titleOf={titleOf} rows={2} placeholder="Say anything" draftKey={draftKeyOf(null)} onSent={setSentTo} projectChoices={projects} />
-          </section>
-        ) : projects.length > 0 && <button type="button" className="btn" onClick={onWrite}>Say anything</button>}
-        {!writing && <section className="world-ways" aria-label="Other views">
+        <section className="world-ways" aria-label="Other views">
           {children}
           <a className="btn" href={href({ name: "board", step: null, home: "full" })}>The rest of Arcadia</a>
-        </section>}
+        </section>
       </div>
     </>
   );

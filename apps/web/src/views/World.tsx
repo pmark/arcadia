@@ -38,6 +38,7 @@ import { useLater, useOneFacts } from "./oneFacts.ts";
 import { BotList, SpotCard, WorldNav } from "../components/WorldNav.tsx";
 import { afterPart, BASE, isBot, ROVER, sessionCount, spotsOf, spotWords, stepFrom, type Spot } from "./spots.ts";
 import { HOLD_MS, launchedStops, stopMs, tourOf, useTour, type Stop } from "./tour.ts";
+import { SayBar } from "./SayBar.tsx";
 import { useMedia, WorldList } from "./WorldList.tsx";
 import { drawnRovers, MERGE, whyFor, worldOf, worldWords, type World as Facts } from "./world.ts";
 
@@ -178,7 +179,9 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   /** "Not now" was said: nothing else is asked until they are ready, come back later, or something is urgent. */
   const [rest, setRest] = useState(false);
   const [showing, setShowing] = useState<string | null>(null);
-  const [elsewhere, setElsewhere] = useState<false | true | "write">(false);
+  const [elsewhere, setElsewhere] = useState(false);
+  /** Words in the message box hold the tour where it is. */
+  const [writing, setWriting] = useState(false);
   const [sure, setSure] = useState<{ id: string; does: Does } | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
   const launches = useLaunches();
@@ -242,7 +245,7 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   // Each finished change is its own OK to give; everything else is one request.
   const asked = fronts.filter(({ key }) => !later.has(key)).reduce((n, item) => n + (item.kind === "merge" ? item.count : 1), 0);
   // The tour waits while something is asked, while the operator turns the view, and while nothing current can be shown.
-  const busy = !!lost || sheet || !!elsewhere || roster || refused !== null;
+  const busy = !!lost || sheet || elsewhere || writing || roster || refused !== null;
   // A launch waits while an answer can still be undone, so its Undo stays in reach.
   const undoing = usePendingAnswer(id ?? "")?.kind === "waiting";
   const { act } = facts;
@@ -472,6 +475,8 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   const note = nth >= 0 ? `${navRover!.name}. Robot ${nth + 1} of ${navRover!.crew.length}` : null;
   const opened = more !== null && more === spotKey;
 
+  const sayBar = (!lost || settling) && !alone && projects.length > 0 && <SayBar projects={projects} onWriting={setWriting} />;
+
   return (
     <div className="world" data-alone={alone ? "" : undefined} data-lost={lost && !settling ? "" : undefined} data-flat={flat ? "" : undefined} data-says={launching || grounded || refused !== null || (lost && !settling) || answering ? "" : undefined}>
       {!flat && started.current && world && <Scene world={{ ...world, rovers: drawn }} live={!lost && !sheet} still={paused} close={visiting} look={look} part={lookPart} quick={launching} launch={launched ? (above ? `${cheer.length}${cheer.at(-1)!.key}\n*` : `${launched.key}\n${launched.look}`) : cheer.length || next ? "hold" : null} shown={shown} onPick={(slug, bot) => (slug === null ? zoomOut() : bot ? goTo(slug, bot, { play: false }) : goTo(slug))} onTouch={() => setHeld((n) => n + 1)} onPlain={toggle} onFail={() => setUndrawn(true)} />}
@@ -524,7 +529,6 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
           {(card || told) && !flat && !lost ? <SpotCard key={spotKey} words={(card ?? told)!} note={note} label={card ? "What is happening here" : `Status report ${tour.at + 1} of ${stops.length}`} more={opened} onMore={(on) => setMore(on ? spotKey : null)} /> : stop && <Caption stop={stop} label={`Status report ${tour.at + 1} of ${stops.length}`} />}
           <div className="world-three">
             {!flat && !lost && asks.length > 0 && <button type="button" className="btn btn-large" onClick={isReady}>I'm ready</button>}
-            {(!lost || settling) && projects.length > 0 && <button type="button" className="btn btn-large" aria-haspopup="dialog" onClick={() => setElsewhere("write")}>Say anything</button>}
             {lost && !settling ? <a className="btn" href={href({ name: "diary" })}>Operator diary</a> : other}
           </div>
         </div>
@@ -532,10 +536,12 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
       {!lost && !launching && oldChanges && <button type="button" className="btn" aria-haspopup="dialog" onClick={() => { setReviewOld(true); open(MERGE); }}>See old changes</button>}
       <PassingIdea project={alone || lost || launching || grounded || refused !== null || decision ? undefined
         : projects.find(({ slug }) => slug === catchUpProject(above ? null : visiting, projects))} />
+      {!flat && sayBar}
       </div>
+      {flat && sayBar}
       {roster && world && <BotList world={world} projects={projects} maybeMore={sessionRead.state === "error" || !!sessionRead.data?.gaps.length} onGo={(to) => goTo(to.slug, to.part, { play: !isBot(to.part), among: isBot(to.part) })} onClose={() => setRoster(false)} />}
       {elsewhere && (
-        <SomethingElse decision={decision} projects={projects} writing={elsewhere === "write"} onWrite={() => setElsewhere("write")} onSay={answer} onLater={() => decision && putOff(decision.key)} onOpen={() => decision && open(decision.key)} onClose={() => setElsewhere(false)}>
+        <SomethingElse decision={decision} onSay={answer} onLater={() => decision && putOff(decision.key)} onOpen={() => decision && open(decision.key)} onClose={() => setElsewhere(false)}>
           <a className="btn" href={href({ name: "next" })}>My next best step</a>
           <a className="btn" href={href({ name: "zen-talk" })}>Talk with Arcadia</a>
           <a className="btn" href={href({ name: "diary" })}>Operator diary</a>

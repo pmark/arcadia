@@ -88,7 +88,7 @@ const typeMessage = (field: HTMLTextAreaElement, words: string) => act(async () 
   field.dispatchEvent(new Event("input", { bubbles: true }));
 });
 const sendMessage = () => act(async () => {
-  document.querySelector<HTMLButtonElement>('.world-else button[type="submit"]')!.click();
+  document.querySelector<HTMLButtonElement>('.say-bar button[type="submit"]')!.click();
   await settle();
 });
 
@@ -260,7 +260,7 @@ describe("the rover world", () => {
     const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
     const of = Number(report()!.split(" ").at(-1));
     expect(report()).toBe(`Status report 1 of ${of}`);
-    expect(choices()).toEqual(["Say anything", "Something else"]);
+    expect(choices()).toEqual(["Something else"]);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       // A touch holds the tour, and the wait after it runs on the held clock.
@@ -358,7 +358,7 @@ describe("the rover world", () => {
     await press("Not now");
     expect(question()).toBeUndefined();
     expect(document.querySelector(".world-caption")?.textContent).toContain("Ember Clinic 3 has something for you when you're ready.");
-    expect(choices()).toEqual(["I'm ready", "Say anything", "Something else"]);
+    expect(choices()).toEqual(["I'm ready", "Something else"]);
     await act(async () => { drawn.tap!.onPick("room-6"); await settle(); });
     // The base is seen first; its question waits at the rover, one step on.
     expect(question()).toBeUndefined();
@@ -379,7 +379,6 @@ describe("the rover world", () => {
     await press("Something else");
     const sheet = document.querySelector(".world-else")!;
     expect(sheet.textContent).toContain("Don't renew");
-    expect(sheet.textContent).toContain("Say anything");
     expect((await axe.run(sheet, { rules: { "color-contrast": { enabled: false }, region: { enabled: false } } })).violations.map(({ id }) => id)).toEqual([]);
     await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); await settle(); });
     expect(document.querySelector(".world-else")).toBeNull();
@@ -388,16 +387,13 @@ describe("the rover world", () => {
     expect(question()).toBe("Don't renew: are you sure?");
   });
 
-  it("opens the message box and sends a named project the words even when another project is in view", async () => {
+  it("keeps the message box in view, and sends a named project the words even when another project is in view", async () => {
     drawn.on = true;
     const source = createFixtureSource({ latencyMs: 0 });
     const say = vi.fn(source.say.bind(source));
     await draw({ ...source, say });
     await act(async () => { drawn.tap!.onPick("arcadia"); await settle(); });
-    if (!button("Say anything")) await press("Something else");
-    await press("Say anything");
-    const field = document.querySelector<HTMLTextAreaElement>(".world-else textarea")!;
-    expect(document.activeElement).toBe(field);
+    const field = document.querySelector<HTMLTextAreaElement>(".say-bar textarea")!;
     await typeMessage(field, "For MIDI Opener, make copying easier.");
     await sendMessage();
     expect(say).toHaveBeenCalledExactlyOnceWith("midi", "For MIDI Opener, make copying easier.");
@@ -407,8 +403,7 @@ describe("the rover world", () => {
     const source = createFixtureSource({ latencyMs: 0 });
     const say = vi.fn(source.say.bind(source));
     await draw({ ...source, say });
-    await press("Say anything");
-    const field = document.querySelector<HTMLTextAreaElement>(".world-else textarea")!;
+    const field = document.querySelector<HTMLTextAreaElement>(".say-bar textarea")!;
     await typeMessage(field, words);
     await sendMessage();
     expect(say).not.toHaveBeenCalled();
@@ -417,6 +412,18 @@ describe("the rover world", () => {
     expect(button("Send to MIDI Opener")).toBeDefined();
     await press("Send to MIDI Opener");
     expect(say).toHaveBeenCalledExactlyOnceWith("midi", words);
+  });
+
+  it.each([false, true])("keeps one message box in view, with a request open or not (rovers: %s)", async (rovers) => {
+    drawn.on = rovers;
+    await draw(sample([3, 6]));
+    const bar = document.querySelector(".say-bar")!;
+    expect(document.querySelectorAll(".world textarea")).toHaveLength(1);
+    expect(bar.querySelector("textarea")!.labels[0].textContent).toBe("Message Arcadia");
+    expect((await axe.run(bar, { rules: { "color-contrast": { enabled: false }, region: { enabled: false } } })).violations.map(({ id }) => id)).toEqual([]);
+    await typeMessage(bar.querySelector("textarea")!, "take me to ping settings");
+    await sendMessage();
+    expect(window.location.hash).toBe("#/settings/pings");
   });
 
   it("routes new words from the message box beside an open request", async () => {

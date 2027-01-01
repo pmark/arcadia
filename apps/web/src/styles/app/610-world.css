@@ -598,3 +598,63 @@
 .world-more > summary::-webkit-details-marker {
   display: none;
 }
+/* ---------- The message box, always at the foot (views/SayBar.tsx) ---------- */
+.world[data-flat] {
+  --say-bar-room: calc(var(--size-target-min) + 4 * var(--space-gap-related));
+}
+/* One solid card: the list never shows through the words, the question or the answer. */
+.say-bar {
+  display: grid;
+  gap: var(--space-gap-tight);
+  min-width: 0;
+  padding: var(--space-gap-tight);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-card);
+  background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
+  box-shadow: var(--elevation-overlay-shadow);
+}
+.world[data-flat] > .say-bar {
+  position: sticky;
+  z-index: var(--elevation-overlay-z);
+  inset-block-end: max(var(--space-gap-tight), env(safe-area-inset-bottom));
+  width: min(100%, calc(16 * var(--size-target-min)));
+  justify-self: center;
+}
+/* What was just asked or answered rests above the box, never under it. */
+.world[data-flat][data-says]:has(> .say-bar) > .world-foot {
+  inset-block-end: var(--say-bar-room);
+}
+.say-bar .ask-composer {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.say-bar .ask-box > p {
+  padding-inline: var(--space-gap-related);
+}
+.say-bar .one-exchange {
+  border: 0;
+  box-shadow: none;
+}
+.say-bar textarea::placeholder {
+  color: var(--color-ink-secondary);
+  opacity: 1;
+}
+.say-reply:empty {
+  display: none;
+}
+.say-reply {
+  max-height: 45dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* At rest it is one line: words, the microphone and Send. */
+.say-bar:not(:focus-within):has(textarea:placeholder-shown) :is(.ask-to, .ask-tools > :not(.ask-talk, [type="submit"])) {
+  display: none;
+}
+.say-bar:not(:focus-within):has(textarea:placeholder-shown) .ask-tools {
+  flex: none;
+}
+.say-bar:not(:focus-within):has(textarea:placeholder-shown) textarea {
+  flex-basis: 0;
+}

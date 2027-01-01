@@ -132,7 +132,9 @@ async function visit(size, [name, [query, hash, saved = {}]]) {
     await page.getByRole("button", { name: "Something else" }).first().evaluate((button) => button.click());
     await page.waitForTimeout(150);
     await check("something else");
-    await page.getByRole("dialog").getByRole("button", { name: "Say anything" }).evaluate((button) => button.click());
+    await page.keyboard.press("Escape");
+    // The message box in use: its tools, and where the words go.
+    await page.getByLabel("Message Arcadia", { exact: true }).focus();
     await page.waitForTimeout(150);
     await check("say anything");
   }
