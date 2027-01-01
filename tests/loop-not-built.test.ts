@@ -224,6 +224,25 @@ describe("what a started plan already said it leaves out", () => {
     expect((await holds(undefined, { approvedAt: "2026-12-15T09:00:00.000Z", operatorWords: { text: "Queue it", at } }))()).toEqual([]);
   });
 
+  it("never accepts a list changed after Start", () => {
+    const { api } = setup();
+    const save = (leavesOut: string[]) => api.savePlan("trail", { plan: { title: "Second", outcome: "It works.", acceptance: ["It works"], steps: [{ title: "Do it", acceptance: ["Done"] }], leavesOut }, place: { to: "draft" } }).plan;
+    const hold = () => {
+      const project = api.getProject("trail");
+      const task = project.tasks.find((item) => item.planId === id)!;
+      return prGapHolds(project, { url: "https://github.com/acme/trail/pull/9", headRef: `loop/${task.id}-att_1` });
+    };
+    const { id } = save([NO_SOUND]);
+    api.setPlanStatus("trail", id, "approved");
+    expect(hold()).toEqual([]);
+    expect(() => save([NO_SOUND, GAP.missing])).toThrow(/only a draft is updated/);
+    api.setPlanStatus("trail", id, "draft");
+    save([NO_SOUND, GAP.missing]);
+    expect(hold()).toHaveLength(1);
+    api.setPlanStatus("trail", id, "approved");
+    expect(hold()).toEqual([]);
+  });
+
   it("still holds a plan that rules out merging", async () => {
     const { api, finish } = setup({ leavesOut: [NO_SOUND] });
     await finish();

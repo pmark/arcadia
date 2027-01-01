@@ -226,6 +226,7 @@ function allListed(gaps: NotBuiltItem[], listed: readonly string[]): boolean {
 /**
  * What the operator already accepted as left out: the plan's own list, shown before they pressed Start. A plan an
  * agent queued on the operator's quoted words (savePlan.ts) skipped that look, so its list isn't accepted until a Start.
+ * The list can't grow after a Start: only a draft can be saved again, and that clears its `approvedAt`.
  */
 function acceptedGaps(plan: LoopPlan): string[] {
   const started = plan.approvedAt !== null && plan.approvedAt !== plan.operatorWords?.at;

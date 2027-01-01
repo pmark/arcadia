@@ -168,6 +168,8 @@ export function savePlan(project: LoopProject, input: SavePlanInput, now: Date):
   if (existing) {
     // draftPlan keeps a filled-in draft's outcome and part; this save replaces them.
     plan.outcome = draft.outcome.trim();
+    // An earlier Start was for the earlier wording, so it doesn't accept what this one leaves out (notBuilt.ts).
+    plan.approvedAt = null;
     if (draft.module) plan.moduleId = resolveModule(project, draft.module, true)?.id ?? null;
   }
 
