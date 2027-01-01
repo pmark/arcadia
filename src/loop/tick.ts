@@ -583,13 +583,14 @@ export function waiterGone(dir: string, ask: PermitAsk): boolean {
 /** What a worker hears when the operator didn't answer in time. */
 const NOBODY_ANSWERED = "The operator didn't answer in time, so this isn't allowed. Don't ask for it again: finish everything that doesn't need it and say in your report what was left out, or end with a needs-you outcome if the task can't be done without it.";
 
-/** What a worker hears when a request is turned down before the operator is asked. */
+/** What a worker hears about a request no card could show in full. */
 const TOO_LONG = [
   `Arcadia turned this down without asking the operator: at over ${ASK_DETAIL_MAX} characters it is too long to show in full, so nobody could say yes to it.`,
   "Shorten it: use your file-editing tools to write or change files, then run short commands, one plain command per call.",
   "Asking again for the same request gets the same answer."
 ].join(" ");
 
+/** What a worker hears when a request is turned down before the operator is asked. */
 const ANOTHER_WAY = [
   "Do it another way: run one plain command per call from the top of your own copy, with relative paths (cat, sed -n, rg, ls, git status, git log), and no loops, $VARIABLES or substitutions.",
   "Keep scratch files in your own copy, uncommitted, and use your file-editing tools to write them.",

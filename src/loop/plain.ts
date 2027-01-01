@@ -16,6 +16,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { projectSlugFrom } from "../assets/workspaceAssets.js";
 import { ASK_DETAIL_MAX, shownCommand, describeAsk, shownInput } from "./permit.js";
 
 /**
@@ -1647,6 +1648,9 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
       && targets.slice(0, -1).every((target) => name === "cp" ? tidyTarget(target, where) || scratchPlace(target, where) : tidyTarget(target, where) && LEFTOVER_FILE.test(target))) {
       return { kind: "files", routine: true };
     }
+    // Its run's artifacts folder is where it is told to leave pictures: a copy of its own onto a new name there.
+    if (plainFlags && name === "cp" && targets.length >= 2 && where.confirmedCwd && artifactsPlace(targets.at(-1)!, where) && newScratch(targets.slice(0, -1), path.resolve(where.root!, targets.at(-1)!))
+      && targets.slice(0, -1).every((target) => tidyTarget(target, where) && (resolveAll(target, where) ?? []).every((place) => plainFile(path.join(where.root!, place))))) return { kind: "files", routine: true };
     if (plainFlags && name === "cp" && targets.length >= 2 && copiesIn(targets.slice(0, -1), targets.at(-1)!, where)) return { kind: "files", routine: true };
     if (!targets.every((target) => ownPath(target, where))) return { kind: "outside" };
     // Where each name lands after any cd, not only the name as typed.
@@ -1841,12 +1845,17 @@ function keepsPictures(args: string[], where: Where): boolean {
   if (args[0] !== "asset" || args[1] !== "add" || !where.slug || !where.root || !where.confirmedCwd) return false;
   const words = withoutOwnProject(args.slice(2), where)?.filter((arg) => arg !== "--json");
   if (!words || words.length < 2 || words.some((word) => word.startsWith("-"))) return false;
+  // Without --project the command takes the nearest PROJECT.md's, which a folder inside the copy may have of its own.
+  if (!args.includes("--project") && !where.cwds.every((cwd) => {
+    const slug = projectSlugFrom(path.join(where.root!, cwd));
+    return slug !== null && (slug === where.slug || slug === where.recordSlug);
+  })) return false;
   const [folder, ...files] = words;
   if (!/^[A-Za-z0-9][\w-]*(\/[A-Za-z0-9][\w-]*)*$/.test(folder)) return false;
   return files.every((file) => {
     if (!/\.(png|jpe?g|webp|gif)$/i.test(file) || secretFile(file)) return false;
-    if (scratchPlace(file, where)) return plainFile(file);
-    const places = ownPath(file, where) ? resolveAll(file, where) : null;
+    if (scratchPlace(file, where)) return plainFile(file) && !secretFile(realNearest(file) ?? file);
+    const places = tidyTarget(file, where) ? resolveAll(file, where) : null;
     return places !== null && places.length > 0 && places.every((place) => plainFile(path.join(where.root!, place)));
   });
 }
@@ -2070,7 +2079,7 @@ function argsReach(program: string, args: string[], where: Where): "inside" | "o
     if (secretFile(value)) return "keys";
     if (/^https?:\/\//.test(value)) continue;
     if (!looksLikePath(value)) continue;
-    if (SCRATCH_PROGRAMS.has(program) && (scratchPlace(value, where) || (program === "gh" && artifactsPlace(value, where)))) continue;
+    if (SCRATCH_PROGRAMS.has(program) && (scratchPlace(value, where) || ((program === "gh" || program === "cp") && artifactsPlace(value, where)))) continue;
     if (resolveAll(value, where) === null) return "outside";
   }
   return "inside";

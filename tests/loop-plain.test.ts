@@ -983,6 +983,15 @@ describe("plain-language asks", () => {
       fs.mkdirSync(scratch);
       for (const file of [path.join(root, "test-results", "a.png"), path.join(scratch, "b.png"), path.join(scratch, "notes.txt"), path.join(base, "run", "c.png")]) fs.writeFileSync(file, "x");
       fs.symlinkSync(path.join(base, "run", "c.png"), path.join(scratch, "link.png"));
+      fs.writeFileSync(path.join(root, "PROJECT.md"), "---\nslug: arcadia\n---\n");
+      fs.mkdirSync(path.join(root, "nested"));
+      fs.writeFileSync(path.join(root, "nested", "PROJECT.md"), "---\nslug: other\n---\n");
+      fs.writeFileSync(path.join(root, "nested", "d.png"), "x");
+      fs.mkdirSync(path.join(root, ".aws"));
+      fs.writeFileSync(path.join(root, ".aws", "e.png"), "x");
+      fs.symlinkSync(".aws", path.join(root, "shots"));
+      fs.mkdirSync(path.join(base, "run", "artifacts"));
+      fs.writeFileSync(path.join(base, "run", "artifacts", "taken.png"), "x");
       const tier = (command: string, slug: string | null = "arcadia") => plainForPermit("Bash", { command, workdir: root }, { project: "Arcadia", slug, workspace: root, shellStartsInWorktree: true }).tier;
       const own = path.join(root, "test-results", "a.png");
       for (const command of [`arcadia asset add design/x ${scratch}/b.png ${own} --project arcadia`, "arcadia asset add design/x test-results/a.png", "arcadia asset add design test-results/a.png --json"]) expect(tier(command), command).toBe("routine");
@@ -992,6 +1001,17 @@ describe("plain-language asks", () => {
         `arcadia asset add design/x ${scratch}/link.png`, `arcadia asset add design/x ${base}/run/c.png`, "arcadia asset add design/x /etc/shot.png", "arcadia asset add design/x ~/Desktop/shot.png"
       ]) expect(tier(command), command).not.toBe("routine");
       expect(tier("arcadia asset add design/x test-results/a.png", null)).not.toBe("routine");
+      // A folder's own PROJECT.md, or a link to a protected folder, decides where a picture goes and what it is.
+      const nested = (command: string) => plainForPermit("Bash", { command, workdir: path.join(root, "nested") }, { slug: "arcadia", workspace: root, shellStartsInWorktree: true }).tier;
+      expect(nested("arcadia asset add design/x d.png --project arcadia")).toBe("routine");
+      expect(nested("arcadia asset add design/x d.png")).not.toBe("routine");
+      expect(tier("arcadia asset add design/x shots/e.png")).not.toBe("routine");
+      // The run's artifacts folder beside its copy: new names only, and nothing else out there.
+      expect(tier("cp test-results/a.png ../artifacts/a.png")).toBe("routine");
+      for (const command of [
+        "cp test-results/a.png ../artifacts/taken.png", "cp test-results/a.png ../other/a.png", "cp test-results/a.png ../artifacts/../a.png", "cp shots/e.png ../artifacts/e.png",
+        "cp -R test-results ../artifacts/all", "cp ../c.png ../artifacts/c.png", "mv test-results/a.png ../artifacts/a.png", "cd nested && cp d.png ../artifacts/d.png"
+      ]) expect(tier(command), command).not.toBe("routine");
     } finally {
       fs.rmSync(base, { recursive: true, force: true });
     }
