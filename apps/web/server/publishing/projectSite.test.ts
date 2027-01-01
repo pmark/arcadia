@@ -1,7 +1,7 @@
 // Any Project's site from Operator (projectSite.ts). Nothing here publishes: Wrangler and Cloudflare are
 // stand-ins, and each project is a real git repository in a temp folder, built by a real shell command.
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
@@ -16,7 +16,7 @@ import { readSitePublish, readSiteSettings, recordSitePublish } from "../../../.
 import { BEACON_SRC, loadsBeacon, tagFor } from "../../../../src/loop/siteCounting.ts";
 import type { CountingChoice, UsageSource } from "../../../../src/loop/productUsage.ts";
 import type { FetchOptions } from "../publicFetch.ts";
-import { createProjectSites, guessSite, type ProjectSitesOptions } from "./projectSite.ts";
+import { createProjectSites, guessSite, type ProjectSitesOptions, type Run, runGroup } from "./projectSite.ts";
 import type { Wrangler } from "./site.ts";
 import { setExperimentsOn } from "../experimentsOn.ts";
 import { LAB_SITE_PUBLISH_PATH } from "../../src/contract/labSite.ts";
@@ -839,5 +839,202 @@ describe("counting a new site from its first Publish", () => {
     expect(fresh.counting.report).toMatchObject({ state: "waiting" });
     const sibling = await made.save("rover", { ...COUNTED({ token: undefined, siteTag: undefined, config: file, hosts: ["arcade.martianrover.com"] }), address: "https://arcade.martianrover.com/" });
     expect(sibling.counting.guess.siteTag).toBe(SHARED_TAG);
+  });
+});
+
+describe("the newest merge, built by itself", () => {
+  const EVERY = 1e8;
+  /** A site that watches for merges, and the sites it said were ready. */
+  async function watched(repo = project(), fake = cloud(), over: Partial<ProjectSitesOptions> = {}) {
+    const ready: string[] = [];
+    const made = sites(repo, fake, { onReady: (site) => void ready.push(site.title), ...over });
+    await made.sites.save("rover", SETTINGS);
+    made.sites.watch(EVERY);
+    await made.sites.look("rover");
+    return { ...made, repo, fake, ready };
+  }
+  const publishNow = async (made: ReturnType<typeof sites>["sites"]) => {
+    const preview = (await made.open("rover")).preview!;
+    return made.publish("rover", { build: preview.id, press: preview.press! });
+  };
+
+  it("builds a merge's preview, says how far behind live is, and publishes nothing", async () => {
+    const { sites: made, repo, fake, ready } = await watched();
+    expect((await made.open("rover")).latest).toMatchObject({ state: "ready", liveBehind: null, previewBehind: 0 });
+    expect(ready).toEqual(["Rover's newest version is ready to look at and publish."]);
+    expect((await publishNow(made)).view.latest).toMatchObject({ state: "live", liveBehind: 0 });
+    expect(made.waiting()).toEqual([]);
+    const sends = fake.wrangler.mock.calls.length;
+    commit(repo, "src/site.css", "body{color:red}", "Make it red");
+    commit(repo, "src/site.css", "body{color:blue}", "Make it blue");
+    await made.look("rover");
+    const view = await made.open("rover");
+    expect(view.latest).toMatchObject({ state: "ready", liveBehind: 2, previewBehind: 0, liveElsewhere: false });
+    expect(view.preview).toMatchObject({ sha: git(repo, "rev-parse", "main"), changes: { changed: ["site.css"] } });
+    expect(made.waiting()).toMatchObject([{ project: "rover", state: "ready", changes: 2, title: "Rover has 2 new changes ready to look at and publish." }]);
+    expect(fake.wrangler.mock.calls.length).toBe(sends);
+    // Merges close together ring once; the page always shows the newest.
+    expect(ready).toHaveLength(1);
+  });
+
+  it("asks for nothing when a merge changes nothing a visitor gets", async () => {
+    const { sites: made, repo } = await watched();
+    await publishNow(made);
+    commit(repo, "NOTES.md", "notes", "Write notes");
+    await made.look("rover");
+    expect((await made.open("rover")).latest).toMatchObject({ state: "same", liveBehind: 1 });
+    expect(made.waiting()).toEqual([]);
+  });
+
+  it("still asks when only the site's own Worker changed", async () => {
+    const repo = project({ ownConfig: "wrangler.toml" });
+    const { sites: made } = await watched(repo);
+    await publishNow(made);
+    commit(repo, "worker.js", "export default {}", "Change the Worker");
+    await made.look("rover");
+    expect((await made.open("rover")).latest).toMatchObject({ state: "ready", liveBehind: 1 });
+  });
+
+  it("reads what is live from the site itself when it was published another way", async () => {
+    let at = Date.now();
+    const fake = cloud();
+    const { sites: made, repo } = await watched(project(), fake, { now: () => new Date(at) });
+    await publishNow(made);
+    const first = git(repo, "rev-parse", "main");
+    commit(repo, "src/site.css", "body{color:red}", "Make it red");
+    const other = git(repo, "rev-parse", "main");
+    commit(repo, "src/site.css", "body{color:blue}", "Make it blue");
+    const serve = (html: string) => fake.network.get.mockImplementation(async () => ({ status: 200, type: "text/html", location: null, close: () => {}, body: (async function* () { yield Buffer.from(html); })() }));
+    serve(`<title>Rover</title><!-- arcadia-site-commit:${other} -->`);
+    at += 10 * 60_000;
+    await made.look("rover");
+    await made.look("rover");
+    let view = await made.open("rover");
+    expect(view.latest).toMatchObject({ state: "ready", liveElsewhere: true, liveSha: other, liveBehind: 1 });
+    expect(view.preview!.changes.commits).toHaveLength(1);
+    // With no mark at all it says that it can't tell, never an old number.
+    serve("<title>Rover</title>");
+    at += 10 * 60_000;
+    await made.look("rover");
+    await made.look("rover");
+    view = await made.open("rover");
+    expect(view.live!.sha).toBe(first);
+    expect(view.latest).toMatchObject({ state: "ready", liveElsewhere: true, liveSha: null, liveBehind: null });
+    expect(view.preview!.changes).toMatchObject({ unknown: true, commits: [] });
+    expect(made.waiting()).toMatchObject([{ changes: null }]);
+  });
+
+  it("tries a failed build once more by itself, then says why until a newer merge", async () => {
+    const repo = project();
+    const { sites: made } = await watched(repo);
+    git(repo, "mv", "src/index.html", "src/home.html");
+    git(repo, "commit", "-q", "-m", "Lose the front page");
+    await made.look("rover");
+    expect(made.waiting()).toEqual([]);
+    await made.look("rover");
+    expect(made.waiting()).toMatchObject([{ state: "failed", title: "Rover's newest version didn't build." }]);
+    expect((await made.open("rover")).latest!.why).toMatch(/build failed/);
+    git(repo, "mv", "src/home.html", "src/index.html");
+    git(repo, "commit", "-q", "-m", "Bring it back");
+    await made.look("rover");
+    expect((await made.open("rover")).latest).toMatchObject({ state: "ready", why: null });
+  });
+
+  it("keeps serving the preview someone has open when a newer one is built, but publishes only the newest", async () => {
+    const { sites: made, repo } = await watched();
+    const open = (await made.open("rover")).preview!;
+    commit(repo, "src/site.css", "body{color:red}", "Make it red");
+    await made.look("rover");
+    expect((await fetchPreview(made, open.href)).status).toBe(200);
+    await expect(made.publish("rover", { build: open.id, press: open.press! })).rejects.toThrow(/isn't the latest/);
+  });
+
+  it("keeps a ping held for the night until it is taken, then says it once", async () => {
+    let quiet = true;
+    const said: string[] = [];
+    const { sites: made } = await watched(project(), cloud(), { onReady: (site) => (quiet ? false : void said.push(site.title)) });
+    await made.look("rover");
+    expect(said).toEqual([]);
+    quiet = false;
+    await made.look("rover");
+    await made.look("rover");
+    expect(said).toEqual(["Rover's newest version is ready to look at and publish."]);
+  });
+
+  it("refuses a Publish at once while a newer version is being built, and sends nothing", async () => {
+    const { sites: made, repo, fake } = await watched();
+    const open = (await made.open("rover")).preview!;
+    const sends = fake.wrangler.mock.calls.length;
+    commit(repo, "src/site.css", "body{color:red}", "Make it red");
+    const building = made.look("rover");
+    await vi.waitFor(async () => expect((await made.open("rover")).latest!.state).toBe("building"), { interval: 2 });
+    await expect(made.publish("rover", { build: open.id, press: open.press! })).rejects.toThrow(/newer version is being built/);
+    await building;
+    expect(fake.wrangler.mock.calls.length).toBe(sends);
+  });
+
+  it("says the project's folder is gone instead of looking forever", async () => {
+    const repo = project();
+    const { sites: made } = sites(repo, cloud());
+    await made.save("rover", SETTINGS);
+    rmSync(repo, { recursive: true });
+    made.watch(EVERY);
+    await made.look("rover");
+    expect((await made.open("rover")).latest).toMatchObject({ state: "checking", problem: expect.stringMatching(/folder isn't on this host/) as string });
+  });
+
+  it("leaves nothing of a build running when its time is up", async () => {
+    const built = await runGroup("/bin/sh", ["-c", "sleep 60 & echo $!; wait"], { cwd: tmpdir(), env: { PATH: process.env.PATH }, timeoutMs: 500 });
+    expect(built.ok).toBe(false);
+    expect(built.out).toMatch(/so it was stopped/);
+    const pid = Number(built.out.split("\n")[0]);
+    // Ended, though a container may keep its name until something collects it.
+    await vi.waitFor(() => expect(() => {
+      if (/^State:\s+Z/m.test(existsSync(`/proc/${pid}/status`) ? readFileSync(`/proc/${pid}/status`, "utf8") : "")) throw new Error("ended");
+      process.kill(pid, 0);
+    }).toThrow());
+  });
+
+  it.skipIf(process.platform !== "linux")("ends a build's turn even when a helper that left its group holds the output", async () => {
+    const from = Date.now();
+    expect((await runGroup("/bin/sh", ["-c", "setsid sleep 4 & echo built; wait"], { cwd: tmpdir(), env: { PATH: process.env.PATH }, timeoutMs: 500 })).ok).toBe(false);
+    expect(Date.now() - from).toBeLessThan(3000);
+  });
+
+  it("doesn't take one old page from a cache for another publish", async () => {
+    let at = Date.now();
+    const fake = cloud();
+    const { sites: made } = await watched(project(), fake, { now: () => new Date(at) });
+    await publishNow(made);
+    fake.network.get.mockImplementationOnce(async () => ({ status: 200, type: "text/html", location: null, close: () => {}, body: (async function* () { yield Buffer.from("<title>Old</title>"); })() }));
+    at += 10 * 60_000;
+    await made.look("rover");
+    expect((await made.open("rover")).latest).toMatchObject({ state: "live", liveElsewhere: false });
+    await made.look("rover");
+    expect((await made.open("rover")).latest).toMatchObject({ state: "live", liveElsewhere: false });
+  });
+
+  it("says it can't get the newest merge when the fetch fails, and builds it once it can", async () => {
+    let down = false;
+    const repo = project();
+    const real: Run = (file, args, opts) => new Promise((resolve) => execFile(file, args, { cwd: opts.cwd, env: opts.env }, (error, out, err) => resolve({ ok: !error, out: `${out}${err}`.trim() })));
+    const flaky: Run = (file, args, opts) => (down && args.includes("rev-parse") ? Promise.resolve({ ok: false, out: "" }) : real(file, args, opts));
+    const { sites: made } = await watched(repo, cloud(), { run: flaky });
+    await publishNow(made);
+    commit(repo, "src/site.css", "body{color:red}", "Make it red");
+    down = true;
+    await made.look("rover");
+    expect((await made.open("rover")).latest!.problem).toMatch(/keeps trying/);
+    down = false;
+    await made.look("rover");
+    expect((await made.open("rover")).latest).toMatchObject({ state: "ready", problem: null });
+  });
+
+  it("builds nothing by itself until it is told to watch", async () => {
+    const { sites: made } = sites(project(), cloud());
+    await made.save("rover", SETTINGS);
+    expect(await made.open("rover")).toMatchObject({ latest: null, preview: null });
+    expect(made.waiting()).toEqual([]);
+    expect(made.active()).toBe(false);
   });
 });

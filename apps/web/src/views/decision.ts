@@ -5,7 +5,7 @@
  * and no answer: every choice is the card's own, in the card's own words.
  */
 import type { DecisionCard, ProjectSummary } from "../contract/operator.ts";
-import { askedPlainly, frontProject, frontTitle, inPlainWords, type Front } from "./one.ts";
+import { askedPlainly, frontProject, frontTitle, inPlainWords, SITE_WORDS, type Front } from "./one.ts";
 import { zenAskView, zenWords, type ZenChoice } from "./zen.ts";
 
 export type Does =
@@ -117,6 +117,6 @@ export function decisionOf(front: Exclude<Front, { kind: "merge" }>, projects: P
       ? { ...says, sentence: `${name} stopped. Try again?`, line: "Nobody is on it now. A fresh agent starts on it.", yes: { label: "Try again", does: { kind: "retry", key: front.key, project: front.work.project, taskId } } }
       : { ...says, sentence: `${name} stopped, and nobody is on it.`, line: "Another try won't help until something changes.", yes: SHOW };
   }
-  const { title, exact } = inPlainWords(frontTitle(front), projects, front.kind === "work" ? "There's a step only you can do." : "Something needs setting up.");
+  const { title, exact } = inPlainWords(frontTitle(front), projects, front.kind === "work" ? "There's a step only you can do." : front.kind === "site" ? SITE_WORDS : "Something needs setting up.");
   return { ...base, sentence: sentenceOf(title), line: front.kind === "work" ? "This one takes a few steps." : "", yes: SHOW, card: front.kind === "fix" ? front.card : null, exact: exact ?? null };
 }

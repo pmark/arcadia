@@ -82,7 +82,7 @@ export function checkPortfolioPatch(body: unknown): PortfolioSettingsPatch {
     return value;
   };
   const raw = object(body, "settings");
-  only(raw, ["digestEveryMinutes", "quietNights", "triage", "appUrl", "ntfy", "pushover", "discord", "agents", "personaNames"], "shared");
+  only(raw, ["digestEveryMinutes", "quietNights", "triage", "startSteps", "appUrl", "ntfy", "pushover", "discord", "agents", "personaNames"], "shared");
   const out: PortfolioSettingsPatch = {};
   if (raw.digestEveryMinutes !== undefined) {
     const v = raw.digestEveryMinutes;
@@ -91,6 +91,7 @@ export function checkPortfolioPatch(body: unknown): PortfolioSettingsPatch {
   }
   if (raw.quietNights !== undefined) out.quietNights = flag(raw.quietNights, "quietNights");
   if (raw.triage !== undefined) out.triage = flag(raw.triage, "triage");
+  if (raw.startSteps !== undefined) out.startSteps = flag(raw.startSteps, "startSteps");
   if (raw.appUrl !== undefined) out.appUrl = text(raw.appUrl, "appUrl", true) ?? null;
   if (raw.ntfy !== undefined) {
     const n = object(raw.ntfy, "ntfy");
@@ -534,6 +535,15 @@ export const ROUTES = {
       const hours = q.get("hours") ?? "24";
       if (hours !== "24" && hours !== "168") throw new OperatorError("invalid", "hours must be 24 or 168");
       return s.allSessions(hours === "24" ? 24 : 168);
+    }
+  },
+  sessionsNow: {
+    method: "GET",
+    path: "/sessions/now",
+    call: (s) => {
+      // Not found, as an older host says: the page leaves it out, rather than say a look failed.
+      if (!s.sessionsNow) throw new OperatorError("not_found", "This host doesn't read every session. Update Arcadia to see them.");
+      return s.sessionsNow();
     }
   },
   directSessions: {

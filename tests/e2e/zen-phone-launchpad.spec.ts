@@ -20,7 +20,7 @@ test("REQ-08 phone home, deliberate routes and saved offline shell", async ({ br
       const page = await phone.newPage();
       const zen = page.locator(".zen");
       const full = page.locator(".focus");
-      const show = zen.getByRole("link", { name: "Show me" });
+      const show = zen.getByRole("link", { name: "My next best step", exact: true });
       const home = `${host.url}#/`;
       const draft = "Check whether MIDI Opener remembers the input device";
 
@@ -29,7 +29,6 @@ test("REQ-08 phone home, deliberate routes and saved offline shell", async ({ br
       await expect(show).toBeVisible();
       await expect(zen.locator(".zen-line").first()).toHaveText(LISTEN);
       await expect(zen.locator(".zen-choices .btn-large")).toHaveCount(2);
-      await expect(zen.getByText("Other choices", { exact: true })).toBeVisible();
       await expect(zen.getByRole("link", { name: "Full view" })).toHaveClass(/btn-quiet/);
       expect(await page.evaluate(() => ({ width: innerWidth, content: document.documentElement.scrollWidth }))).toEqual({ width: 360, content: 360 });
 
@@ -39,7 +38,7 @@ test("REQ-08 phone home, deliberate routes and saved offline shell", async ({ br
       await expect(full).toBeVisible();
       const bookmark = await phone.newPage();
       await bookmark.goto(home);
-      await expect(bookmark.getByRole("link", { name: "Show me", exact: true })).toBeVisible();
+      await expect(bookmark.getByRole("link", { name: "My next best step", exact: true })).toBeVisible();
       await bookmark.close();
       await page.getByRole("link", { name: "Back to Zen" }).click();
       await expect(show).toBeVisible();
@@ -73,6 +72,7 @@ test("REQ-08 phone home, deliberate routes and saved offline shell", async ({ br
       await expect.poll(() => host.writes).toContainEqual({ path: "/api/v1/pair/accept", status: 503 });
       await page.goto(home);
       await show.click();
+      await zen.getByRole("link", { name: "Do this now", exact: true }).click();
       await expect(page.getByRole("dialog").getByRole("heading", { name: LISTEN })).toBeVisible();
       await expect.poll(() => host.api.resumeStep()).toEqual({ code: host.step.code, title: LISTEN });
       await page.reload();

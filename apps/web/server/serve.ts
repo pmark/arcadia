@@ -105,6 +105,8 @@ export interface RefreshDeps {
 export interface LaunchApiLike {
   launchBoardStep(code: string, deps: LaunchDeps, expectedRevision?: string, requestKey?: string): Promise<unknown>;
   pollWorkers(deps: LaunchDeps): Promise<unknown>;
+  /** Starts one agents' step that needs no press (src/loop/selfStart.ts); optional, so an older loop still launches the rest. */
+  startAgentSteps?(deps: LaunchDeps): Promise<string | null>;
   /** Optional, so an older loop still launches; without it Resume stays off. */
   resumeTask?(slug: string, taskId: string, message: string, deps: LaunchDeps, noteOnly?: boolean): Promise<unknown>;
   correctWorkerNote?(slug: string, taskId: string, attemptId: string, noteId: string, deps: LaunchDeps): string;
@@ -232,6 +234,7 @@ export interface Served {
   built: boolean;
 }
 
+const SITE_LOOK_MS = 60_000;
 const CHORE_FIRST_LOOK_MS = 5 * 60_000;
 const CHORE_EVERY_MS = 60 * 60_000;
 const WAY_FIRST_LOOK_MS = 60_000;
@@ -544,7 +547,15 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
       const deployed = ((await refresh()) as { deployed?: string[] } | undefined)?.deployed ?? [];
       const steps = readBoard(opts.stateDir)?.steps ?? [];
       return deployed.filter((code) => steps.some((step) => step.code === code && step.project === slug));
-    } : undefined
+    } : undefined,
+    // The newest version is built and waits for a look: one ping with its Site page. Held for the night, it says so and is asked again on a later look.
+    onReady: async (site) => {
+      if (opts.prFlow?.quietNow?.(new Date())) return false;
+      if (!opts.prFlow?.ping) return;
+      const base = opts.prFlow.appUrl?.trim().replace(/\/+$/, "");
+      await opts.prFlow.ping({ message: site.title, link: base ? `${base}/#/p/${encodeURIComponent(site.project)}/site` : null, kind: "attention", rung: 1 });
+    },
+    log
   });
   // The Lab's idea board and Your site reach Iris only with the Agent SDK coordinator (one no-tools turn; ARCADIA_LAB_IRIS_MODEL).
   const chat = (env.ARCADIA_COORDINATOR_CHAT ?? "").trim().toLowerCase();
@@ -558,6 +569,9 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     server.once("error", reject);
     server.listen(opts.port ?? 3031, host, () => resolve());
   });
+  // Each merge to a project with a site gets its preview built by itself (ARCADIA_SITE_AUTO_PREVIEW=0 turns that off). Publishing stays a press.
+  const stopSites = env.ARCADIA_SITE_AUTO_PREVIEW === "0" ? undefined : sites?.watch(SITE_LOOK_MS);
+  server.once("close", () => stopSites?.());
   server.once("close", () => channelUpdate?.stop());
   server.once("close", () => thread?.stop());
   server.once("close", () => hostReads?.stop());
@@ -597,6 +611,12 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
         .pollWorkers!({ launcher: deps.launcher, provider: deps.provider, deployApp: selfRestart ?? null, mergeCheck: withMerges ? deps.mergeCheck : undefined, readFixPr: deps.readFixPr, notify: deps.notify, returnPing: deps.returnPing, notifyOn: deps.notifyOn, quietNow: deps.quietNow })
         .catch((error: unknown) => log(`Watching workers failed: ${error instanceof Error ? error.message : String(error)}`))
         .then(() => void reporter?.check()) // not awaited: a report turn never holds up watching the workers
+        // After watching, which may have freed a place for another agent.
+        .then(async () => {
+          const code = server.listening ? await launchApi.startAgentSteps?.({ ...deps, deployApp: null }) : null;
+          if (code) log(`Started ${code} by itself.`);
+        })
+        .catch((error: unknown) => log(`Starting an agent's step failed: ${error instanceof Error ? error.message : String(error)}`))
         .finally(() => {
           pollingWorkers = false;
         });

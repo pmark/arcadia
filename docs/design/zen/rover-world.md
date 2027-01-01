@@ -55,6 +55,12 @@ operator's own ends the visit's own pace. The number opens every session under
 way, by project; a tap flies to that robot, and from there back and on go from
 robot to robot across all projects. Tapping a robot in the scene goes to it too.
 
+All robots are the same robot. A named agent's carries that agent's **insignia**
+on its antenna, turned to whoever is watching (the operator, 2026-12-31: "minor
+distinctions based on their insignias"). Its stop in the row and its line in the
+list show the same one. All three are drawn from `design/insignia.ts`. A session
+that is none of the named agents keeps a plain light, as do counted robots.
+
 Each stop says its name and one line. **More** opens the facts, and only then the
 link to the session, the task or the project. While it is open nothing moves on.
 

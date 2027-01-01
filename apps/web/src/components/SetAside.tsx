@@ -8,7 +8,7 @@
 import { useState } from "react";
 import type { AsideAsk, AsideGroup, AsideReason, AsideReceipt, AsideScope, Board, BoardStep, OperatorSource } from "../contract/operator.ts";
 import { useSourceWithRefresh, useWrite } from "../client/data.tsx";
-import { go } from "../client/router.ts";
+import { leaveStep } from "../client/back.ts";
 import { StatusGlyph } from "./StatusGlyph.tsx";
 
 /** The groups set aside and the open questions, on Focus. Nothing shows when there are none. */
@@ -96,7 +96,7 @@ export function HandledElsewhere({ step, board }: { step: BoardStep; board: Boar
         {choices.map((choice) => (
           <button key={`${choice.scope.kind}:${choice.reason}`} type="button" className="btn btn-wrap" disabled={busy}
             onClick={() => void run((s) => s.setAsideSteps!({ project: step.project, scope: choice.scope, reason: choice.reason }))
-              .then((receipt) => receipt && go({ name: "board", step: null }))}>
+              .then((receipt) => receipt && leaveStep())}>
             {choice.label}
           </button>
         ))}

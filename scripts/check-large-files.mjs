@@ -4,7 +4,7 @@
 // or files in scripts/committed-media.json; development media belong in the
 // workspace (`arcadia asset add`, docs/assets.md).
 import { execFileSync } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -37,14 +37,19 @@ export function evaluate(files, allowlist, committed) {
   return { errors, total };
 }
 
+/** What git keeps for each path. A link is its own few bytes, never the size of the file or folder it points to. */
+export function trackedSizes(root, names) {
+  return names.flatMap((p) => {
+    try { return [{ path: p, size: lstatSync(path.join(root, p)).size }]; } catch { return []; }
+  });
+}
+
 function main() {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const allowlist = JSON.parse(readFileSync(path.join(root, "scripts/large-files-allowlist.json"), "utf8"));
   const committed = JSON.parse(readFileSync(path.join(root, "scripts/committed-media.json"), "utf8"));
   const names = execFileSync("git", ["ls-files", "-z"], { cwd: root, maxBuffer: 1 << 28 }).toString().split("\0").filter(Boolean);
-  const files = names.flatMap((p) => {
-    try { return [{ path: p, size: statSync(path.join(root, p)).size }]; } catch { return []; }
-  });
+  const files = trackedSizes(root, names);
   const { errors, total } = evaluate(files, allowlist, committed);
   process.stdout.write(`tracked tree: ${(total / MiB).toFixed(2)} MiB (cap ${TREE_LIMIT / MiB} MiB)\n`);
   if (errors.length > 0) {

@@ -1,3 +1,4 @@
+import type { NextSteps } from "../../../../src/loop/nextStep.ts";
 import type { WorkPriority } from "../contract/operator.ts";
 
 /** A board code Arcadia generated for a deploy step ("DEPLOY-9CD0DA9035"): never shown in front of, or instead of, a title. */
@@ -29,6 +30,12 @@ export function withoutCodes<T extends WorkPriority | null | undefined>(priority
         ...(status.moving ? { moving: status.moving.map(named) } : {})
       }))
     } : {}),
+    ...("next" in priority && priority.next ? { next: nextWithoutCodes(priority.next) } : {}),
     ...(priority.focusChoice ? { focusChoice: named(priority.focusChoice) } : {})
   };
+}
+
+function nextWithoutCodes(next: NextSteps): NextSteps {
+  const named = <I extends { title: string }>(item: I): I => ({ ...item, title: withoutCode(item.title) });
+  return { ...next, order: next.order.map(named), hand: next.hand.map(named), ...(next.started ? { started: next.started.map(named) } : {}), prepare: next.prepare.map(named), finished: next.finished.map(named), behind: next.behind.map(named) };
 }

@@ -7,7 +7,14 @@ import { lastLooked, lastProject, setLastProject } from "../client/zen.ts";
 import { HandledByItself, useHandled } from "../components/HandledByItself.tsx";
 import { handledLine } from "../design/handled.ts";
 import { homeReadGeneration, homeReadsLive, useHomeReadRetry, useHomeReadsLive, useHostReachable } from "../client/network.ts";
+import { useSitesWaiting } from "../client/siteWaiting.ts";
+import type { SiteWaiting } from "../contract/projectSite.ts";
+import { SiteCard } from "./ProjectSite.tsx";
+import { canClear, canLeave } from "../design/nextWords.ts";
+import { withoutCovered } from "./NextStep.tsx";
+import { placeIn, savedVisit } from "../client/nextVisit.ts";
 import { askForPlan } from "../client/zenPlan.ts";
+import { AgentsNow } from "../components/AgentsNow.tsx";
 import { Mark } from "../components/Mark.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
@@ -61,6 +68,7 @@ export function Zen() {
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   const priority = useWorkPriority();
+  const { sites } = useSitesWaiting();
   const overHttp = useOverHttp();
   const connected = useHostReachable();
   const fresh = useHomeReadsLive();
@@ -102,8 +110,18 @@ export function Zen() {
       </section>
     );
   }
-  const currentPriority = priority.data ?? null;
-  const recommendation = currentPriority?.ranked[0];
+  // A deploy step that publishing a waiting site covers isn't asked as well.
+  const covered = new Set(sites.flatMap(({ steps }) => steps));
+  const uncovered = ({ target }: RankedWork) => !(target.kind === "step" && covered.has(target.id));
+  const next = priority.data?.next ? withoutCovered(priority.data.next, covered) : null;
+  // With the next step sorted out (src/loop/nextStep.ts), the home names the same step that screen opens on, and never one that can leave the list instead.
+  const spot = next ? placeIn(next.order, savedVisit()) : null;
+  const shown = spot?.list[spot.index];
+  const sorted = (ranked: RankedWork[]) => (next ? [...(shown ? [shown] : []), ...next.order.filter((step) => step !== shown)].flatMap(({ id }) => ranked.find((item) => item.id === id) ?? []) : ranked);
+  const currentPriority = priority.data ? { ...priority.data, ranked: priority.data.ranked.filter(uncovered) } : null;
+  const choices = sorted(currentPriority?.ranked ?? []);
+  const recommendation: RankedWork | undefined = choices[0];
+  const leaving = next ? canLeave(next) : 0;
   const { eligible, held } = priorityRequests(cards.data, currentPriority);
   const state = zenState(p, cards.data, currentPriority ? eligible : undefined, currentPriority?.unread, currentPriority?.ranked);
   const heldLine = heldRequestsLine(held.length);
@@ -144,6 +162,7 @@ export function Zen() {
   const awaiting = held.length > 0 && state.sentence === "All calm.";
   const first = state.asks[0];
   const opensCard = first?.kind === "fix-it" || first?.kind === "product-outage";
+  const askHref = opensCard ? href({ name: "board", step: null, focus: { kind: "card", id: first.id } }) : null;
   const stopped = state.steps[0];
   const showHref = recommendation && (recommendation.target.kind !== "card" || !first || opensCard) ? priorityHref(recommendation) :
     opensCard ? href({ name: "board", step: null, focus: { kind: "card", id: first.id } }) :
@@ -153,11 +172,12 @@ export function Zen() {
   return (
     <ZenHome
       sentence={!live ? connected ? "Checking for current work." : "Arcadia can't be reached right now."
-        : recommendation && recommendation.target.kind !== "card" && counted === 0 ? "There’s a next step." : awaiting ? heldLine : state.sentence}
+        : recommendation && recommendation.target.kind !== "card" && counted === 0 ? "There’s a next step." : !recommendation && leaving > 0 && counted === 0 && state.sentence === "All calm." ? "Your list can get shorter." : !recommendation && !!next?.behind.length && !awaiting && sites.length === 0 && state.sentence === "All calm." ? "Nothing for you right now." : awaiting ? heldLine : sites.length > 0 && state.sentence === "All calm." ? !sites.every((site) => site.state === "ready") ? "A site needs a look." : sites.length === 1 ? "A site is ready for you." : "Some sites are ready for you." : state.sentence}
       // What was calm when it was last read says nothing about now.
-      line={!live && !recommendation && state.asks.length === 0 ? "" : recommendation && recommendation.target.kind !== "card" ? zenWords(recommendation.title, p.projects) ?? "There’s work ready to review." : awaiting ? "" : state.line}
+      line={!live && !recommendation && state.asks.length === 0 ? "" : recommendation && recommendation.target.kind !== "card" ? zenWords(recommendation.title, p.projects) ?? "There’s work ready to review." : awaiting || (sites.length > 0 && state.sentence === "All calm.") ? "" : state.line}
       heldLine={awaiting && !recommendation ? "" : heldLine}
       priorityNotice={priority.state === "error" && currentPriority ? PRIORITY_STALE : currentPriority ? "" : PRIORITY_UNAVAILABLE}
+      sites={live ? sites : []}
       asks={state.asks}
       amber={counted > 0}
       projects={p.projects}
@@ -168,7 +188,11 @@ export function Zen() {
         setScreen("asks");
       }}
       live={live}
-      alternatives={currentPriority?.ranked.slice(1) ?? []}
+      alternatives={next ? [] : choices.slice(1)}
+      askHref={askHref}
+      why={next?.order.find(({ id }) => id === recommendation?.id)?.why}
+      leaving={leaving}
+      nextStep={!!next && (choices.length > 0 || canClear(next) || next.behind.length > 0)}
       backHome={back}
       recommendation={recommendation}
       showHref={showHref}
@@ -181,12 +205,17 @@ export function Zen() {
 function ZenHome({
   sentence,
   line,
+  sites,
   asks,
   amber,
   projects,
   onShow,
   live,
   alternatives,
+  nextStep,
+  leaving,
+  askHref,
+  why,
   backHome,
   heldLine,
   priorityNotice,
@@ -197,12 +226,22 @@ function ZenHome({
 }: {
   sentence: string;
   line: string;
+  /** Sites with a newer version, already built: each opens on its preview and Publish. */
+  sites: SiteWaiting[];
   asks: DecisionCard[];
   amber: boolean;
   projects: ProjectSummary[];
   onShow: () => void;
   live: boolean;
   alternatives: RankedWork[];
+  /** The host sorted out a next best step: its screen leads, and holds the other choices. */
+  nextStep: boolean;
+  /** How many steps can leave the list without the operator doing them. */
+  leaving: number;
+  /** Where the first request opens when it can't be answered on this home. */
+  askHref: string | null;
+  /** Why the next best step is next, in one sentence. */
+  why?: string;
   backHome: boolean;
   heldLine: string;
   priorityNotice: string;
@@ -212,6 +251,9 @@ function ZenHome({
   rotationAvailable?: boolean;
 }) {
   const overHttp = useOverHttp();
+  // A site whose Publish was pressed here stays while the home is open, so what came of it is never lost under the press.
+  const [pressed, setPressed] = useState<string[]>([]);
+  const siteSlugs = [...new Set([...sites.map(({ project }) => project), ...pressed])];
   const [open, setOpen] = useState<string | null>(null);
   const [said, setSaid] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
@@ -249,12 +291,15 @@ function ZenHome({
         {line && <p className="zen-line">{line}</p>}
         {heldLine && <p className="t-small">{heldLine}</p>}
         {priorityNotice && <p className="t-small">{priorityNotice}</p>}
-        {recommendation?.explanation && <p className="t-small">{recommendation.explanation}</p>}
+        {recommendation && (why ?? recommendation.explanation) && <p className="t-small">{why ?? recommendation.explanation}</p>}
         {rotationAvailable === false && <p className="t-small">{ROTATION_UNAVAILABLE}</p>}
         {finished && <p className="zen-line zen-finished">{finished}</p>}
         <HandledByItself handled={handled} now={now} className="t-small zen-handled" />
         <div className="stack zen-choices">
-          {live && (showHref ? (
+          {live && nextStep && <a className="btn btn-primary btn-large" href={href({ name: "next" })}>{recommendation ? "My next best step" : leaving > 0 ? "Shorten my list" : "See what's next"}</a>}
+          {live && nextStep ? asks.length > 0 && (askHref ? <a className="btn btn-large zen-show" href={askHref}>Show me what's asked</a> : (
+            <button type="button" className="btn btn-large zen-show" onClick={onShow}>Show me what's asked</button>
+          )) : live && (showHref ? (
             <a className="btn btn-primary btn-large zen-show" href={showHref} onClick={(event) => {
               if (!homeReadsLive() && overHttp) event.preventDefault();
             }}>Show me</a>
@@ -263,7 +308,7 @@ function ZenHome({
               Show me
             </button>
           ))}
-          <a className={`btn btn-large zen-start${amber || recommendation ? "" : " btn-primary"}`} href={href({ name: "board", step: null, home: "start" })}>
+          <a className={`btn ${nextStep && asks.length > 0 ? "btn-quiet" : "btn-large"} zen-start${nextStep || amber || recommendation || sites.length > 0 ? "" : " btn-primary"}`} href={href({ name: "board", step: null, home: "start" })}>
             {hasKeptDraft(START_DRAFT) ? "Resume draft" : "Start something"}
           </a>
           <a className="btn btn-quiet" href={href({ name: "zen-talk" })}>Talk with Arcadia</a>
@@ -277,6 +322,11 @@ function ZenHome({
           }}>{zenWords(item.title, projects) ?? "Review this step"}</a></li>)}</ul>
         </details>}
       </div>
+      <AgentsNow projects={projects} panel />
+      {siteSlugs.map((slug) => (
+        <SiteCard key={slug} slug={slug} name={zenProjectName(projects.find((project) => project.slug === slug), projects)}
+          onPublish={() => setPressed((was) => (was.includes(slug) ? was : [...was, slug]))} />
+      ))}
       {projects.length > 0 && (
         <div className="panel zen-panel">
           <ul className="zen-marks" aria-label="Projects">

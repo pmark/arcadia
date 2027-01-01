@@ -54,6 +54,7 @@ import { OfflineBar } from "./components/OfflineBar.tsx";
 import { isZenHome, useSavedHome } from "./client/zen.ts";
 import { Ambient } from "./views/Ambient.tsx";
 import { Zen } from "./views/Zen.tsx";
+import { NextStepPage } from "./views/NextStep.tsx";
 import { ZenTalk } from "./views/ZenTalk.tsx";
 import { One } from "./views/One.tsx";
 import { World } from "./views/World.tsx";
@@ -214,6 +215,8 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
               <UseDiary />
             ) : holding ? (
               <Held label={holding.label} />
+            ) : place.name === "next" ? (
+              <NextStepPage />
             ) : one ? (
               world ? <World recap={<CatchUpFab recap={recap} />} recapOn={recapActive} /> : <One recap={<CatchUpFab recap={recap} />} />
             ) : calm ? (
@@ -251,7 +254,7 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
             ) : place.name === "activity" ? (
               <ActivityPage />
             ) : place.name === "sessions" ? (
-              <SessionsPage tab={place.tab} />
+              <SessionsPage tab={place.tab} open={place.open} />
             ) : place.name === "vision" ? (
               <Vision place={place} />
             ) : place.name === "brief" ? (
@@ -263,7 +266,7 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
             )}
           </main>
         </Scope>
-        {place.name !== "remote" && !calm && !diary && !zenTalk && (
+        {place.name !== "remote" && !calm && !diary && !zenTalk && place.name !== "next" && (
           // The bottom-right corner: the merge button beside the folded companion, neither over the other.
           // One landmark, so VoiceOver's rotor reaches both from anywhere.
           // While a question waits on the page, app.css reserves this corner row (.corner::before).
@@ -273,7 +276,7 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
           </aside>
         )}
         {/* "Catch me up" on every place, Zen's calm home too: the recap, read aloud where the operator is. */}
-        {place.name !== "remote" && !one && !zenTalk && (!diary || recapActive) && <CatchUpFab recap={recap} />}
+        {place.name !== "remote" && !one && !zenTalk && ((!diary && place.name !== "next") || recapActive) && <CatchUpFab recap={recap} />}
         {(labs || paired) && <CaptionDock />}
         {(labs || paired) && !asRemote && <StageSync portfolio={portfolio.data ?? null} />}
         {asRemote && !diary && <FollowStage />}
@@ -401,6 +404,7 @@ function ChromeTools({ labs, one = false, onOffDuty }: { labs: boolean; one?: bo
       {phone ? <UpdateStatus update={update} /> : <UpdateButton update={update} />}
       {!phone && <Weather />}
       {!phone && <a className="btn btn-quiet" href={href({ name: "diary" })}>Operator diary</a>}
+      {!phone && <a className="btn btn-quiet" href={href({ name: "sessions", tab: "overview" })}>Sessions</a>}
       {!phone && <a className="btn btn-quiet" href={href({ name: "health" })}>Health &amp; Status</a>}
       {!phone && labOn && (
         <a className="btn btn-quiet" href={href({ name: "lab" })} aria-label="Lab" title="Lab: quick experiments">
@@ -522,6 +526,9 @@ function MoreMenu({ labs, update, places = false, pairPhone = false, onOffDuty }
           <UpdateButton update={update} menu />
           {onOffDuty && <button type="button" className="btn btn-quiet menu-item" onClick={onOffDuty}>Off duty</button>}
           {pairPhone && <PairChip phone={false} unpairedOnly />}
+          <a className="btn btn-quiet menu-item" href={href({ name: "sessions", tab: "overview" })} onClick={() => close(false)}>
+            <span className="grow">Sessions</span>
+          </a>
           {places && (
             <>
               <a className="btn btn-quiet menu-item" href={href({ name: "portfolio" })} onClick={() => close(false)}>

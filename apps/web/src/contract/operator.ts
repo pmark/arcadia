@@ -110,6 +110,8 @@ export interface PortfolioSettings {
   /** Pings that can wait are held from 10 PM to 7 AM. Absent from an older host. */
   quietNights?: boolean;
   triage?: boolean;
+  /** Agents' steps start without a press, except deploys (src/loop/selfStart.ts). */
+  startSteps?: boolean;
   /** Where pings link to; null when unset. */
   appUrl: string | null;
   push: {
@@ -223,6 +225,8 @@ export interface PortfolioSettingsPatch {
   digestEveryMinutes?: number;
   quietNights?: boolean;
   triage?: boolean;
+  /** Agents' steps start without a press, except deploys (src/loop/selfStart.ts). */
+  startSteps?: boolean;
   appUrl?: string | null;
   ntfy?: { enabled?: boolean; server?: string; topic?: string };
   pushover?: { enabled?: boolean };
@@ -814,7 +818,9 @@ export interface LaunchReceipt {
 /** The back burner's shapes are the loop's own (pure, shared): src/loop/backBurner.ts. */
 export type { BoardCameBack, BoardParked, ParkWake } from "../../../../src/loop/backBurner.ts";
 export type { AgentCoverage, DirectSessionView, DirectSessionsView, SessionAgent, SessionLink, SessionState } from "../../../../src/loop/directSessions.ts";
+export type { SessionGlance, SessionsNow } from "../../../../src/loop/sessionsNow.ts";
 export type { HandoffWhy, SessionHandoff, SessionKind, SessionRow, SessionRowState, SessionsHours, SessionsView, StuckWork } from "../../../../src/loop/sessionsView.ts";
+import type { SessionsNow } from "../../../../src/loop/sessionsNow.ts";
 import type { SessionsHours, SessionsView } from "../../../../src/loop/sessionsView.ts";
 import type { DirectSessionsView, SessionAgent, SessionLink } from "../../../../src/loop/directSessions.ts";
 import type { BoardCameBack, BoardParked, ParkWake } from "../../../../src/loop/backBurner.ts";
@@ -1615,6 +1621,8 @@ export interface OperatorSource {
   endFocus?(since: string, id?: string): Promise<import("../../../../src/loop/focusFirewall.ts").FocusRecap>;
   workPriority?(): Promise<import("../../../../src/loop/workStatus.ts").HostWorkPriority | null>;
   setFocusChoice?(id: string | null): Promise<import("../../../../src/loop/focusCommitment.ts").FocusChoice | null>;
+  /** Project sites with a newer version to look at and publish (./projectSite.ts). Absent on a source with no sites. */
+  sitesWaiting?(): Promise<import("./projectSite.ts").SiteWaiting[]>;
   /** Every open thing with its verdict, and what Arcadia handled by itself since `since` (the last day when absent; src/loop/triage.ts). Null while triage is off. */
   triage?(since?: string): Promise<import("../../../../src/loop/triage.ts").TriageView | null>;
   /** Host-only coordinator context. These functions have no HTTP route. */
@@ -1636,6 +1644,8 @@ export interface OperatorSource {
   activity?(query: ActivityQuery): Promise<ActivityHistory>;
   /** Every agent session of the last day or week, from Arcadia's own records (src/loop/sessionsView.ts). Reads only. Absent on older hosts. */
   allSessions?(hours: SessionsHours): Promise<SessionsView>;
+  /** The same record at a glance, for a screen that asks every few seconds: who is at work and what stopped last. Absent on older hosts. */
+  sessionsNow?(): Promise<SessionsNow>;
   /** Sessions opened directly in coding agents, looked for now in each agent the operator lets Arcadia watch (src/loop/directSessions.ts). A record only: it grants no execution rights. Absent on older hosts. */
   directSessions?(): Promise<DirectSessionsView>;
   /** The operator's consent for Arcadia to find one coding agent's sessions; off forgets them. */

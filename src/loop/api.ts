@@ -118,6 +118,7 @@ import { savePlan, savePlanReply, type SavePlanInput, type SavePlanResult } from
 import { bringBack, letGo, park, planPark, planWaiting, wakeParked, type ParkWaiting, type ParkWake } from "./backBurner.js";
 import { checkPersonaNames, DEFAULT_INDEX, namedPersonas, setPersonaNameSource, type Persona } from "./personas.js";
 import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js";
+import { mayStartIn, notePass, passedLately, pressReason, selfStartOn, startedByItself } from "./selfStart.js";
 import { LoopStore, withFileLock, type CardsFile, type LoopConfig } from "./store.js";
 import { checkLook, keepLook as keepLookIn, readLook, type LastLook } from "./lastLook.js";
 import { ProjectDrafts } from "./drafts.js";
@@ -134,9 +135,11 @@ import { agentSettingsView, checkAgentSettings } from "./agents.js";
 import { choiceWords } from "./harness/models.js";
 import { endHold, holdChoice } from "./hold.js";
 import { recoveryFor, recoveryOn } from "./recovery.js";
-import { HANDLED_SHOWN, handledSince, readTriageRecord, triage, triageFacts, triageOn, type Triage, type TriageView } from "./triage.js";
+import { before, nextSteps, stillYours, type NextSteps } from "./nextStep.js";
+import type { RankedWork } from "./workPriority.js";
+import { HANDLED_SHOWN, handledSince, operatorSince, readTriageRecord, triage, triageFacts, triageOn, type Triage, type TriageView } from "./triage.js";
 import { troublesOf } from "./trouble.js";
-import { changeTaskNote, correctWorkerNote, noteToWorker, LaunchClaimedError, type CommitHold, launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, taskNotes, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
+import { changeTaskNote, correctWorkerNote, handLaunchHeld, noteToWorker, LaunchBusyError, LaunchClaimedError, type CommitHold, launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, taskNotes, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
 import type {
   CardBatch,
   DecisionCard,
@@ -833,6 +836,33 @@ export class LoopApi {
     if (!triageOn(this.store)) return null;
     const work = snapshot ?? this.workSnapshot();
     return triage(work, { ...triageFacts(work), launch });
+  }
+
+  /** Since when each open item has been the operator's to act on, by its id, from the triage record. Empty when it can't be read: then no age is claimed. */
+  private waitingSince(): Map<string, string> {
+    try {
+      return new Map(readTriageRecord(this.store.stateDir).entries.flatMap((entry) => {
+        const at = operatorSince(entry);
+        return at ? [[entry.key, at] as const] : [];
+      }));
+    } catch {
+      return new Map();
+    }
+  }
+
+  /** The next best step, and what can leave the list before it (nextStep.ts), from the shared order already read. Reads only. */
+  nextSteps(ranked: readonly RankedWork[]): NextSteps {
+    const { projects, damaged } = this.focusProjects();
+    const answers = readWorkBoard(this.store.stateDir).board?.asideAnswers ?? [];
+    const steps = this.boardOf(projects, damaged, false).steps.filter((step) => !damaged.has(step.project));
+    const codes = (is: (step: BoardStep) => boolean) => new Set(steps.filter(is).map(({ code }) => code));
+    const now = this.clock();
+    // Only what some process will really start: without one, each keeps its press.
+    const starting = new Set(loopGate(this.store, this.env).state === "on" || passedLately(this.store.stateDir, now) ? this.selfStarting().map(({ code }) => code) : []);
+    return nextSteps({ ranked, steps, done: codes((step) => this.boardStepDone(step)), held: codes((step) => !!this.boardTaskOf(step)?.onHold),
+      starts: starting,
+      started: codes((step) => step.kind !== "you" && startedByItself(this.boardTaskOf(step), now)),
+      projects: [...projects.values()], since: this.waitingSince(), answers, choice: this.focusChoice()?.id, now });
   }
 
   observeRequestWaits(): void {
@@ -1929,6 +1959,7 @@ export class LoopApi {
       digestEveryMinutes: config.digestEveryMinutes,
       quietNights: config.quietNights !== false,
       triage: config.triage !== false,
+      startSteps: config.startSteps !== false,
       appUrl: config.appUrl,
       push: {
         ntfy: { enabled: config.push.ntfy.enabled, server: config.push.ntfy.server, topic: config.push.ntfy.topic, keySet: Boolean(keys.ntfy.token) },
@@ -1962,6 +1993,10 @@ export class LoopApi {
     if (patch.triage !== undefined) {
       if (typeof patch.triage !== "boolean") throw new Error("Triage must be on or off.");
       next.triage = patch.triage;
+    }
+    if (patch.startSteps !== undefined) {
+      if (typeof patch.startSteps !== "boolean") throw new Error("Starting agents' steps must be on or off.");
+      next.startSteps = patch.startSteps;
     }
     if (patch.appUrl !== undefined) next.appUrl = patch.appUrl === null || !String(patch.appUrl).trim() ? null : assertHttpUrl(String(patch.appUrl).trim(), "The app address");
     if (patch.ntfy) {
@@ -2581,7 +2616,11 @@ export class LoopApi {
     const { projects, damaged } = this.focusProjects();
     const now = this.clock();
     return updateWorkBoard(this.store.stateDir, now, () => damaged, (board) => {
-      const ask = asideAsks(board.steps, [...projects.values()], board.asideAnswers ?? []).find((entry) => entry.key === key);
+      const known = [...projects.values()];
+      const answers = board.asideAnswers ?? [];
+      // Arcadia's own suspicion, or the "Still yours?" question on the next step screen (nextStep.ts): one answer each.
+      const ask = asideAsks(board.steps, known, answers).find((entry) => entry.key === key) ??
+        stillYours(board.steps, known, this.waitingSince(), answers, now).find((entry) => entry.key === key);
       if (!ask) throw new Error("That question is already answered, or no longer applies.");
       const at = now.toISOString();
       board.asideAnswers = [...(board.asideAnswers ?? []).filter((entry) => entry.key !== key), { key, codes: ask.codes, answer, at }].slice(-200);
@@ -2788,8 +2827,59 @@ export class LoopApi {
    * Launches an agent step: on first launch it becomes a task in the
    * project's paused "Focus Board" plan, then that one task starts now.
    */
-  async launchBoardStep(code: string, deps: Omit<TickDeps, "store" | "env" | "now">, expectedRevision?: string, requestKey?: string): Promise<{ step: BoardStep; launch: LaunchResult; recovered?: true }> {
+  launchBoardStep(code: string, deps: Omit<TickDeps, "store" | "env" | "now">, expectedRevision?: string, requestKey?: string): Promise<{ step: BoardStep; launch: LaunchResult; recovered?: true }> {
+    return this.startBoardStep(code, this.workerDeps(deps), "operator", expectedRevision, requestKey);
+  }
+
+  /**
+   * Whether agents' steps start without a press: the switch is on, and the loop's shared switches are.
+   * Only a process with the loop's own flag starts one (startAgentSteps), often the timer and not the app.
+   */
+  private startsSteps(): boolean {
+    return selfStartOn(this.store) && this.store.readConfig().enabled && !this.store.isKilled();
+  }
+
+  /** The agents' steps that may start by themselves now, in the board's order. */
+  private selfStarting(): BoardStep[] {
+    if (!this.startsSteps()) return [];
+    const { projects, damaged } = this.focusProjects();
+    // The whole board, not the view: a step set aside or only ticked isn't finished, so it still holds the ones after it.
+    const { board, unknown } = readWorkBoard(this.store.stateDir);
+    if (!board || unknown) return [];
+    const steps = board.steps.filter((step) => !damaged.has(step.project));
+    const isOpen = (step: BoardStep) => !step.doneAt && !step.letGo && !this.boardStepDone(step);
+    return steps.filter((step) => step.kind !== "you" && isOpen(step) && mayStartIn(projects.get(step.project)) && pressReason(step, this.boardTaskOf(step)) === null && !before(step, steps, isOpen, () => false));
+  }
+
+  /**
+   * Starts at most one agent's step by itself (selfStart.ts), as the loop's own
+   * start. Every rail of a hand launch holds, and whether it may start is read
+   * again under the launch lock. A step that can't start now waits for the next
+   * pass. Returns the code it started, or null.
+   */
+  async startAgentSteps(deps: Omit<TickDeps, "store" | "env" | "now">): Promise<string | null> {
+    if (loopGate(this.store, this.env).state !== "on") return null;
     const full = this.workerDeps(deps);
+    notePass(this.store.stateDir, this.clock());
+    for (const { code, project: slug } of this.selfStarting()) {
+      if (full.tickSignal?.aborted) return null;
+      const project = this.store.readProject(slug);
+      // Full, limited or out of spend: nothing to lock for.
+      if (!project || launchRefusal(full, project, this.clock())) continue;
+      try {
+        await this.startBoardStep(code, full, "loop");
+        return code;
+      } catch (error) {
+        if (error instanceof LaunchBusyError) return null;
+        // Claimed, then its worker didn't start: it is on record as failed, and recovery.ts has it.
+        if (error instanceof LaunchClaimedError) throw error;
+        // Refused before anything started: another step may still go.
+      }
+    }
+    return null;
+  }
+
+  private async startBoardStep(code: string, full: TickDeps, by: "operator" | "loop", expectedRevision?: string, requestKey?: string): Promise<{ step: BoardStep; launch: LaunchResult; recovered?: true }> {
     if (requestKey !== undefined && !REQUEST_KEY.test(requestKey)) throw new Error("A launch's request key is 8 to 64 letters, digits, dashes or underscores.");
     // "help_" keys belong to help over time's own claims (helpOverTime.ts helpRequestKey), never to a press.
     if (requestKey?.startsWith("help_")) throw new Error("A launch's request key can't start with help_, which help over time keeps for its own attempts.");
@@ -2801,6 +2891,8 @@ export class LoopApi {
       const recovered = requestKey ? this.attemptForRequest(step, requestKey) : null;
       if (recovered) return { step, launch: recovered, recovered: true as const };
       this.assertStepSelection(step, expectedRevision);
+      if (by === "loop" && full.tickSignal?.aborted) throw new Error("The timer was stopped.");
+      if (by === "loop" && !this.selfStarting().some((other) => other.code === step.code)) throw new Error(`${step.code} waits for a press now.`);
       if (step.kind === "you") throw new Error(`${step.code} is yours to do; only agent steps launch.`);
       if (step.parked) throw new Error(`${step.code} is on the back burner. Bring it back first to launch it.`);
       let project = this.store.readProject(step.project);
@@ -2831,10 +2923,17 @@ export class LoopApi {
       }
       // At the claim, after any await: the step's words and permissions are still the ones reviewed.
       const reviewed = boardStepScope(step);
-      const recheck = () => {
+      const recheck = (fresh: LoopProject, at: Date) => {
         if (boardStepScope(findStep(readBoard(this.store.stateDir), code)) !== reviewed) throw new Error("This step changed. You can't submit until you review it again.");
+        if (by !== "loop") return;
+        if (full.tickSignal?.aborted) throw new Error("The timer was stopped.");
+        // The rails a press rechecks here, and the whole rule again: a pause, a reopened step or the switch may have come meanwhile.
+        handLaunchHeld(fresh, taskId, at);
+        if (!this.selfStarting().some((other) => other.code === code)) throw new Error(`${code} waits for a press now.`);
       };
-      const launch = await launchTaskLocked(full, step.project, taskId, "operator", requestKey, recheck);
+      // The board is held from that check to the claim, so no mark or park lands in between.
+      const hold: CommitHold | undefined = by === "loop" ? (fn) => withFileLock(boardFile(this.store.stateDir), fn) : undefined;
+      const launch = await launchTaskLocked(full, step.project, taskId, by, requestKey, recheck, hold);
       return { step, launch };
     });
   }

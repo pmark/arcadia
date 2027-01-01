@@ -7,6 +7,7 @@
  * src/loop and builds before #3399 merges. The adapter adds no authority:
  * every write is one LoopApi call, and anything the loop refuses is refused.
  */
+import { sessionsNow } from "../../../src/loop/sessionsNow.ts";
 import { activeTasks, recentTasks, triesOf } from "../src/design/activeTasks.ts";
 import { cardSelectionRevision } from "../../../src/loop/cards.ts";
 import { troublesOf } from "../../../src/loop/trouble.ts";
@@ -158,6 +159,8 @@ export interface LoopApiLike {
   /** The triage pass (LoopApi.triage); null while its switch is off. Optional, so an older loop still serves the rest. */
   triage?(snapshot?: ReturnType<typeof import("../../../src/loop/workSnapshot.ts").readWorkSnapshot>, launch?: boolean, since?: string | null): import("../../../src/loop/triage.ts").TriageView | null;
   triagePass?(snapshot?: ReturnType<typeof import("../../../src/loop/workSnapshot.ts").readWorkSnapshot>, launch?: boolean): import("../../../src/loop/triage.ts").Triage | null;
+  /** The next best step and what can leave the list first (LoopApi.nextSteps). Optional, so an older loop still serves the rest. */
+  nextSteps?(ranked: readonly import("../../../src/loop/workPriority.ts").RankedWork[]): import("../../../src/loop/nextStep.ts").NextSteps;
   /** The host's setup checks, run now (LoopApi.recheckSetup). Optional, so an older loop still serves the rest. */
   recheckSetup?(): Promise<unknown>;
   /** The coordinator's own question (LoopApi.raiseCoordinatorCard). Optional, so an older loop still serves the rest. */
@@ -1313,7 +1316,10 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     claimMoment: async (input, context) => api.visionCheckpoints?.claimMoment(input, context ?? { preferred: false, preferredPresent: false })
       ?? { status: "recap-only", win: input.win, reason: "unavailable" },
 
-    ...(opts?.allSessions ? { allSessions: (hours: SessionsHours) => guardAsync(() => opts.allSessions!(hours)) } : {}),
+    ...(opts?.allSessions ? {
+      allSessions: (hours: SessionsHours) => guardAsync(() => opts.allSessions!(hours)),
+      sessionsNow: () => guardAsync(async () => sessionsNow(await opts.allSessions!(24)))
+    } : {}),
 
     // Sessions in coding agents: each read looks again, so Activity stays current; consent and links are the operator's acts.
     ...(api.directSessions
@@ -1375,9 +1381,9 @@ const OLD_LOOP = "This loop has no On/Off switch for the app; update the Arcadia
 const PORTFOLIO_OLD = "This loop can't show or change shared settings yet; update the Arcadia checkout.";
 
 function portfolioView(settings: PortfolioSettings & { autopilot?: unknown }): PortfolioSettings {
-  const { digestEveryMinutes, quietNights, triage, appUrl, push, secretsFile, keysProblem, agents, personaNames } = settings;
+  const { digestEveryMinutes, quietNights, triage, startSteps, appUrl, push, secretsFile, keysProblem, agents, personaNames } = settings;
   return {
-    digestEveryMinutes, ...(quietNights === undefined ? {} : { quietNights }), ...(triage === undefined ? {} : { triage }),
+    digestEveryMinutes, ...(quietNights === undefined ? {} : { quietNights }), ...(triage === undefined ? {} : { triage }), ...(startSteps === undefined ? {} : { startSteps }),
     appUrl, push, secretsFile, keysProblem, ...(agents ? { agents } : {}), ...(personaNames ? { personaNames } : {})
   };
 }

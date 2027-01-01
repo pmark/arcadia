@@ -307,7 +307,8 @@ check("1a act: read, share, sent, done for now", async (use) => {
   const page = await w.phone();
   await w.open(page);
   await expect(home(page).locator("h1")).toHaveText(/next step/);
-  await home(page).getByRole("link", { name: "Show me" }).tap();
+  await home(page).getByRole("link", { name: "My next best step" }).tap();
+  await home(page).getByRole("link", { name: "Do this now" }).tap();
   const field = sheet(page).getByLabel(`Message to ${PERSON}`);
   await expect(field).toHaveValue(BODY);
   assert.ok(await field.evaluate((el) => el.scrollHeight <= el.clientHeight + 1), "the whole message shows without scrolling inside it");
@@ -372,7 +373,8 @@ check("1b the old walk of the same SAMPLE task, switch off", async (use) => {
   const w = await use({ prepared: false });
   const page = await w.phone();
   await w.open(page);
-  await home(page).getByRole("link", { name: "Show me" }).tap();
+  await home(page).getByRole("link", { name: "My next best step" }).tap();
+  await home(page).getByRole("link", { name: "Do this now" }).tap();
   const opened = (await seen(page)).taps;
   await expect(sheet(page)).not.toContainText("Should the sign be blue?");
   await picture(page, "0-old-open");
@@ -649,7 +651,7 @@ for (const how of ["is gone", "never replies"] as const)
       await picture(page, `12-server-${how.replaceAll(" ", "-")}-${calm ? "calm" : "step"}`);
       // A request still open hasn't failed: there, saying the page is saved and still checking is the truth.
       await honest(page, `the server ${how}`, how === "is gone" ? COULD_NOT_CHECK : /Saved status\. Refresh before acting on it\..*Checking for current work/);
-      await expect(home(page).getByRole("link", { name: "Show me" })).toHaveCount(0);
+      await expect(home(page).getByRole("link", { name: "My next best step" })).toHaveCount(0);
       return "says it can't be reached";
     });
 

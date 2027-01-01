@@ -72,6 +72,7 @@ import { fixturePortfolioVelocity, fixtureVelocity } from "./velocity.ts";
 import { fixtureReleases } from "./releases.ts";
 import { fixtureSiteCounting, fixtureUsage } from "./usage.ts";
 import { fixtureSessions } from "./sessions.ts";
+import { sessionsNow } from "../../../../src/loop/sessionsNow.ts";
 import { fixtureDirectSessions } from "./directSessions.ts";
 import { FIXTURE_ARTIFACTS, fixtureArtifactDataUrl } from "./artifacts.ts";
 import { FIXTURE_ICONS, fixtureIconDataUrl, type FixtureIcon } from "./icons.ts";
@@ -130,6 +131,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     digestEveryMinutes: 60,
     quietNights: true,
     triage: true,
+    startSteps: true,
     appUrl: null,
     push: { ntfy: { enabled: false, server: "https://ntfy.sh", topic: null, keySet: false }, pushover: { enabled: false, keysSet: false }, discord: { enabled: true, channel: null } },
     secretsFile: "~/.config/arcadia/secrets.env",
@@ -485,6 +487,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         at: FIXTURE_NOW
       });
     },
+    sessionsNow: () => Promise.resolve(sessionsNow(fixtureSessions(24))),
     allSessions: (hours) => Promise.resolve(fixtureSessions(hours)),
     ...fixtureDirectSessions(),
     activity: async (query) => activityHistory([...projects.values()], cards, query, new Date(FIXTURE_NOW), (task) => FIXTURE_AGENTS[task.id] ?? null),
@@ -877,6 +880,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       }
       if (patch.quietNights !== undefined) next.quietNights = patch.quietNights;
       if (patch.triage !== undefined) next.triage = patch.triage;
+      if (patch.startSteps !== undefined) next.startSteps = patch.startSteps;
       if (patch.appUrl !== undefined) {
         const url = patch.appUrl?.trim() ?? "";
         if (url && !/^https?:\/\/[^\s/?#]+[^\s?#]*$/.test(url)) return Promise.reject(new OperatorError("invalid", "The app address must be a plain http(s) URL with no query or fragment."));

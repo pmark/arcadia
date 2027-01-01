@@ -50,8 +50,8 @@ function kind(request) {
   if (request.mode === "navigate") return url.pathname.startsWith("/api/") || url.pathname.startsWith("/assets/") ? null : "page";
   if (url.pathname.startsWith("/assets/")) return "asset";
   if (url.pathname.startsWith("/api/v1/")) {
-    // Streams, the update poll and pictures (held or committed, /assets/) are never saved.
-    if (/\/(stream|events|pictures)(\/|$)/.test(url.pathname) || url.pathname.startsWith("/api/v1/assets/") || url.pathname.endsWith("/app/update")) return null;
+    // Streams, the update poll, who is at work now and pictures (held or committed, /assets/) are never saved.
+    if (/\/(stream|events|pictures)(\/|$)/.test(url.pathname) || url.pathname.startsWith("/api/v1/assets/") || url.pathname.endsWith("/app/update") || url.pathname === "/api/v1/sessions/now") return null;
     return "read";
   }
   if (/^\/[^/]+\.(svg|png|ico|webmanifest|woff2)$/.test(url.pathname)) return "asset";

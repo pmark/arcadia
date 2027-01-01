@@ -46,7 +46,7 @@ import type { LearnedStore } from "./learned.ts";
 import { PLUGINS_PATH, PLUGINS_START_PATH, checkPluginChange, checkPluginStart, type PluginChange, type PluginStarted, type PluginStartRequest, type PluginsView, type PluginView } from "../src/contract/plugins.ts";
 import { LAB_ASK_PATH, LAB_EXPERIMENTS_ON_PATH, LAB_EXPERIMENTS_PATH, LAB_GRADUATE_PATH, LAB_KEEP_PATH, LAB_ON_PATH, LAB_PATH, LAB_PREVIEW_PATH, LAB_SET_UP_PATH, checkExperimentsSwitch, checkGraduate, checkKeep, checkLabAsk, checkNewExperiment, checkPreview, checkSetUp } from "../src/contract/lab.ts";
 import type { Lab } from "./lab.ts";
-import { PROJECT_SITE_COVER_PREFIX, PROJECT_SITE_PATH } from "../src/contract/projectSite.ts";
+import { PROJECT_SITE_COVER_PREFIX, PROJECT_SITE_PATH, PROJECT_SITES_WAITING_PATH } from "../src/contract/projectSite.ts";
 import type { ProjectSites } from "./publishing/projectSite.ts";
 import { LAB_SITE_COVER_PREFIX, LAB_SITE_PATH, LAB_SITE_PREVIEW_PATH, LAB_SITE_PUBLISH_PATH, PAGE_ID, checkSiteChange } from "../src/contract/labSite.ts";
 import type { LabIdeas } from "./labIdeas.ts";
@@ -435,6 +435,7 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
         res.setHeader("x-content-type-options", "nosniff");
         return void res.end(cover.bytes);
       }
+      if (path === PROJECT_SITES_WAITING_PATH && req.method === "GET") return send(res, 200, opts.sites?.waiting() ?? []);
       if (path === PROJECT_SITE_PATH) {
         if (!opts.sites) return send(res, 503, { error: "unavailable", message: "Site publishing is off on this host" });
         if (req.method !== "POST") return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
@@ -443,8 +444,9 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
         if (!body || !slug) throw new OperatorError("invalid", "Say which project's site.");
         if (body.op === "open") return send(res, 200, await opts.sites.open(slug));
         if (body.op === "open-pieces") return send(res, 200, await opts.sites.openPieces(slug));
-        // Saving runs nothing, but says what a later press builds; Preview runs the site's build; Publish sends it.
-        // All three are the verified operator's own presses in the app, never an agent's, a plan's or a merge's.
+        // Saving says what every later merge builds on this host; Preview runs that build now; Publish sends it.
+        // All three are the verified operator's own presses in the app, never an agent's or a plan's. A merge only
+        // gets its preview built (publishing/projectSite.ts watch); it never publishes.
         if (!req.headers.origin || req.headers["sec-fetch-site"] !== "same-origin" || opts.authenticateActivation?.(req) !== true) {
           return send(res, 403, { error: "forbidden", message: "Open the project's Site over your Operator app's Tailscale address to do this as the verified operator." });
         }

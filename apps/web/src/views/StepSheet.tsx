@@ -4,7 +4,7 @@ import { actionText, StepAdvice, StepDestination, StepEstimateNote } from "../co
 import { instructionMinutes } from "../../../../src/loop/instructions.ts";
 import type { Board, BoardInstruction, BoardStep, Brand, DecisionCard, OperatorSource, Persona, Portfolio, StepPatch } from "../contract/operator.ts";
 import { useOverHttp, useWrite } from "../client/data.tsx";
-import { backTarget, useTrail } from "../client/back.ts";
+import { backTarget, leaveStep, useTrail } from "../client/back.ts";
 import { go, href } from "../client/router.ts";
 import { boardStepStatus, isStepDone } from "../design/status.ts";
 import { prLine, prStatus } from "../design/prs.ts";
@@ -79,7 +79,7 @@ function SelectedStepSheet({
   };
   // Return to the place that opened the step, including Zen. A standalone link closes onto Focus.
   const previous = backTarget(useTrail());
-  const close = () => go(previous.name === "board" && !previous.step ? previous : { name: "board", step: null, focus: remembered.focus, home: "full" });
+  const close = () => go(previous.name === "next" || (previous.name === "board" && !previous.step) ? previous : { name: "board", step: null, focus: remembered.focus, home: "full" });
   const ref = useRef<HTMLDivElement>(null);
   const closeRef = useRef(close);
   closeRef.current = close;
@@ -497,7 +497,7 @@ function Instructions({ step, board, ask, canAsk, mark, inline, disabled }: { st
                 void run((s) => mark(s, { done: true })).then((updated) => {
                   // Close only once it's saved; a failure stays on screen with its reason.
                   // A prepared step stays to say it's done, with Undo.
-                  if (updated && !prepared) go({ name: "board", step: null });
+                  if (updated && !prepared) leaveStep();
                 })
               }
             >
@@ -658,7 +658,7 @@ function NotNow({ step, board, mark, ticks, onCancel, onMore, inline, disabled }
   const submit = () => {
     if (!picked) return;
     void run((s) => mark(s, deferralPatch(plan, picked, reason, undefined))).then((saved) => {
-      if (saved && !inline) go({ name: "board", step: null });
+      if (saved && !inline) leaveStep();
     });
   };
   return (
@@ -878,7 +878,7 @@ function SitePublishLink({ slug }: { slug: string }) {
     <div className="panel stack step-site">
       {site.settings ? (
         <>
-          <p className="t-small">If this deploy is the project's site, publish it from its Site: preview merged main, then press Publish on that version. This step closes by itself once it answers at {new URL(site.settings.address).host}.</p>
+          <p className="t-small">If this deploy is the project's site, publish it from its Site: the newest version is already built there, so look at it and press Publish. This step closes by itself once it answers at {new URL(site.settings.address).host}.</p>
           <div className="row"><a className="btn" href={to}>Open the project's Site</a></div>
         </>
       ) : (

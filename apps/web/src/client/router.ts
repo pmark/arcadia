@@ -4,6 +4,7 @@
  *   #/                         saved home view, Zen by default
  *   #/zen                      Zen for this visit
  *   #/zen/start                Zen planning draft
+ *   #/zen/next                 the next best step, and what can leave the list first (views/NextStep.tsx)
  *   #/focus                    Full view (Focus Board) for this visit
  *   #/board/:code              a board step opened over the board
  *   #/focus/:code              a board step on the Focus Board's stage
@@ -20,6 +21,7 @@
  *   #/releases                 releases that reached customers by week and product, and finished work still waiting
  *   #/activity                 who is working on what now, and what moved in the last day, across Projects
  *   #/sessions[/list|/map]    every agent session: an overview, a list, a map
+ *   #/sessions/list/:id       the list, with that session open
  *   #/brief                    the morning brief: what needs the operator, and what happened overnight
  *   #/learned                  what Arcadia has learned, across the portfolio
  *   #/plugins                  what plugins add to this Arcadia: on, off, add one, start work from one
@@ -50,7 +52,7 @@ export const isThreadSheet = (sheet: Sheet | undefined): sheet is ThreadSheet =>
 export type BoardFocus = { kind: "step" | "card"; id: string };
 /** The Sessions screen's three views. */
 export type SessionsTab = "overview" | "list" | "map";
-export type Place = VisionPlace | { name: "board"; step: string | null; focus?: BoardFocus | null; home?: "zen" | "full" | "start" } | { name: "portfolio" } | { name: "display" } | { name: "new" } | { name: "remote" } | { name: "pair"; code: string | null } | { name: "learned" } | { name: "plugins" } | { name: "lab"; experiment?: string | null } | { name: "health" } | { name: "velocity" } | { name: "releases" } | { name: "scheduled" } | { name: "voice-menu" } | { name: "activity" } | { name: "sessions"; tab: SessionsTab } | { name: "brief" } | { name: "diary" } | { name: "zen-talk" } | { name: "settings"; row: string | null; field: string | null } | { name: "project"; slug: string; tab: Tab; sheet: Sheet; row?: string | null; field?: string | null; experiment?: string | null };
+export type Place = VisionPlace | { name: "board"; step: string | null; focus?: BoardFocus | null; home?: "zen" | "full" | "start" } | { name: "portfolio" } | { name: "display" } | { name: "new" } | { name: "remote" } | { name: "pair"; code: string | null } | { name: "learned" } | { name: "plugins" } | { name: "lab"; experiment?: string | null } | { name: "health" } | { name: "velocity" } | { name: "releases" } | { name: "scheduled" } | { name: "voice-menu" } | { name: "activity" } | { name: "sessions"; tab: SessionsTab; /** The session the list starts with open. */ open?: string } | { name: "brief" } | { name: "diary" } | { name: "zen-talk" } | { name: "next" } | { name: "settings"; row: string | null; field: string | null } | { name: "project"; slug: string; tab: Tab; sheet: Sheet; row?: string | null; field?: string | null; experiment?: string | null };
 
 export function parse(hash: string): Place {
   let parts: string[];
@@ -76,6 +78,7 @@ export function parse(hash: string): Place {
   if (parts[0] === "activity" && parts.length === 1) return { name: "activity" };
   if (parts[0] === "sessions" && parts.length === 1) return { name: "sessions", tab: "overview" };
   if (parts[0] === "sessions" && parts.length === 2 && (parts[1] === "list" || parts[1] === "map")) return { name: "sessions", tab: parts[1] };
+  if (parts[0] === "sessions" && parts.length === 3 && parts[1] === "list") return { name: "sessions", tab: "list", open: parts[2] };
   if (parts[0] === "vision") {
     const project = parts[1] === "project" ? parts[2] : undefined;
     const [kind, id, intention] = parts.slice(project === undefined ? 1 : 3);
@@ -112,6 +115,7 @@ export function parse(hash: string): Place {
   if (parts[0] === "focus" && parts.length === 1) return { name: "board", step: null, home: "full" };
   if (parts[0] === "zen" && parts.length === 1) return { name: "board", step: null, home: "zen" };
   if (parts[0] === "zen" && parts[1] === "talk" && parts.length === 2) return { name: "zen-talk" };
+  if (parts[0] === "zen" && parts[1] === "next" && parts.length === 2) return { name: "next" };
   if (parts[0] === "zen" && parts[1] === "start" && parts.length === 2) return { name: "board", step: null, home: "start" };
   return { name: "board", step: null };
 }
@@ -137,7 +141,7 @@ export function href(place: Place): string {
   if (place.name === "scheduled") return "#/scheduled";
   if (place.name === "voice-menu") return "#/voice-menu";
   if (place.name === "activity") return "#/activity";
-  if (place.name === "sessions") return place.tab === "overview" ? "#/sessions" : `#/sessions/${place.tab}`;
+  if (place.name === "sessions") return place.tab === "overview" ? "#/sessions" : `#/sessions/${place.tab}${place.tab === "list" && place.open ? `/${encodeURIComponent(place.open)}` : ""}`;
   if (place.name === "vision") {
     const base = place.project === undefined ? "#/vision" : `#/vision/project/${encodeURIComponent(place.project)}`;
     if (place.landmark) return `${base}/milestone/${encodeURIComponent(place.landmark)}${place.intention ? `/${encodeURIComponent(place.intention)}` : ""}`;
@@ -145,6 +149,7 @@ export function href(place: Place): string {
   }
   if (place.name === "diary") return "#/diary";
   if (place.name === "zen-talk") return "#/zen/talk";
+  if (place.name === "next") return "#/zen/next";
   if (place.name === "brief") return "#/brief";
   if (place.name === "settings") return `#/settings${place.row ? `/${encodeURIComponent(place.row)}${place.field ? `/${encodeURIComponent(place.field)}` : ""}` : ""}`;
   const base = `#/p/${encodeURIComponent(place.slug)}`;

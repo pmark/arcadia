@@ -30,6 +30,7 @@ Counts are occurrences of the literal `"attention"` in the file, as the test cou
 | `src/design/status.ts` | 4 | Status list, rollup precedence, `taskStatus("needs-you")`, `boardStepStatus` for a `needs-you` task | yes: a task at `needs-you` always holds an open card | keep |
 | `src/design/work.ts` | 1 | `needs-you` work group | yes, same reason | keep |
 | `src/design/thread.ts` | 2 | A thread whose `openCardId` is set | yes: an open card | keep |
+| `server/serve.ts` | 1 | The ping that says a site's new preview is ready: its push priority, not a colour | — | keep (no amber drawn) |
 | `src/components/StatusGlyph.tsx` | 1 | Draws the ▲ | — | keep (the glyph) |
 | `src/components/DecisionCardView.tsx` | 1 | An unanswered card of kind `needs-you` | yes | keep |
 | `src/components/ThreadCard.tsx` | 1 | A question opened in a room's thread list | yes | keep |

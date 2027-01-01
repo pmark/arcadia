@@ -28,7 +28,9 @@ up when you need it.
   end stays ended while the agent saves its final reply. A new report can
   reopen it immediately, or a file change can reopen it after 15 minutes.
   See [session tracking and privacy](docs/loop.md#sessions-opened-directly-in-coding-agents).
-- **Seeing every agent session.** In Activity, open **Sessions**. The Overview
+- **Seeing every agent session.** Zen shows who is at work right now and what
+  stopped last; tap one for its details, or **All sessions**. Everywhere else,
+  **Sessions** is in the menu or the header, and in Activity. Its Overview
   says what needs you, what is stuck, what got done, where the time and tokens
   went, and which sessions took over from which. The List finds, sorts and
   groups sessions; the Map draws them by the work they share. There is nothing
@@ -38,6 +40,11 @@ up when you need it.
   current topics, such as a waiting question, a step to review, or pull
   requests ready for your merge. Choose a topic to start with its context,
   open the item to act on it, or speak or type about something else.
+- **Publishing a project's site.** Set the site up once in the project's
+  **Site** view. After that, each merge builds a fresh preview by itself, and
+  Zen shows a card when it is ready. Press **Look at it**, then **Publish**.
+  The card says how many changes the live site is behind. Nothing is published
+  without your press. See [a project's site](docs/loop.md#a-projects-site-preview-and-publish).
 - **Keeping a diary of your Operator visits.** From the rover home, open
   **Something else → Operator diary**. Elsewhere, look in **More** or the
   desktop header. Write what you came to do in your own words. Add an outcome
@@ -137,6 +144,11 @@ up when you need it.
   Triage. It is on by default and sorts open work by importance first. Save it
   off to sort by how many steps each item unblocks first. The next read uses
   your choice.
+- **Agents' steps start by themselves.** While Autopilot is on, a step written
+  for an agent starts when nothing before it is open and an agent is free.
+  Deploys, anything that goes live, and steps that give an agent extra
+  permissions wait for your press. To approve each one yourself, turn it off in
+  Projects › Settings › Agents' steps.
 - **When a live product stops answering.** Focus puts a confirmed outage
   first with triage on. Open the request to see what customers encountered
   and when Arcadia first saw it. Arcadia compares saved health and release
@@ -192,7 +204,7 @@ In a Project’s room, type “make that simpler” or say it to your coordinato
 
 When the coordinator hands out work from a project conversation, its reply shows who took each task and the status the host recorded when it replied. Tap an assignment to open the task thread from the room or History. Read-back includes those same assignments. If a task needs approval, answer its decision card in the task thread.
 
-To open on Zen instead, open **Settings → Home on this device** and choose **Zen**, or open Operator once with `?world=0` at the end of its address, before any `#`. In Zen, **Show me** opens the recommended step or request. **Other choices** opens the ranked alternatives when there are any. **Catch me up** shows the recap and reads it aloud if speech is available. **Start something** writes a request for a plan. The plan still needs its own approval before it starts.
+To open on Zen instead, open **Settings → Home on this device** and choose **Zen**, or open Operator once with `?world=0` at the end of its address, before any `#`. In Zen, **My next best step** opens one step to do now and why. **Look at them** above it shows what can leave your list first: work an agent can start, steps Arcadia should prepare, steps you already finished, old groups that may not be yours any more, and requests from agents nobody answered for a week. Tick the requests you no longer want and press **Turn down** once for all of them. **Show me another** offers a different step, and **How long do you have?** lists what fits in 5 to 60 minutes. When something is asked of you, **Show me what's asked** opens it. On an older host, **Show me** opens the recommended step or request instead, and **Other choices** the alternatives. **Catch me up** shows the recap and reads it aloud if speech is available. **Start something** writes a request for a plan. The plan still needs its own approval before it starts.
 
 Use **Full view** for the Focus Board and **Back to Zen** to return. To choose where ordinary home visits open on this device, open **Settings → Home on this device** and choose **Rovers**, **Zen** or **Full view**. A temporary visit to either view leaves that setting alone. An old `?zen=0` link still selects Full view, and `?zen=1` leaves it. Project, card, step and pairing links open their own destinations.
 
@@ -307,7 +319,7 @@ Add `ARCADIA_BOARD_REFRESH=1` to keep each step's pull requests fresh from GitHu
 
 While the service runs, it checks the sites and apps in your release watches every five minutes. Run `arcadia loop releases health` on the host to see confirmed problems, when each was first seen, and when it ended.
 
-**Finding the next step.** Zen and Focus show the same suggestion from the host. A Project shows the first suggestion for its own work and points out when another Project can unblock more. An open request or Focus step stays selected as suggestions change. If the request or step changes while you have it open, review the new version before answering or marking progress.
+**Finding the next step.** Focus shows the host's suggestion, and Zen starts from the same list. Zen's **My next best step** leaves out what can go without you first, such as work an agent can start, so it can name a later one. A Project shows the first suggestion for its own work and points out when another Project can unblock more. An open request or Focus step stays selected as suggestions change. If the request or step changes while you have it open, review the new version before answering or marking progress.
 
 Focus and each Project page open with the same **Do this next** panel, on a phone or a desk. It shows the current milestone and how many of its steps are done, what is running, then the top action as one large button, with **Wait**, **Effort** and **Consequence** as separate values. **Why first?** explains the order and why this step comes before the next one. Up to three **Next steps** follow, with links to the Conversation and Vision, and on Focus a Pause button for that project. The Project page keeps Pause in its header.
 
@@ -941,8 +953,10 @@ and `undo`.
 Agent Asks waiting for your Accept or Reject also appear in the Operator app,
 as cards that need you, beside its own cards: each Project's 20 newest from
 the last 30 days that ask you to choose (not logs or completions). Accept or Reject there
-settles the Ask exactly as the To-do page below does. Older Asks stay on the
-To-do page. The host turns this off with `ARCADIA_OPERATOR_ASKS=0`.
+settles the Ask exactly as the To-do page below does. A proposal that only
+records an idea or a handoff changes nothing when accepted, so it gets no card.
+It stays on the To-do page, as older Asks do. The host turns the cards off with
+`ARCADIA_OPERATOR_ASKS=0`, or shows those proposals too with `ARCADIA_OPERATOR_ASKS=all`.
 
 Open **Runs** at <http://arcadia-1.alpine-rattlesnake.ts.net:3020/runs> (on
 this Mac: <http://127.0.0.1:3020/runs>). It leads with the buttons you come for:

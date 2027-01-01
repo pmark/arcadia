@@ -118,7 +118,7 @@ describe("Zen's first read", () => {
 
   it("keeps saved reads and the unsent draft until the host successfully refreshes all recommendation inputs", async () => {
     const fixtures = createFixtureSource({ latencyMs: 0 });
-    const payload = { portfolio: await fixtures.portfolio(), cards: await fixtures.cards({ open: true }), "work-priority": null, triage: null };
+    const payload = { portfolio: await fixtures.portfolio(), cards: await fixtures.cards({ open: true }), "work-priority": null, triage: null, waiting: [], now: { working: 0, now: [], recent: [] } };
     let live = false;
     let priorityReady = false;
     const fetcher = vi.fn(async (input: string) => {
@@ -156,7 +156,7 @@ describe("Zen's first read", () => {
     vi.useFakeTimers();
     try {
       const fixtures = createFixtureSource({ latencyMs: 0 });
-      const payload = { portfolio: await fixtures.portfolio(), cards: [], "work-priority": null, triage: null };
+      const payload = { portfolio: await fixtures.portfolio(), cards: [], "work-priority": null, triage: null, waiting: [], now: { working: 0, now: [], recent: [] } };
       // The browser says "online" before the network is back: the first reads get saved copies, the last a live answer.
       let saved: string[] = [];
       let slow: Promise<void> | undefined;
@@ -168,14 +168,16 @@ describe("Zen's first read", () => {
       const target = { fetch: fetcher as typeof fetch };
       trackNetwork(target);
       vi.stubGlobal("fetch", target.fetch);
+      // Who is at work has its own few seconds (client/sessionsNow.ts) and isn't one of the home's asks.
+      const asks = () => fetcher.mock.calls.filter(([address]) => !address.endsWith("/sessions/now")).length;
       const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
       root = createRoot(document.body.appendChild(document.createElement("div")));
       await act(async () => root!.render(<SourceProvider source={createHttpSource()} overHttp pollMs={3_600_000}><Zen /></SourceProvider>));
       await wait(0);
       expect(heading()).toBe("All calm.");
-      const calm = fetcher.mock.calls.length;
+      const calm = asks();
       await wait(60_000);
-      expect(fetcher.mock.calls.length).toBe(calm); // a live home asks for nothing extra
+      expect(asks()).toBe(calm); // a live home asks for nothing extra
 
       saved = ["portfolio", "cards"];
       await refresh();
@@ -188,22 +190,22 @@ describe("Zen's first read", () => {
       // A slow host that is still answering isn't asked again on top.
       const answer = deferred();
       slow = answer.promise;
-      const asked = fetcher.mock.calls.length;
+      const asked = asks();
       await refresh();
       for (let second = 0; second < 20; second++) await wait(1_000);
-      // Its three home reads, and what Arcadia finished by itself (the triage record).
-      expect(fetcher.mock.calls.length - asked).toBe(4);
+      // Its three home reads, what Arcadia finished by itself (the triage record), and the sites ready to publish.
+      expect(asks() - asked).toBe(5);
       slow = undefined;
       await act(async () => answer.resolve());
       await wait(0);
       expect(heading()).toBe("All calm.");
 
       saved = ["portfolio", "cards"];
-      const before = fetcher.mock.calls.length;
+      const before = asks();
       await refresh();
       for (let second = 0; second < 60; second++) await wait(1_000);
       expect(heading()).toBe("Checking for current work.");
-      expect(fetcher.mock.calls.length - before).toBe(4 * (1 + 4)); // four reads: the reconnect, then four tries; the poll takes over
+      expect(asks() - before).toBe(5 * (1 + 4)); // five reads: the reconnect, then four tries; the poll takes over
     } finally {
       vi.useRealTimers();
     }
@@ -211,7 +213,7 @@ describe("Zen's first read", () => {
 
   it("revalidates Zen after suspension and 20 reconnects, without retaining stale controls or multiplying reads", async () => {
     const fixtures = createFixtureSource({ latencyMs: 0 });
-    const payload = { portfolio: await fixtures.portfolio(), cards: await fixtures.cards({ open: true }), "work-priority": null, triage: null };
+    const payload = { portfolio: await fixtures.portfolio(), cards: await fixtures.cards({ open: true }), "work-priority": null, triage: null, waiting: [], now: { working: 0, now: [], recent: [] } };
     let hostDown = false;
     let delayed: Promise<void> | undefined;
     const fetcher = vi.fn(async (input: string, init?: RequestInit) => {
@@ -269,7 +271,7 @@ describe("Zen's first read", () => {
         const before = fetcher.mock.calls.length;
         await refresh();
         expect(fetcher.mock.calls.slice(before).map(([address]) => new URL(address, location.href).pathname).sort())
-          .toEqual(["/api/v1/cards", "/api/v1/portfolio", "/api/v1/triage", "/api/v1/work-priority"]);
+          .toEqual(["/api/v1/cards", "/api/v1/portfolio", "/api/v1/project-site/waiting", "/api/v1/sessions/now", "/api/v1/triage", "/api/v1/work-priority"]);
         expect(show()).toBeDefined();
       }
 
