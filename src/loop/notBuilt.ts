@@ -224,14 +224,46 @@ function allListed(gaps: NotBuiltItem[], listed: readonly string[]): boolean {
 }
 
 /**
+ * What the operator already accepted as left out: the plan's own list, shown before they pressed Start. A plan an
+ * agent queued on the operator's quoted words (savePlan.ts) skipped that look, so its list isn't accepted until a Start.
+ */
+function acceptedGaps(plan: LoopPlan): string[] {
+  const started = plan.approvedAt !== null && plan.approvedAt !== plan.operatorWords?.at;
+  return started ? plan.leavesOut ?? [] : [];
+}
+
+/** Whether `text` is one of these lines, whole or its first sentences: workers shorten a long line to its first one, and drop a closing bracket. */
+function quotes(text: string, lines: readonly string[]): boolean {
+  const plain = (from: string) => sentences(from).map((part) => norm(norm(part.text).replace(/\s*\([^()]*\)$/, "")));
+  const said = plain(text).filter(Boolean);
+  return said.length > 0 && lines.some((line) => {
+    const whole = plain(line);
+    return said.every((part, i) => part === whole[i]);
+  });
+}
+
+/**
  * Why a pull request waits for the operator's merge, from the plan and task it
- * came from: the same facts its card shows, so Arcadia never merges what its
- * own card says is partial. Null when nothing is left out, or when every gap
- * its worker reported is an open entry the same change adds to the list
- * (`listed`, from addedOpenGaps; operator, 2026-12-30). What the plan itself
- * leaves out, or its words suggest, still waits.
+ * came from. Null when nothing is left out, or when all that is left out is:
+ * - what a plan the operator started already said it leaves out (operator, 2027-01-01);
+ * - a gap its worker reported that the same change adds to the list as an open
+ *   entry (`listed`, from addedOpenGaps; operator, 2026-12-30).
+ * Any other gap, or words that suggest one, still waits.
  */
 export function mergeHold(plan: LoopPlan, task: LoopTask, listed: readonly string[] = []): string | null {
+  const accepted = acceptedGaps(plan);
+  if (accepted.length > 0) {
+    const others = (items: NotBuiltItem[]) => items.filter((item) => !quotes(item.asked, accepted) && !quotes(item.missing, accepted));
+    plan = { ...plan, leavesOut: undefined };
+    task = {
+      ...task,
+      attempts: task.attempts.map((attempt) => {
+        const gaps = attempt.report?.notBuilt;
+        if (!gaps?.length) return attempt;
+        return { ...attempt, report: { ...attempt.report, notBuilt: others(gaps) } };
+      })
+    };
+  }
   const reported = standingGaps(task);
   if (reported.length > 0 && allListed(reported, listed)) {
     task = { ...task, attempts: task.attempts.map((attempt) => (attempt.report ? { ...attempt, report: { ...attempt.report, notBuilt: undefined } } : attempt)) };

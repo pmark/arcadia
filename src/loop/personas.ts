@@ -225,7 +225,7 @@ export function buildPersonaBrief(input: BriefInput): string {
     `Plan: ${plan.title}${module ? ` (module: ${module.title})` : ""}`,
     `Plan outcome: ${plan.outcome}`,
     ...((plan.acceptance ?? []).length > 0 ? [`The whole plan is done when: ${(plan.acceptance ?? []).join("; ")}`] : []),
-    ...((plan.leavesOut ?? []).length > 0 ? [`The plan leaves out, of what the operator asked for: ${(plan.leavesOut ?? []).join("; ")}. Report each under notBuilt.`] : []),
+    ...((plan.leavesOut ?? []).length > 0 ? [`The plan leaves out, of what the operator asked for: ${(plan.leavesOut ?? []).join("; ")}. Report each under notBuilt, with "asked" copied from here word for word.`] : []),
     "",
     "Acceptance criteria (prove each one):",
     ...task.acceptance.map((line, index) => `${index + 1}. ${line}`),
