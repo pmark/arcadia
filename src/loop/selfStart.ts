@@ -52,7 +52,7 @@ export const mayStartIn = (project: LoopProject | null | undefined): boolean => 
 
 const DAY_MS = 86_400_000;
 const PASS_FILE = "self-start.json";
-/** A process that starts steps passes at least this often: the timer's usual ten minutes, with room for a long one. */
+/** Three of the timer's usual ten minutes: one slow or missed pass keeps the promise, a stopped timer soon gives the press back. */
 const PASS_FRESH_MS = 30 * 60_000;
 
 /** Records that a process able to start agents' steps just looked, so the app knows one exists. */

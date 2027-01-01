@@ -666,6 +666,7 @@ export function registerLoopCommands(program: Command): void {
       } catch (error) {
         // The tick is done and reported either way.
         trouble = (error as Error).message;
+        if (options.json) process.stderr.write(`Starting an agent's step failed: ${trouble}\n`);
       }
       print(options, report, () => [
         `Tick: ${report.gate}${report.reason ? ` (${report.reason})` : ""}`,

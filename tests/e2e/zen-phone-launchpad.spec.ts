@@ -27,7 +27,8 @@ test("REQ-08 phone home, deliberate routes and saved offline shell", async ({ br
       // Operator opens on the rovers; this journey is Zen's, chosen by its link and remembered.
       await page.goto(`${host.url}?world=0`);
       await expect(show).toBeVisible();
-      await expect(zen.locator(".zen-line").first()).toHaveText(LISTEN);
+      await expect(zen.locator(".zen-step .t-title")).toHaveText(LISTEN);
+      await expect(zen.locator(".zen-step .project-name")).toContainText("MIDI Opener");
       await expect(zen.locator(".zen-choices .btn-large")).toHaveCount(2);
       await expect(zen.getByRole("link", { name: "Full view" })).toHaveClass(/btn-quiet/);
       expect(await page.evaluate(() => ({ width: innerWidth, content: document.documentElement.scrollWidth }))).toEqual({ width: 360, content: 360 });
