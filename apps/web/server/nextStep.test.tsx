@@ -10,7 +10,7 @@ import { NEXT_AT, nextStepState } from "../../../tests/e2e/fixtures/nextStep.ts"
 import { resetPendingLaunchesForTests } from "../src/client/launchProgress.ts";
 import { SourceProvider } from "../src/client/data.tsx";
 import { TalkProvider } from "../src/client/talk.tsx";
-import { OperatorError } from "../src/contract/operator.ts";
+import { ASK_CARD_PREFIX, OperatorError, type DecisionCard } from "../src/contract/operator.ts";
 import { NextStepPage } from "../src/views/NextStep.tsx";
 import { Zen } from "../src/views/Zen.tsx";
 import { createLoopSource, type BoardLauncher } from "./loopSource.ts";
@@ -200,4 +200,29 @@ it("asks a lost start again with its own key, and refuses to drop a step that wa
   const shown = calculatePriority(api, true)!.next!.order[0];
   await press("I'm not doing this");
   expect(marked.mock.calls[0]?.[1]).toMatchObject({ expectedRevision: shown.revision });
+});
+
+it("turns down only the ticked old requests, one at a time, and keeps a refusal beside its own", async () => {
+  const { source, el, find, press } = await open();
+  const cards = source.cards.bind(source);
+  const ask = (id: string, at: string): DecisionCard => ({ id: `${ASK_CARD_PREFIX}${id}`, project: "garden", taskId: null, kind: "needs-you", questionKey: id, title: `Request ${id}`, body: "", links: [], options: [{ id: "accept", label: "Accept", consequence: "" }, { id: "reject", label: "Reject", consequence: "" }], recommended: null, createdAt: at, batchId: null, answer: null });
+  const waiting = [ask("new", new Date().toISOString()), ask("b", "2026-12-02T00:00:00Z"), ask("a", "2026-12-01T00:00:00Z"), ask("c", "2026-12-03T00:00:00Z")];
+  source.cards = async (query) => [...await cards(query), ...waiting];
+  const answered = vi.fn(async (id: string) => {
+    if (id.endsWith("b")) throw new OperatorError("conflict", "It was settled elsewhere.");
+    return waiting.splice(waiting.findIndex((card) => card.id === id), 1)[0];
+  });
+  source.answerCard = answered;
+  await press("Look at them");
+  // Any write rereads the list.
+  await press("Yes, it's done");
+  const boxes = () => [...el.querySelectorAll<HTMLLabelElement>("label.next-pick")].filter(({ textContent }) => textContent?.startsWith("Request"));
+  expect(boxes().map(({ textContent }) => textContent?.slice(0, 9))).toEqual(["Request a", "Request b", "Request c"]);
+  expect((find("Turn down what I tick") as HTMLButtonElement).disabled).toBe(true);
+  for (const box of boxes().slice(0, 2)) await act(async () => box.querySelector("input")!.click());
+  await press("Turn down these 2");
+  expect(answered.mock.calls.map(([id, input]: unknown[]) => [id, (input as { optionId: string }).optionId])).toEqual([["agentask:a", "reject"], ["agentask:b", "reject"]]);
+  expect(el.textContent).toContain("One request turned down. One didn't go through. The reason is beside it.");
+  expect(el.textContent).toContain("It was settled elsewhere.");
+  expect(boxes().map(({ textContent }) => textContent?.slice(0, 9))).toEqual(["Request b", "Request c"]);
 });

@@ -59,7 +59,10 @@ export function frontsOf(open: readonly DecisionCard[], priority: WorkPriority |
     else if (card) place({ kind: card.kind === "fix-it" ? "fix" : "ask", key: `card:${card.id}`, card });
   };
   if (priority) {
-    for (const work of priority.ranked) {
+    // The first is the one Zen and the next step screen name too (src/loop/nextStep.ts); what an agent can do or a later step follows.
+    const first = new Map((priority.next?.order ?? []).map(({ id }, index) => [id, index]));
+    const at = ({ id }: RankedWork) => first.get(id) ?? first.size;
+    for (const work of [...priority.ranked].sort((a, b) => at(a) - at(b))) {
       if (work.target.kind === "card") placeCard(work.target.id);
       else place({ kind: "work", key: `${work.target.kind}:${work.target.id}`, work });
     }
