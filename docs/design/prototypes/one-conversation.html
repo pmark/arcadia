@@ -9,6 +9,9 @@
      ?state=talk | idea | unclear | move | moved | none | find | stuck, and &scheme=dark. -->
 <link rel="stylesheet" href="../../../apps/web/src/styles/app.css">
 <style>
+/* The app's build resolves its font paths; a plain file server can't, so the sketch names the installed files itself. */
+@font-face { font-family: "Instrument Sans"; font-weight: 400 700; src: url("../../../apps/web/node_modules/@fontsource-variable/instrument-sans/files/instrument-sans-latin-wght-normal.woff2") format("woff2"); }
+@font-face { font-family: "Public Sans"; font-weight: 100 900; src: url("../../../apps/web/node_modules/@fontsource-variable/public-sans/files/public-sans-latin-wght-normal.woff2") format("woff2"); }
 body { margin: 0; background: var(--color-surface-canvas); }
 .screen { min-height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); }
 .behind { display: none; }
@@ -30,7 +33,7 @@ mark { background: none; color: var(--color-ink-primary); font-weight: 600; }
 .day { text-align: center; color: var(--color-ink-secondary); font-size: var(--type-small-size); }
 .dock { padding: var(--space-gap-related) var(--space-inset-control) var(--space-inset-control); display: flex; flex-direction: column; gap: var(--space-gap-related); }
 .dock .composer { position: static; align-items: center; }
-.dock .composer textarea { min-width: 0; font: inherit; color: inherit; height: var(--size-target-min); }
+.dock .composer textarea { min-width: 0; font: inherit; color: inherit; field-sizing: content; }
 .dock .composer textarea::placeholder { color: var(--color-ink-secondary); opacity: 1; }
 .ask-question p, .facts { margin: 0; }
 .facts { display: grid; gap: var(--space-gap-related); margin-top: var(--space-gap-related); }
@@ -60,7 +63,8 @@ mark { background: none; color: var(--color-ink-primary); font-weight: 600; }
   </section>
 </div>
 <script>
-const q = new URLSearchParams(location.search), state = q.get("state") ?? "talk";
+const q = new URLSearchParams(location.search), asked = q.get("state");
+const state = ["idea", "unclear", "move", "moved", "none", "find", "stuck"].includes(asked) ? asked : "talk";
 if (q.get("scheme")) document.documentElement.dataset.scheme = q.get("scheme");
 const coe = '<span class="insignia-plate sz-lg"><svg class="insignia sz-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Coe, Coordinator"><path d="M4 5h2c3 0 4 7 7 7h7M4 12h9M4 19h2c3 0 4-7 7-7"/></svg></span>';
 const arc = '<svg class="thread-mark-arc" viewBox="0 0 32 16" aria-hidden="true"><path d="M16.75 16 A13.5 13.5 0 0 1 30.25 2.5 H32" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
