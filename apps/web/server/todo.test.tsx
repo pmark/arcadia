@@ -74,6 +74,31 @@ it("ends on today's list: what was kept, under its project, with one place to st
   expect(title()).toBe("What can wait?");
 });
 
+it("adds something of the operator's own to today's list, for the project they pick, and takes it back", async () => {
+  const { api, el, press } = await open();
+  await press("Add something to my list");
+  const set = (sel: string, value: string) => act(async () => {
+    const field = el.querySelector<HTMLInputElement | HTMLSelectElement>(sel)!;
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!.call(field, value);
+    field.dispatchEvent(new Event(field.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
+  });
+  const button = () => el.querySelector<HTMLButtonElement>(".todo-add [type=submit]")!;
+  expect(button().disabled).toBe(true);
+  await set(".todo-add input", "Call the seed shop");
+  // Arcadia doesn't guess whose it is.
+  expect(button().disabled).toBe(true);
+  await set(".todo-add select", "bakery");
+  await act(async () => button().click());
+  await settle();
+  const own = () => api.board().steps.find((step) => step.own);
+  expect(own()).toMatchObject({ project: "bakery", title: "Call the seed shop", kind: "you" });
+  expect(keptToday()).toEqual([`step:bakery:${own()!.code}`]);
+  expect(el.textContent).toContain("“Call the seed shop” is on today's list.");
+  expect(el.querySelector(".todo-add")).toBeNull();
+  await press("Undo");
+  expect(own()!.letGo).toBeTruthy();
+});
+
 it("puts the card back and says why when the host refuses", async () => {
   const { el, press, card } = await open(undefined, (source) => {
     source.markStep = async () => { throw new OperatorError("conflict", "That step changed. Look again."); };

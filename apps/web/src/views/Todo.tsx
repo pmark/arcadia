@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { AddTodo } from "../components/AddTodo.tsx";
 import { ProjectGroups, ProjectName } from "../components/ProjectGroups.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
@@ -55,7 +56,7 @@ export function TodoPage() {
 }
 
 /** What the last swipe did, and how to take it back. */
-interface Did { id: string; side: Side; line: string; code: string }
+interface Did { id: string; side: Side | "added"; line: string; code: string }
 
 export function TodoView({ todos, projects, live, merges = 0 }: { todos: Todo[]; projects: ProjectSummary[]; live: boolean; /** Finished changes only the operator can merge. They can't be put off here. */ merges?: number }) {
   const { source, refresh } = useSourceWithRefresh();
@@ -92,12 +93,22 @@ export function TodoView({ todos, projects, live, merges = 0 }: { todos: Todo[];
     write(() => source.markStep(todo.target.id, { park: { wake: { kind: "date", on: dayIn(days, now).toISOString() } }, ...(todo.revision ? { expectedRevision: todo.revision } : {}) }), () => stays(todo.id));
   };
   const undo = (last: Did) => {
-    sorted.current = Math.max(0, sorted.current - 1);
+    if (last.side !== "added") sorted.current = Math.max(0, sorted.current - 1);
     setDid(null);
     if (last.side === "right") return setKept((was) => was.filter((id) => id !== last.id));
+    if (last.side === "added") {
+      setGone((was) => new Set([...was, last.id]));
+      return write(() => source.markStep(last.code, { letGo: {} }), () => stays(last.id));
+    }
     stays(last.id);
     write(() => source.markStep(last.code, { park: null }), () => setGone((was) => new Set([...was, last.id])));
   };
+  const add = <AddTodo projects={projects} live={live} onAdded={({ id, code, title }) => {
+    setError(null);
+    // Just written down, so there is nothing to sort: it stays for today.
+    setKept((was) => [...was, id]);
+    setDid({ id, side: "added", line: `“${title}” is on today's list.`, code });
+  }} />;
   const after = did && (
     <div className="panel next-left">
       <p className="row t-small" role="status">
@@ -117,6 +128,7 @@ export function TodoView({ todos, projects, live, merges = 0 }: { todos: Todo[];
         <Sort key={deck[0].id} todo={deck[0]} under={deck.length > 1} project={projectOf(deck[0].project)} live={live} arrive={sorted.current > 0} onSwipe={(side) => swipe(deck[0], side)} />
         {failed}
         {after}
+        {add}
       </>
     );
   }
@@ -128,6 +140,7 @@ export function TodoView({ todos, projects, live, merges = 0 }: { todos: Todo[];
       } : null} />
       {failed}
       {after}
+      {add}
     </>
   );
 }

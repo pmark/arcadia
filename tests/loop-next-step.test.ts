@@ -127,6 +127,23 @@ describe("the next best step", () => {
   });
 });
 
+it("keeps what the operator added themselves: in no order, never bare, once per press, and through an import", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "arcadia-own-"));
+  dirs.push(dir);
+  const { api } = nextStepState(dir);
+  const first = api.addOwnStep({ id: "aaaaaaaa1111", project: "bakery", title: "  Call the seed shop " });
+  expect(api.addOwnStep({ id: "aaaaaaaa1111", project: "bakery", title: "Call the seed shop" }).code).toBe(first.code);
+  api.addOwnStep({ id: "aaaaaaaa2222", project: "bakery", title: "Wash the van", minutes: 30 });
+  const own = () => api.board().steps.filter((step) => step.own).map(({ title, minutes }) => [title, minutes]);
+  expect(own()).toEqual([["Call the seed shop", undefined], ["Wash the van", 30]]);
+  const { order, behind, prepare } = sort([{ code: "A", group: "Your own list", step: { own: true, minutes: undefined } }, { code: "B", group: "Your own list", step: { own: true } }]);
+  expect([ids(order).sort(), behind, prepare]).toEqual([["A", "B"], [], []]);
+  api.importBoard({ title: "Focus", projects: [{ slug: "bakery", title: "Corner Bakery" }], steps: [{ code: "CB-9", project: "bakery", kind: "you", group: "New", title: "New step", instructions: [{ text: "Do it" }] }] });
+  expect(own()).toHaveLength(2);
+  expect(() => api.addOwnStep({ id: "aaaaaaaa3333", project: "nope", title: "X" })).toThrow("isn't on the Focus Board");
+  expect(() => api.addOwnStep({ id: "aaaaaaaa3333", project: "bakery", title: " " })).toThrow("Write what you want to do");
+});
+
 it("sorts real records into what can leave, what waits its turn, and the order", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "arcadia-next-"));
   dirs.push(dir);

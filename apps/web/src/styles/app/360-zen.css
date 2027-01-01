@@ -377,6 +377,16 @@
 .todo-back {
   margin-block-start: auto !important;
 }
+.todo-add {
+  gap: var(--space-gap-group);
+}
+.todo-field {
+  gap: var(--space-gap-related);
+}
+.todo-field > .field {
+  font: inherit;
+  inline-size: 100%;
+}
 .todo-sides {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

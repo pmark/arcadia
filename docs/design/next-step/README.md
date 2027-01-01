@@ -55,6 +55,12 @@ What is kept lasts until the day ends, on that device. Putting off is the back b
 
 A date on record always wins: the step returns at least a day ahead of it.
 
+### Adding something
+
+pmark, the same morning: "There also should be a process for adding more things to my list." **Add something to my list**, under both halves, opens three questions: what, which project and roughly how long. Arcadia remembers the last project on that device and never guesses one. It goes straight to today's list, and **Undo** lets it go.
+
+It is an ordinary step of the operator's on the Focus Board (`src/loop/ownStep.ts`), under "Your own list" and marked `own`. These steps hold nothing back from each other, are never sent to an agent to prepare, and an import keeps them.
+
 ## The order
 
 `src/loop/nextStep.ts` sorts the shared order (`GET /work-priority`, which carries the result as `next`). It is pure and is worked out on every read.

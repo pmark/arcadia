@@ -92,6 +92,8 @@ export interface BoardStep {
    * Moving it back restores that project's one turn; reopening it clears this, so finishing it again earns a new turn.
    */
   completedProject?: string;
+  /** The operator added it themselves on their to-do list (ownStep.ts): theirs, in no order, and an import keeps it. */
+  own?: true;
   /** Explicit time of a known consequence for delaying this step. */
   consequenceAt?: string;
   /** The consequenceAt the operator was pinged about (returns.ts), so each date pings once. */
@@ -535,8 +537,9 @@ export function mergeBoard(existing: BoardFile | null, incoming: BoardFile): { b
     return kept;
   });
   // A plan's operator step is written by the loop, not the board file: an import keeps it, ticks and all.
+  // So is what the operator added themselves, while its project is still on the board.
   for (const [key, step] of before) {
-    if (!step.planTask) continue;
+    if (!step.planTask && !(step.own && incoming.projects.some(({ slug }) => slug === step.project))) continue;
     steps.push(step);
     before.delete(key);
   }

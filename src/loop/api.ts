@@ -95,6 +95,7 @@ import {
   type RunningApp,
   boardFile
 } from "./board.js";
+import { ownStep, type OwnStepInput } from "./ownStep.js";
 import { activePlugins, addPlugin, listPlugins, pluginLines, pluginTask, removePlugin, turnOffPlugin, turnOnPlugin, type PluginHost } from "./plugins.js";
 import type { PluginChange, PluginStartRequest, PluginView } from "./pluginShape.js";
 import { keepMessages, nextCheckedAt } from "./instructions.js";
@@ -2585,6 +2586,20 @@ export class LoopApi {
       // An operator mark can bring the plan's next step onto the board.
       if (step.planTask) applyOperatorSteps(board, [...projects.values()].filter((project) => !excluded.has(project.slug))
         .map((project) => project.slug === step.project ? this.store.requireProject(project.slug) : project), now, reserved);
+      return { changed: true, result: step };
+    });
+  }
+
+  /** Puts one thing the operator wrote themselves on their list (ownStep.ts). The same press again returns the step it made. */
+  addOwnStep(input: OwnStepInput): BoardStep {
+    const step = ownStep(input);
+    const { damaged } = this.focusProjects();
+    return updateWorkBoard(this.store.stateDir, this.clock(), () => damaged, (board, excluded) => {
+      const made = board.steps.find(({ code }) => code === step.code);
+      if (made) return { changed: false, result: made };
+      if (excluded.has(step.project)) throw new Error(PROJECT_UNAVAILABLE);
+      if (!board.projects.some(({ slug }) => slug === step.project)) throw new Error("That project isn't on the Focus Board.");
+      board.steps.push(step);
       return { changed: true, result: step };
     });
   }

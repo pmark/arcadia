@@ -9,6 +9,7 @@ import { checkPlaceLinks } from "./places.ts";
 import type { AnswerMilestone, ReviewSuggestion, SaveVision } from "./vision.ts";
 import type { FocusRequest } from "./operator.ts";
 import { AGENT_SPLITS, DIGEST_MAX_MINUTES, DRAWN_MARK, INSTRUCTIONS_MAX, OperatorError, PLAN_DRAFT_LIMITS, PLAN_MOVES, PERSONA_IDS, PUSH_CHANNELS, SETTINGS_KEYS, TASK_WORKERS, type OperatorSource, type PersonaId, type PlanMove, type PortfolioSettingsPatch, type SettingsPatch, type StepPatch, type ParkWake } from "./operator.ts";
+import { MAX_OWN_TITLE } from "../../../../src/loop/ownStep.ts";
 import { PING_KINDS } from "../../../../src/loop/pingKinds.ts";
 import { MAX_PARK_WHY, wakeRefusal } from "../../../../src/loop/backBurner.ts";
 import { ASIDE_REASONS, asideScopeRefusal, type AsideReason, type AsideScope } from "../../../../src/loop/setAside.ts";
@@ -855,6 +856,18 @@ export const ROUTES = {
     const key = optStr(b, "requestKey", 64);
     return key === undefined ? s.launchStep(p(pr, "code"), optStr(b, "expectedRevision", 64)) : s.launchStep(p(pr, "code"), optStr(b, "expectedRevision", 64), key);
   } },
+  addOwnStep: {
+    method: "POST",
+    path: "/board/own",
+    call: (s, _pr, _q, b) => {
+      if (!s.addOwnStep) throw new OperatorError("unavailable", "This host can't add to your list; update Arcadia.");
+      const body = (b ?? {}) as Record<string, unknown>;
+      const [id, project, title] = [optStr(body, "id", 16), optStr(body, "project", 80), optStr(body, "title", MAX_OWN_TITLE)];
+      if (!id || !project || !title?.trim()) throw new OperatorError("invalid", "id, project and title are needed");
+      if (body.minutes !== undefined && typeof body.minutes !== "number") throw new OperatorError("invalid", "minutes must be a number");
+      return s.addOwnStep({ id, project, title: title.trim(), ...(body.minutes !== undefined ? { minutes: body.minutes } : {}) });
+    }
+  },
   setAsideSteps: {
     method: "POST",
     path: "/board/aside",

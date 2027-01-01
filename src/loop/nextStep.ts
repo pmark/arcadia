@@ -94,8 +94,8 @@ export interface NextSteps {
 
 type Step = BoardStep & { selectionRevision?: string };
 
-/** Hand-written groups are ordered lists. Deploys and plan steps only share a heading. */
-const ordered = (step: BoardStep): boolean => step.group !== DEPLOY_GROUP && step.group !== OPERATOR_GROUP && !step.planTask && !step.deploys?.length;
+/** Hand-written groups are ordered lists. Deploys, plan steps and the operator's own additions only share a heading. */
+const ordered = (step: BoardStep): boolean => step.group !== DEPLOY_GROUP && step.group !== OPERATOR_GROUP && !step.own && !step.planTask && !step.deploys?.length;
 const allTicked = (step: BoardStep): boolean => !!step.instructions?.length && step.instructions.every((_, index) => step.checked?.includes(index));
 
 /** Put off with no day to come back: the group goes on without it. */
@@ -113,6 +113,8 @@ const WRITTEN_OUT = 3;
 
 /** Nothing was prepared for the operator: no time or recommendation, its own or estimated, no links or words, and not written out or begun. */
 function unprepared(step: BoardStep): boolean {
+  // What the operator wrote themselves, they know how to do.
+  if (step.own) return false;
   if (step.checked?.length || (step.instructions?.length ?? 0) >= WRITTEN_OUT) return false;
   return step.kind === "you" && stepMinutes(step) === null && !step.estimate?.minutes && !step.estimate?.recommendation &&
     !hasRecommendation(step.instructions ?? []) && !(step.instructions ?? []).some((line) => line.command || line.link || line.message);
