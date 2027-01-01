@@ -38,6 +38,7 @@ import { jsonc, labSiteOn, writeDoc, type Doc } from "../labSite.ts";
 import { buildSitePieces, labWorker, parsePlayCounts, OUT } from "../labSitePublish.ts";
 import { fetchPublic, type FetchOptions } from "../publicFetch.ts";
 import { changePieces, hasPieceManifest, pieceDocument, pieceRevision, pieceView, readPieceCover, type PieceDraft } from "./projectPieces.ts";
+import { liveVersion, PRINTS_KEPT, type SitePrint } from "./siteVersions.ts";
 import { commitMarker, readMarkers, sendSite, siteAddress, versionMarker, type Wrangler } from "./site.ts";
 
 const fail = (message: string) => new OperatorError("conflict", message);
@@ -52,6 +53,8 @@ const LIVE_READ_OPEN_MS = 30_000;
 const OPEN_LOOK_MS = 10_000;
 /** Merges in a row ring once: the ping's link always opens the newest build. */
 const READY_PING_MS = 15 * 60_000;
+/** The newest merges built again, one a look, to name a live version that carries no mark. */
+const VERSIONS_BUILT = 15;
 /** Changes that never reach a visitor, whatever the site's Worker does. */
 const NOT_SERVED = [":(exclude,icase)*.md", ":(exclude).github"];
 const PIECE_WORKER = "arcadia-piece-worker.mjs";
@@ -173,7 +176,15 @@ interface BuildRecord {
 /** What is known about merged main, read on each look. */
 interface Head { sha: string; at: string; checkedAt: string }
 /** What the site's address itself served when last read: the version recorded here, or another way's. */
-interface LiveSeen { at: number; buildId: string; same: boolean; sha: string | null }
+interface LiveSeen {
+  at: number;
+  buildId: string;
+  same: boolean;
+  sha: string | null;
+  /** The front page of a version with no mark, which its files have to name; `told` once they were looked through. */
+  front?: string;
+  told?: boolean;
+}
 /** A build that failed by itself is tried once more before the operator hears of it: a network hiccup isn't theirs. */
 interface Failed { sha: string; wanted: string; why: string; again: boolean }
 
@@ -318,6 +329,9 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
   const looking = new Map<string, Promise<void>>();
   const lookedAt = new Map<string, number>();
   const pinged = new Map<string, number>();
+  /** Sites whose live version is being worked out from its files. */
+  const naming = new Set<string>();
+  const printed = new Map<string, Map<string, SitePrint>>();
   /** What the address answered once that differs from this host's publish: believed when the next read says it too. */
   const doubted = new Map<string, string>();
   let watching = false;
@@ -523,7 +537,7 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
     ]) : [null, null];
     const state = stateOf(slug, settings);
     return {
-      state, sha: head?.sha ?? null, at: head?.at ?? null, checkedAt: head?.checkedAt ?? null, liveSha: live?.sha ?? null, liveElsewhere: !!live?.elsewhere, liveBehind, previewBehind,
+      state, sha: head?.sha ?? null, at: head?.at ?? null, checkedAt: head?.checkedAt ?? null, liveSha: live?.sha ?? null, liveElsewhere: !!live?.elsewhere, ...(live?.elsewhere && !live.sha && naming.has(slug) ? { liveNaming: true } : {}), liveBehind, previewBehind,
       why: state === "failed" ? failures.get(slug)!.why : null, problem: headProblems.get(slug) ?? null
     };
   }
@@ -561,10 +575,13 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
       const same = marks.build === record.buildId;
       // Right after a publish a cache can still hand out the page before it: one odd answer isn't another publish.
       const odd = same ? null : `${record.buildId} ${marks.build} ${marks.commit}`;
-      const known = last?.buildId === record.buildId && !last.same && last.sha === marks.commit;
+      const unmarked = !same && !marks.commit ? sha256(answer.body) : undefined;
+      const known = last?.buildId === record.buildId && !last.same && (unmarked ? !!last.front : last.sha === marks.commit);
       if (odd && !known && doubted.get(slug) !== odd) return void doubted.set(slug, odd);
       doubted.delete(slug);
-      seen.set(slug, { at, buildId: record.buildId, same, sha: same ? record.sha : marks.commit });
+      // The same front page keeps its answer while its other files are looked through again.
+      if (unmarked) seen.set(slug, { at, buildId: record.buildId, same, sha: unmarked === last?.front ? last.sha : null, front: unmarked });
+      else seen.set(slug, { at, buildId: record.buildId, same, sha: same ? record.sha : marks.commit });
     } catch {
       // The address didn't answer: what was last known stands.
     }
@@ -622,6 +639,83 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
     });
   }
 
+  /** The prints kept for a site, by commit; made with other settings, they say nothing about today's build. */
+  const printsFile = (slug: string) => join(root, `${slug}.prints.json`);
+  const howBuilt = (settings: SiteSettings) => JSON.stringify([settings.build, settings.out]);
+  function printsOf(slug: string): Map<string, SitePrint> {
+    const how = howBuilt(siteSettingsFor(opts.stateDir, slug)!);
+    let prints = printed.get(slug);
+    if (!prints) {
+      try {
+        prints = new Map((JSON.parse(readText(printsFile(slug)) ?? "[]") as SitePrint[]).map((print) => [print.sha, print]));
+      } catch {
+        prints = new Map();
+      }
+      printed.set(slug, prints);
+    }
+    for (const [sha, print] of prints) if (print.how !== how) prints.delete(sha);
+    return prints;
+  }
+  function keepPrints(slug: string): void {
+    const prints = printsOf(slug);
+    for (const sha of [...prints.keys()].slice(0, -PRINTS_KEPT)) prints.delete(sha);
+    writeWhole(printsFile(slug), JSON.stringify([...prints.values()].filter((print) => print.files)));
+  }
+
+  /** Names a live version that carries no mark by its files, building the commits it may be, one on each look. True when its answer changed. */
+  async function recognize(slug: string, repo: string): Promise<boolean> {
+    const record = readSitePublish(opts.stateDir, slug);
+    const settings = siteSettingsFor(opts.stateDir, slug);
+    const head = heads.get(slug);
+    const answer = seen.get(slug);
+    if (!record || !settings || !head || !answer?.front || answer.told) return false;
+    const env = buildEnv(opts.env);
+    const merged = await exec("git", ["-C", repo, "rev-list", "--first-parent", `--max-count=${PRINTS_KEPT}`, head.sha, "--"], { cwd: repo, env, timeoutMs: 15_000 });
+    if (!merged.ok) return false;
+    const all = merged.out.split("\n").filter(Boolean);
+    const from = all.indexOf(record.sha);
+    const commits = from === -1 ? all : all.slice(0, from + 1);
+    const read = async (path: string): Promise<string | null> => {
+      const url = new URL(path, record.address);
+      url.searchParams.set("build", randomBytes(6).toString("hex"));
+      try {
+        return sha256((await fetchPublic(url.href, { timeoutMs: 15_000, ...opts.fetch, maxRedirects: 0, maxBytes: 30_000_000 })).body);
+      } catch (error) {
+        if (error instanceof Error && / answered 4(04|10)\.$/.test(error.message)) return null;
+        throw error;
+      }
+    };
+    const version = await liveVersion(commits, printsOf(slug), answer.front, read, VERSIONS_BUILT);
+    // Read again, or published, while the files were compared: the next look starts from that.
+    if (seen.get(slug) !== answer) return false;
+    if (version.settled) {
+      naming.delete(slug);
+      seen.set(slug, { ...answer, sha: version.sha, told: true });
+      return version.sha !== answer.sha;
+    }
+    naming.add(slug);
+    pending += 1;
+    try {
+      await inTurn("builds", async () => {
+        const dir = join(root, `${slug}.version`);
+        rmSync(dir, { recursive: true, force: true });
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        try {
+          await produce(slug, repo, settings, version.build, dir, null);
+        } catch (error) {
+          // Passed over until the app starts again.
+          printsOf(slug).set(version.build, { sha: version.build, how: howBuilt(settings), files: null });
+          log(`Building ${slug} at ${version.build.slice(0, 7)} to name its live version failed: ${error instanceof Error ? error.message : String(error)}`);
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      });
+    } finally {
+      pending -= 1;
+    }
+    return false;
+  }
+
   const look = (slug: string, fresh = false): Promise<void> => {
     const running = looking.get(slug);
     if (running) return running;
@@ -636,6 +730,7 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
       // One build by itself at a time on this host. A failed one is shown on the page, and is not news for a ping.
       if (stateOf(slug, settings) === "behind") await inTurn("builds", () => build(slug, true));
       await tell(slug);
+      if (await recognize(slug, found.repoPath)) await compareAgain(slug, found.repoPath);
     })().catch((error: unknown) => log(`Preparing ${slug}'s site preview failed: ${error instanceof Error ? error.message : String(error)}`))
       .finally(() => looking.delete(slug));
     looking.set(slug, next);
@@ -718,6 +813,48 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
     return { changes, quiet };
   }
 
+  /** Builds one merged commit in a clean folder: the site's files, before anything of Arcadia's is added. */
+  async function produce(slug: string, repo: string, settings: SiteSettings, sha: string, copy: string, draft: ReturnType<typeof draftFor>) {
+    // A clean copy: merged main's files only, nothing from the working folder, no history.
+    const env = buildEnv(opts.env);
+    const archived = await exec("/bin/sh", ["-c", 'git -C "$1" archive --format=tar "$2" | tar -x -f - -C "$3"', "sh", repo, sha, copy], { cwd: copy, env, timeoutMs: 300_000 });
+    if (!archived.ok) throw fail(`Couldn't make a clean copy of merged main: ${tail(archived.out)}`);
+    if (isLabFolder(copy)) throw fail("Open Your site in the Lab to publish its site.");
+    const ownConfig = OWN_CONFIGS.find((name) => existsSync(join(copy, name))) ?? null;
+    const base = hasPieceManifest(copy) ? pieceDocument(copy) : null;
+    if (draft && (!base || (draft.base !== pieceRevision(base) && pieceRevision(draft.doc) !== pieceRevision(base)))) {
+      throw fail("The draft's site settings differ from merged main. Open Your site to check them before you preview.");
+    }
+    const pieces = draft?.doc ?? base;
+    if (draft) writeDoc(copy, draft.doc);
+    if (pieces && (settings.out === "." || settings.out === "site" || settings.out.startsWith("site/"))) {
+      throw fail("Choose a separate output folder for the built pieces, such as public-site.");
+    }
+    if (pieces && ownConfig) checkPieceAssets(ownConfig, readFileSync(join(copy, ownConfig), "utf8"), settings.out);
+    const outDir = settings.out === "." ? copy : join(copy, settings.out);
+    if (settings.build) {
+      const built = await exec("/bin/sh", ["-c", settings.build], { cwd: copy, env, timeoutMs: BUILD_MINUTES * 60_000, group: true });
+      if (!built.ok) throw fail(`The site's build failed, so there is nothing to preview: ${tail(built.out) || "it gave no reason"}`);
+    } else if (pieces) {
+      if (existsSync(outDir)) throw fail("The built pieces need an output folder that isn't already in the repository.");
+      await buildSitePieces(copy, outDir, PIECE_TEMPLATE);
+    }
+    if (!existsSync(outDir) || !lstatSync(outDir).isDirectory() || !realpathSync(outDir).startsWith(realpathSync(copy))) throw fail(`The build left no ${settings.out} folder. Check the site's folder in its settings.`);
+    if (!existsSync(join(outDir, "index.html"))) throw fail(`${settings.out}/index.html isn't there, so the build isn't a site Publish can check.`);
+    const files = siteFiles(outDir, settings);
+    // An experiment never reaches customers by itself: while the project's Experiments are on, a build holding them isn't sent.
+    const trial = pieces || experimentsOnFor(opts.webState, slug) ? files.find((file) => file.startsWith("experiments/")) : undefined;
+    if (trial) throw fail(`The build has ${trial} in it, and experiments never go live by themselves. Change the build or the site's folder so it leaves experiments/ out.`);
+    // What this commit's own build looks like, to know it again at the address. A draft's pieces are this host's alone.
+    if (!draft) {
+      const prints = printsOf(slug);
+      prints.delete(sha);
+      prints.set(sha, { sha, how: howBuilt(settings), files: Object.fromEntries(files.map((file) => [file, sha256(readFileSync(join(outDir, file)))])) });
+      keepPrints(slug);
+    }
+    return { ownConfig, pieces, outDir, files };
+  }
+
   async function makePreview(slug: string, byItself: boolean): Promise<void> {
     const found = project(slug);
     projectRepo(slug);
@@ -738,37 +875,8 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
     // Everything past the fetch is in here, so whatever stops a build is kept as its reason.
     try {
       mkdirSync(copy, { recursive: true, mode: 0o700 });
-      // A clean copy: merged main's files only, nothing from the working folder, no history.
-      const env = buildEnv(opts.env);
-      const archived = await exec("/bin/sh", ["-c", 'git -C "$1" archive --format=tar "$2" | tar -x -f - -C "$3"', "sh", found.repoPath, sha, copy], { cwd: dir, env, timeoutMs: 300_000 });
-      if (!archived.ok) throw fail(`Couldn't make a clean copy of merged main: ${tail(archived.out)}`);
-      if (isLabFolder(copy)) throw fail("Open Your site in the Lab to publish its site.");
-      const ownConfig = OWN_CONFIGS.find((name) => existsSync(join(copy, name))) ?? null;
       const draft = draftFor(slug);
-      const base = hasPieceManifest(copy) ? pieceDocument(copy) : null;
-      if (draft && (!base || (draft.base !== pieceRevision(base) && pieceRevision(draft.doc) !== pieceRevision(base)))) {
-        throw fail("The draft's site settings differ from merged main. Open Your site to check them before you preview.");
-      }
-      const pieces = draft?.doc ?? base;
-      if (draft) writeDoc(copy, draft.doc);
-      if (pieces && (settings.out === "." || settings.out === "site" || settings.out.startsWith("site/"))) {
-        throw fail("Choose a separate output folder for the built pieces, such as public-site.");
-      }
-      if (pieces && ownConfig) checkPieceAssets(ownConfig, readFileSync(join(copy, ownConfig), "utf8"), settings.out);
-      const outDir = settings.out === "." ? copy : join(copy, settings.out);
-      if (settings.build) {
-        const built = await exec("/bin/sh", ["-c", settings.build], { cwd: copy, env, timeoutMs: BUILD_MINUTES * 60_000, group: true });
-        if (!built.ok) throw fail(`The site's build failed, so there is nothing to preview: ${tail(built.out) || "it gave no reason"}`);
-      } else if (pieces) {
-        if (existsSync(outDir)) throw fail("The built pieces need an output folder that isn't already in the repository.");
-        await buildSitePieces(copy, outDir, PIECE_TEMPLATE);
-      }
-      if (!existsSync(outDir) || !lstatSync(outDir).isDirectory() || !realpathSync(outDir).startsWith(realpathSync(copy))) throw fail(`The build left no ${settings.out} folder. Check the site's folder in its settings.`);
-      if (!existsSync(join(outDir, "index.html"))) throw fail(`${settings.out}/index.html isn't there, so the build isn't a site Publish can check.`);
-      const files = siteFiles(outDir, settings);
-      // An experiment never reaches customers by itself: while the project's Experiments are on, a build holding them isn't sent.
-      const trial = pieces || experimentsOnFor(opts.webState, slug) ? files.find((file) => file.startsWith("experiments/")) : undefined;
-      if (trial) throw fail(`The build has ${trial} in it, and experiments never go live by themselves. Change the build or the site's folder so it leaves experiments/ out.`);
+      const { ownConfig, pieces, outDir, files } = await produce(slug, found.repoPath, settings, sha, copy, draft);
       // Cloudflare's tag goes in before the files are fixed, so Publish sends exactly what Preview checked.
       const { tag, refused } = prepareCounting(outDir, files, choice, details, settings.address);
       const hashes = Object.fromEntries(files.map((file) => [file, sha256(readFileSync(join(outDir, file)))]));

@@ -197,7 +197,7 @@ function headline(view: ProjectSiteView, state: ProjectSiteState | "none"): stri
 function liveWords({ live, latest }: ProjectSiteView): string {
   if (!live) return "Nothing published from Operator yet";
   if (latest?.liveElsewhere) {
-    const how = latest.liveSha ? `${shortSha(latest.liveSha)}, published outside Operator` : "Published outside Operator, so which version it is can't be told";
+    const how = latest.liveSha ? `${shortSha(latest.liveSha)}, published outside Operator` : latest.liveNaming ? "Published outside Operator. Working out which version it is…" : "Published outside Operator, so which version it is can't be told";
     return latest.liveBehind === null ? how : `${latest.liveBehind ? `${changes(latest.liveBehind)} behind` : "Has every change"} (${how})`;
   }
   const since = `${shortSha(live.sha)}, since ${when(live.at)}`;

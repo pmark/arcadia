@@ -1001,6 +1001,31 @@ describe("the newest merge, built by itself", () => {
     expect(Date.now() - from).toBeLessThan(3000);
   });
 
+  it("names a version published another way by its files, even when its front page didn't change", async () => {
+    let at = Date.now();
+    const fake = cloud();
+    const { sites: made, repo } = await watched(project(), fake, { now: () => new Date(at) });
+    await publishNow(made);
+    const front = readFileSync(join(repo, "src/index.html"));
+    for (const color of ["red", "blue", "green"]) commit(repo, "src/site.css", `body{color:${color}}`, `Make it ${color}`);
+    const blue = git(repo, "rev-parse", "main~1");
+    const sends = fake.wrangler.mock.calls.length;
+    fake.network.get.mockImplementation(async (url) => ({
+      status: url.pathname === "/" || url.pathname === "/site.css" ? 200 : 404, type: "text/html", location: null, close: () => {},
+      body: (async function* () { yield url.pathname === "/" ? front : Buffer.from("body{color:blue}"); })()
+    }));
+    at += 10 * 60_000;
+    await made.look("rover");
+    await made.look("rover");
+    expect((await made.open("rover")).latest).toMatchObject({ liveElsewhere: true, liveSha: null, liveNaming: true });
+    for (let i = 0; i < 4; i++) await made.look("rover");
+    const view = await made.open("rover");
+    expect(view.latest).toMatchObject({ state: "ready", liveElsewhere: true, liveSha: blue, liveBehind: 1, previewBehind: 0 });
+    expect(view.latest!.liveNaming).toBeUndefined();
+    expect(view.preview!.changes.commits).toHaveLength(1);
+    expect(fake.wrangler.mock.calls.length).toBe(sends);
+  });
+
   it("doesn't take one old page from a cache for another publish", async () => {
     let at = Date.now();
     const fake = cloud();
