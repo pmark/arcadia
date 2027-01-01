@@ -23,7 +23,11 @@ function useFronts() {
   const fronts = ready ? withSites(withStopped(ranked, portfolio.data!, priority.data?.statuses ?? []), sites) : ranked;
   // A record behind the order, or the finished changes, couldn't be read: not knowing is never drawn as calm.
   const unchecked = !!priority.data?.unread || flowAnswer === "failed" || sitesAnswer === "failed";
-  return { portfolio, cards, priority, flow, flowAnswer, sitesAnswer, act, ready, fronts, held, unchecked };
+  /** Every read behind the count has been answered or has failed: until then, zero means nothing. */
+  const known = ready && flowAnswer !== "reading" && sitesAnswer !== "reading";
+  /** Something behind the count couldn't be read, so there may be more. */
+  const unsure = unchecked || priority.state === "error" || cards.state === "error" || !!portfolio.data?.projects.some((project) => project.unavailable);
+  return { portfolio, cards, priority, flow, flowAnswer, sitesAnswer, act, ready, known, unsure, fronts, held, unchecked };
 }
 
 export function useOneFacts() {
@@ -37,9 +41,9 @@ export function useOneFacts() {
   return { ...facts, overHttp, connected, live };
 }
 
-/** The one count, for a screen that only shows the number; null until it is known. */
+/** The one count, for a screen that only shows the number. Null when it can't say: nothing read yet, or a zero it isn't sure of. */
 export function useNeedCount(): number | null {
-  const { ready, fronts } = useFronts();
+  const { ready, known, unsure, fronts } = useFronts();
   const [later, setLater] = useState(() => loadLater().later);
   useEffect(() => {
     const again = () => setLater(loadLater().later);
@@ -47,7 +51,8 @@ export function useNeedCount(): number | null {
     laterWatchers.add(again);
     return () => void laterWatchers.delete(again);
   }, []);
-  return ready ? needCount(fronts, later) : null;
+  const count = ready ? needCount(fronts, later) : 0;
+  return count > 0 || (known && !unsure) ? count : null;
 }
 
 const LATER_KEY = "arcadia.one.later";

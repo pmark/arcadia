@@ -108,10 +108,8 @@ export function usePrFlow(pollMs = 30_000): { view: PrFlowView; read: PrFlowRead
         .then((v) => {
           // An answer from before a merge was pressed is older than what the press brought back.
           if (!live || asked !== turn) return;
-          off = !v.on;
-          last = v;
-          setView(v);
-          setAnswered("ready");
+          // Every screen here shows the same answer: the header's number and the page's are one.
+          hearAll(v);
         })
         .catch(() => {
           if (live && asked === turn) setAnswered("failed");
@@ -120,6 +118,7 @@ export function usePrFlow(pollMs = 30_000): { view: PrFlowView; read: PrFlowRead
     read();
     const hear = (v: PrFlowView) => {
       turn += 1;
+      off = !v.on;
       setView(v);
       setAnswered("ready");
     };

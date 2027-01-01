@@ -18,7 +18,7 @@ import type { ProjectSummary } from "../contract/operator.ts";
 import { withNames } from "../contract/personaNames.ts";
 import { agoWords, everythingWords, lately, moving, type Lately } from "../design/everything.ts";
 import { withoutCode } from "../design/titles.ts";
-import { frontProject, frontTitle, needCount, type Front } from "./one.ts";
+import { frontProject, frontTitle, needCount, restWords, type Front } from "./one.ts";
 import { useLater, useOneFacts } from "./oneFacts.ts";
 
 /** Rows shown before the rest fold away. */
@@ -26,20 +26,21 @@ const FIRST = 6;
 /** What belongs to no one project. */
 const NONE = "";
 
+const cardHref = (id: string) => href({ name: "board", step: null, focus: { kind: "card", id } });
+
 /** Where one tap on a request goes: the place it is answered. */
 export function frontHref(front: Front): string {
   if (front.kind === "merge") return "#/merge";
   if (front.kind === "site") return siteHref(front.site.project);
   if (front.kind === "work") return priorityHref(front.work);
-  const id = front.kind === "cause" ? front.cause.members[0].card.id : front.card.id;
-  return href({ name: "board", step: null, focus: { kind: "card", id } });
+  return cardHref(front.kind === "cause" ? front.cause.members[0].card.id : front.card.id);
 }
 
 export function EverythingPage() {
   const facts = useOneFacts();
   const [later] = useLater(facts);
   const releases = useRead("releases", (s) => s.releases?.() ?? Promise.resolve(null));
-  const { portfolio, cards, fronts, ready, unchecked } = facts;
+  const { portfolio, cards, fronts, held, ready, known, unsure } = facts;
   const now = Date.now();
   const projects = portfolio.data?.projects ?? [];
   const projectOf = (slug: string): ProjectSummary | null => projects.find((project) => project.slug === slug) ?? null;
@@ -56,14 +57,20 @@ export function EverythingPage() {
     <section className="zen next-step everything" aria-labelledby="everything">
       <header className="panel stack todo-head">
         <h1 id="everything" className="t-display zen-sentence">Everything</h1>
-        <p className="zen-line">{everythingWords(needs, at.length)}</p>
-        {unchecked && <p className="t-small">Arcadia couldn't check everything, so there may be more than this.</p>}
+        <p className="zen-line" aria-busy={!known || undefined}>{everythingWords(needs, at.length, known ? restWords(portfolio.data!, put.length, held.length, unsure) : "Checking what needs you.")}</p>
+        {unsure && needs > 0 && <p className="t-small">Arcadia couldn't check everything, so there may be more than this.</p>}
       </header>
       <Stale read={portfolio} />
-      {fronts.length > 0 && (
+      <Stale read={cards} />
+      {fronts.length + held.length > 0 && (
         <Part id="everything-needs" title="Needs you">
           <Requests fronts={asks} projectOf={projectOf} />
           {put.length > 0 && <TapFold title={`You put off ${put.length}`}><Requests fronts={put} projectOf={projectOf} /></TapFold>}
+          {held.length > 0 && (
+            <TapFold title={`${held.length} ${held.length === 1 ? "waits" : "wait"} for something else first`}>
+              <ProjectGroups items={held} projectOf={projectOf} keyOf={({ id }) => id}>{(card) => <TapRow to={cardHref(card.id)}>{withNames(withoutCode(card.title))}</TapRow>}</ProjectGroups>
+            </TapFold>
+          )}
         </Part>
       )}
       {at.length > 0 && (

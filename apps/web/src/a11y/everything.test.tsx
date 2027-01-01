@@ -6,7 +6,10 @@ import { createRoot, type Root } from "react-dom/client";
 import "./dom.ts";
 import { App } from "../App.tsx";
 import { SourceProvider } from "../client/data.tsx";
-import type { OperatorSource } from "../contract/operator.ts";
+import type { OperatorSource, RankedWork, WorkPriority } from "../contract/operator.ts";
+import { forgetPrFlow, previewPrFlow } from "../client/prFlow.ts";
+import { PR_FLOW_OFF, type PrFlowView } from "../contract/prFlow.ts";
+import { createFixturePrFlow } from "../fixtures/prFlow.ts";
 import { lately, everythingWords } from "../design/everything.ts";
 import { adoptOneScreenLink } from "../client/oneScreen.ts";
 import { createFixtureSource } from "../fixtures/source.ts";
@@ -23,8 +26,14 @@ async function draw(hash: string, source: OperatorSource = createFixtureSource({
   await act(async () => root!.render(<SourceProvider source={source} pollMs={0}><App labs={false} /></SourceProvider>));
   for (let i = 0; i < 4; i += 1) await settle();
 }
-beforeEach(() => localStorage.clear());
+beforeEach(() => { localStorage.clear(); flowIs(createFixturePrFlow().view); });
 afterEach(async () => { await act(async () => root?.unmount()); root = null; document.body.replaceChildren(); localStorage.clear(); });
+
+/** The finished changes, as the next reads will have them. */
+const flowIs = (view: () => Promise<PrFlowView>) => { forgetPrFlow(); previewPrFlow({ ...createFixturePrFlow(), view }); };
+/** The host's own order, with these in it; the other open requests are held back. */
+const ordered = (ranked: Partial<RankedWork>[]): WorkPriority => ({ revision: "r", ranked: ranked as RankedWork[], rotationAvailable: false, statuses: [] });
+const row = () => document.querySelector(".needs-row")?.textContent;
 
 const number = (words: string | null | undefined) => Number(/(\d+) things? needs? you/.exec(words ?? "")?.[1] ?? 0);
 const line = () => document.querySelector(".everything .zen-line")?.textContent;
@@ -73,6 +82,55 @@ it("lists a week's releases and finished tasks, newest first, and words each cou
   const task = (id: string, outcome: string, endedAt: string) => ({ id, title: id, persona: "ellis", outcome, startedAt: endedAt, endedAt, summary: null, links: [], session: false });
   const projects = [{ slug: "b", recentTasks: [task("t1", "done", "2027-01-01T11:00:00Z"), task("t2", "failed", "2027-01-01T11:30:00Z")] }] as unknown as Parameters<typeof lately>[0];
   expect(lately(projects, view, now).map(({ title }) => title)).toEqual(["t1", "A, new version"]);
-  expect(everythingWords(1, 0)).toBe("1 thing needs you. Nothing is moving right now.");
-  expect(everythingWords(0, 2)).toBe("Nothing needs you. 2 tasks are moving.");
+  expect(everythingWords(1, 0, "Nothing needs you.")).toBe("1 thing needs you. Nothing is moving right now.");
+  expect(everythingWords(0, 2, "Nothing needs you yet.")).toBe("Nothing needs you yet. 2 tasks are moving.");
+});
+
+it("never says nothing needs the operator while it can't know, on Everything or on Projects", async () => {
+  const base = createFixtureSource({ latencyMs: 0 });
+  const quiet = { ...base, cards: async () => [] };
+  flowIs(async () => PR_FLOW_OFF);
+  await draw("#/everything", quiet);
+  expect(line()).toMatch(/^Nothing needs you\. /);
+
+  // The host's order can't be read: a step of theirs may be in it.
+  const broken = { ...quiet, workPriority: () => Promise.reject(new Error("503")) };
+  await draw("#/everything", broken);
+  expect(line()).toMatch(/^Arcadia couldn't check everything\. /);
+  await draw("#/projects", broken);
+  expect(document.querySelector("main")?.textContent).not.toContain("Nothing needs you");
+
+  // A project can't be read.
+  const portfolio = await base.portfolio();
+  await draw("#/everything", { ...quiet, portfolio: async () => ({ ...portfolio, projects: portfolio.projects.map((project, i) => (i ? project : { ...project, unavailable: "moved" })) }) });
+  expect(line()).toMatch(/^One project can't be read right now\. /);
+
+  // The finished changes haven't been read yet.
+  flowIs(() => new Promise(() => {}));
+  await draw("#/everything", quiet);
+  expect(line()).toMatch(/^Checking what needs you\. /);
+});
+
+it("says what the host holds back or the operator put off is waiting, and lists it", async () => {
+  flowIs(async () => PR_FLOW_OFF);
+  const source = { ...createFixtureSource({ latencyMs: 0 }), workPriority: async () => ordered([]) };
+  await draw("#/everything", source);
+  expect(line()).toMatch(/^Nothing needs you yet\. /);
+  expect(document.querySelector("[aria-labelledby=everything-needs]")?.textContent).toMatch(/\d+ wait for something else first/);
+  await draw("#/projects", source);
+  expect(row()).toMatch(/Nothing needs you yet\. \d+ are waiting or put off\.$/);
+  expect(document.querySelector(".nav-badge")).toBeNull();
+});
+
+it("keeps the header's number and the page's the same when finished changes arrive", async () => {
+  let waiting = 2;
+  const shown = await createFixturePrFlow().view();
+  flowIs(async () => ({ ...shown, waiting }));
+  await draw("#/projects");
+  const before = badge();
+  waiting = 5;
+  await act(async () => { window.location.hash = "#/everything"; });
+  await settle(); await settle();
+  expect(number(line())).toBe(before + 3);
+  expect(badge()).toBe(before + 3);
 });

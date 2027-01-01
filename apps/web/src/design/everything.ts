@@ -5,8 +5,9 @@ import { elapsedWords, glanceSpan } from "./activity.ts";
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-export function everythingWords(needs: number, moving: number): string {
-  return `${needs ? `${count(needs, "thing needs", "things need")} you.` : "Nothing needs you."} ${moving ? `${count(moving, "task is", "tasks are")} moving.` : "Nothing is moving right now."}`;
+/** `rest` is what is said when the count is zero: never calm about what couldn't be read. */
+export function everythingWords(needs: number, moving: number, rest: string): string {
+  return `${needs ? `${count(needs, "thing needs", "things need")} you.` : rest} ${moving ? `${count(moving, "task is", "tasks are")} moving.` : "Nothing is moving right now."}`;
 }
 
 /** "just now", "3 h ago". */
