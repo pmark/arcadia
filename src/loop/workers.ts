@@ -32,6 +32,7 @@ import { cleanAllowTools } from "./harness/policy.js";
 import type { HarnessAdapter } from "./harness/types.js";
 import type { AgentRouter } from "./agents.js";
 import { CLAUDE_FIXED_SHELL_DIRECTORY, notesDirOf } from "./notes.js";
+import { launchFallback, type BriefFallback } from "./briefScope.js";
 import { activePlugins, connectionsFor, type PluginHost, WORKER_RUN_ENV } from "./plugins.js";
 import { asksDirOf, readAsks, workerAutoMode } from "./permit.js";
 import { processAlive } from "./store.js";
@@ -246,7 +247,13 @@ export class CliWorkerLauncher implements WorkerLauncher {
       const earlier = request.prior ? priorWork(request.project.repoPath, `loop/${request.task.id}-${request.prior.attemptId}`, base.commit) : null;
       const result = spawnSync("git", ["-C", request.project.repoPath, "worktree", "add", "--no-track", "-b", branch, cwd, earlier?.branch ?? base.commit], { encoding: "utf8", timeout: GIT_TIMEOUT_MS });
       if (result.status !== 0) throw new Error(`git worktree add failed: ${(result.stderr || result.stdout).trim()}`);
+      // The task-scoped brief goes out only as it was written: checked at the revision this worker starts on, else the current brief.
+      const fellBack = launchFallback(request, harness.id, !!this.options.command, cwd);
+      if (fellBack) useFallback(dir, request, fellBack);
       if (earlier) appendFileSync(path.join(dir, "brief.md"), `\n\n${continuationNote(earlier, request.prior?.links ?? [], base)}\n`, "utf8");
+    } else {
+      const fellBack = launchFallback(request, harness.id, !!this.options.command, cwd);
+      if (fellBack) useFallback(dir, request, fellBack);
     }
 
     // With pictures on, the worker gets a folder of its own to save them in (artifacts.ts), made before the harness sandboxes it.
@@ -576,6 +583,12 @@ function neverStarted(dir: string): boolean {
   } catch {
     return true;
   }
+}
+
+/** Sends the current brief instead, and says so in the startup record. */
+function useFallback(dir: string, request: WorkerStartRequest, reason: BriefFallback): void {
+  writeFileSync(path.join(dir, "brief.md"), request.fallback!.brief, "utf8");
+  if (request.startup) request.startup = { ...request.startup, briefVariant: "current", briefFallback: reason };
 }
 
 /** Adds the startup record to a run's meta.json; a failure to write it never stops the worker. */

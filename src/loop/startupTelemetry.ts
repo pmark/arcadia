@@ -36,8 +36,10 @@ export interface DispatchStamp {
   persona: string;
   /** A short digest of the operator's request words, so workers from one request group together; never the words. */
   request: string | null;
-  /** Which brief the worker was given; "current" until a lean brief exists. */
+  /** Which brief the worker was given: the current one, or the task-scoped one (briefScope.ts). */
   briefVariant: "current" | "lean";
+  /** Why a worker got the current brief when selection ran (briefScope.ts BriefFallback); absent on a resume or an older record. */
+  briefFallback?: string;
 }
 
 /** What the launcher records in the run's meta.json under `startup`. */
@@ -88,10 +90,10 @@ export function queuedSince(project: Pick<LoopProject, "tasks">, task: LoopTask)
 }
 
 /** The dispatcher's stamp: call `begin` before selecting context, then `end` once the brief is written. */
-export function beginDispatch(now: () => Date = () => new Date()): { end(project: Pick<LoopProject, "tasks"> | null, task: LoopTask, launchedBy: LaunchOrigin): DispatchStamp } {
+export function beginDispatch(now: () => Date = () => new Date()): { end(project: Pick<LoopProject, "tasks"> | null, task: LoopTask, launchedBy: LaunchOrigin, brief?: { variant: "current" | "lean"; reason?: string }): DispatchStamp } {
   const started = now();
   return {
-    end(project, task, launchedBy) {
+    end(project, task, launchedBy, brief) {
       return {
         dispatchedAt: started.toISOString(),
         contextMs: Math.max(0, now().getTime() - started.getTime()),
@@ -99,7 +101,8 @@ export function beginDispatch(now: () => Date = () => new Date()): { end(project
         launchedBy,
         persona: task.persona,
         request: task.ask?.trim() ? digest(task.ask.trim()) : null,
-        briefVariant: "current"
+        briefVariant: brief?.variant ?? "current",
+        ...(brief?.reason ? { briefFallback: brief.reason } : {})
       };
     }
   };
