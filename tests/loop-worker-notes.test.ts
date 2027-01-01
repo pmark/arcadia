@@ -185,6 +185,7 @@ describe("telling a running worker", () => {
     expect(filed.map((m) => m.id)).toEqual(["ask", "reply"]);
     await moveRouted(source, "ppn", messages, messages.find((m) => m.id === said.id)!, target.key);
     if (read) {
+      expect(waitingNotes(dir)).toHaveLength(1);
       expect(JSON.stringify(runHook(dir, "PostToolUse"))).toContain(`disregard this earlier instruction`);
       expect(runHook(dir, "PostToolUse")).toBeNull();
     } else expect(runHook(dir, "PostToolUse")).toBeNull();

@@ -168,6 +168,8 @@ export interface CoordinatorChat {
   report(slug: string, report: CoordinatorReport): Promise<"reported" | "fallback" | "busy">;
   /** Turns running now, one per Project at most; a restart waits for them (selfRestart.ts). */
   turns?(): number;
+  /** Message moves wait until a turn has recorded any instructions it sent. */
+  answering?(slug: string): boolean;
   /**
    * One operator turn from outside the app (the messaging front door,
    * messaging.ts): the same turn stream() runs, written to the conversation
@@ -550,6 +552,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
   const chat: CoordinatorChat = {
     status: () => ({ live: true, persona, ...(opts.actions ? { actions: true } : {}) }),
     turns: () => busy.size,
+    answering: (slug) => busy.has(slug),
 
     async stream(slug, input, req, res) {
       const { text, about, pictures: keys = [] } = typeof input === "string" ? ({ text: input } as TurnInput) : input;

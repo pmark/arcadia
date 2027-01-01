@@ -68,8 +68,9 @@ export interface ThreadRouter {
 const NEW_THREAD = /\b(?:new|separate|another|its own) (?:thread|topic)\b/i;
 const PR_NUMBER = /\b(?:PR|pull request)\s*#?\s*(\d{1,6})\b/gi;
 /** Words that point back at something just said ("make it bigger", "that too"). */
-const POINTS_BACK = /^(?:(?:please|(?:can|could|would) you|go ahead and)\s+)*(?:\S+\s+){0,2}(?:it|its|this|that|these|those|them)\b|^(?:simpler|bigger|smaller|larger|less|more|one more)\b/i;
-const CONSEQUENTIAL = /(?:^|[.;]\s*|\band\s+)(?:(?:please|(?:can|could|would) you|go ahead and)\s+)*(?:delete|erase|purge|wipe|drop|destroy|remove|publish|deploy|submit|merge|send|charge|pay|spend|buy|transfer|overwrite|revoke|reset|get rid of|make (?:it|this|that) public)\b/i;
+const REQUEST_MODIFIERS = /^(?:(?:please|just|also|(?:can|could|would) you|go ahead and)\s+)*/i;
+const POINTS_BACK = /^(?:get rid of\s+|(?:\S+\s+){0,2})(?:it|its|this|that|these|those|them)\b|^(?:simpler|bigger|smaller|larger|less|more|one more)\b/i;
+const CONSEQUENTIAL = /^(?:delete|erase|purge|wipe|drop|destroy|remove|publish|deploy|submit|merge|send|charge|pay|spend|buy|transfer|overwrite|revoke|reset|get rid of|make (?:it|this|that) public)\b/i;
 
 const norm = (text: string) => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
 const wordsOf = (m: ConversationMessage) => m.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join(" ").replace(/\s+/g, " ").trim();
@@ -111,16 +112,17 @@ export function readThreadPlainly(text: string, ctx: RouteContext): RoutedMessag
   const said = norm(text);
   const titled = ctx.threads.filter((t) => t.key !== GENERAL_KEY && norm(t.title).trim().length >= 8 && said.includes(norm(t.title)));
   if (titled.length === 1) return sure(titled[0].about);
-  if (titled.length > 1 && POINTS_BACK.test(text)) return clarify(titled.slice(0, ROUTE_CHOICES), "Which thread do you mean?");
+  const pointsBack = POINTS_BACK.test(text.trim().replace(REQUEST_MODIFIERS, ""));
+  if (titled.length > 1 && pointsBack) return clarify(titled.slice(0, ROUTE_CHOICES), "Which thread do you mean?");
 
   // Background worker notices and card events never take over the exchange.
-  const last = ctx.messages.filter((m) => m.from.kind === "operator" || (m.from.kind === "persona" && m.from.persona === "rowan")).at(-1);
+  const last = ctx.messages.filter((m) => m.from.kind === "operator" || (m.from.kind === "persona" && m.from.persona === "rowan" && wordsOf(m))).at(-1);
   const about = last ? parseThreadKey(last.thread?.key ?? (last.about ? threadKey(last.about) : GENERAL_KEY)) : null;
-  if (POINTS_BACK.test(text)) {
+  if (pointsBack) {
     const tasks = last?.parts.flatMap((p) => p.kind === "started" ? p.tasks : []) ?? [];
     const choices = ctx.tasks.filter((t) => tasks.includes(t.id)).map((t) => ({ key: threadKey({ kind: "task", id: t.id }), title: t.title }));
     if (choices.length > 1) return clarify(choices.slice(0, ROUTE_CHOICES), "Which thread do you mean?");
-    if (CONSEQUENTIAL.test(text)) {
+    if (text.split(/[.;]|\band\s+/i).some((clause) => CONSEQUENTIAL.test(clause.trim().replace(REQUEST_MODIFIERS, "")))) {
       const choices = choicesFor([about ? threadKey(about) : null], routeCandidates(ctx));
       return clarify(choices, "Which thread should this affect?", about ?? undefined);
     }

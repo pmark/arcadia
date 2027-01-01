@@ -251,6 +251,15 @@ describe("8. follow-ups use the latest exchange", () => {
     expect(readThreadPlainly("what's on the roadmap", c)).toBeNull();
   });
 
+  it("ignores a background card attributed to the coordinator", () => {
+    const card: ConversationMessage = {
+      ...msg("card-event", "2026-12-13T10:29:59Z", { kind: "persona", persona: "rowan" }, "", { kind: "card", id: "unrelated" }),
+      parts: [{ kind: "card", cardId: "unrelated" }]
+    };
+    const c = ctx({ messages: [...backButton, card], tasks: [backTask] });
+    expect(readThreadPlainly("make that simpler", c)).toMatchObject({ about: { kind: "task", id: BACK_TASK }, route: { sure: true }, relay: { taskId: BACK_TASK } });
+  });
+
   it("isn't sure which task 'make it bigger' means when one turn started several", () => {
     const at = Date.parse("2026-12-13T10:27:00.000Z");
     const twin = { ...backTask, id: "task_twin", title: "Fix the copy" };
@@ -261,6 +270,8 @@ describe("8. follow-ups use the latest exchange", () => {
 
   it.each([
     ["delete that", false, "Which thread should this affect?"],
+    ["please just delete that", false, "Which thread should this affect?"],
+    ["could you also delete that", false, "Which thread should this affect?"],
     ["make that simpler", true, "Which thread do you mean?"]
   ])("asks once and runs no coordinator tools for %s when clarification is needed", async (text, fanOut, question) => {
     let append: (m: ConversationMessage) => void = () => {};

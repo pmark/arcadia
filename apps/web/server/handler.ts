@@ -537,6 +537,9 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
       const hit = matchRoute(req.method ?? "GET", path);
       if (!hit) return send(res, 404, { error: "not_found", message: `No route for ${req.method} ${path}` });
       const body = req.method === "POST" || req.method === "DELETE" ? await readJson(req) : undefined;
+      if (hit.name === "addThread" && typeof (body as { messageId?: unknown } | null)?.messageId === "string" && opts.coordinator?.answering?.(hit.params.slug)) {
+        throw new OperatorError("conflict", "Wait for the coordinator’s reply, then move the message.");
+      }
       const result = await ROUTES[hit.name].call(source, hit.params, url.searchParams, body);
       send(res, 200, result);
     } catch (error) {
