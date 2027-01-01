@@ -29,6 +29,7 @@ import { MERGE_HASH, MergeDock } from "../components/MergeDock.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { priorityHref } from "../components/WorkPriority.tsx";
+import { siteHref } from "../client/siteWaiting.ts";
 import type { Cause } from "../design/causes.ts";
 import { keepDraft, keptDraft } from "../client/keptWords.ts";
 import { threadKey } from "../contract/threads.ts";
@@ -44,6 +45,7 @@ import {
   plainTitle,
   requestKeys,
   restWords,
+  SITE_WORDS,
   urgentWords,
   WAITING_BELOW,
   WAITING_BELOW_LINE,
@@ -195,7 +197,7 @@ function startingSubject(): Subject | null {
 /** `start` is what the rover world was asked to open; `onWorld` goes back to it (views/World.tsx). */
 export function One({ start = null, onWorld, recap }: { start?: string | null; onWorld?: () => void; recap?: React.ReactNode } = {}) {
   const facts = useOneFacts();
-  const { portfolio, cards, priority, flowAnswer, overHttp, connected, live, ready, unchecked, fronts: rankedFronts, held: rankedHeld } = facts;
+  const { portfolio, cards, priority, flowAnswer, sitesAnswer, overHttp, connected, live, ready, unchecked, fronts: rankedFronts, held: rankedHeld } = facts;
   const board = useRead("board", (s) => s.board());
   const [showing, setShowing] = useState<string | null>(start);
   const [openedStep, setOpenedStep] = useState<string | null>(null);
@@ -272,8 +274,10 @@ export function One({ start = null, onWorld, recap }: { start?: string | null; o
   // also through a failed read, rather than giving way to another request it would then stay on.
   const waitsForFlow = start === "merge" && showing === start && flowAnswer !== "ready" && !fronts.some(({ key }) => key === start);
   // A step or other work comes from the priority read, and waits for that one in the same way.
-  const waitsForWork = start !== null && start !== "merge" && !/^(card|cause):/.test(start) && showing === start && priority.state !== "ready" && !fronts.some(({ key }) => key === start);
-  const settled = ready && !waitsForFlow && !waitsForWork;
+  const waitsForWork = start !== null && start !== "merge" && !/^(card|cause|site):/.test(start) && showing === start && priority.state !== "ready" && !fronts.some(({ key }) => key === start);
+  // So does a site's new version.
+  const waitsForSite = !!start?.startsWith("site:") && showing === start && sitesAnswer === "reading";
+  const settled = ready && !waitsForFlow && !waitsForWork && !waitsForSite;
   const front = settled ? pickFront(fronts, showing, later) : null;
   const frontKey = front?.key ?? null;
   // Whatever is in front stays there while it still needs the operator, even when something more pressing arrives.
@@ -421,7 +425,7 @@ function InFront({ front, projects, projectOf, onOpenStep, onLater, onRefused }:
   }
   if (front.kind === "cause") return <OneCause key={front.key} cause={front.cause} projects={projects} projectOf={projectOf} onLater={onLater} />;
   const project = projectOf(frontProject(front));
-  const { title, exact } = inPlainWords(frontTitle(front), projects, front.kind === "work" ? "There's work ready to review." : "Something needs setting up.");
+  const { title, exact } = inPlainWords(frontTitle(front), projects, front.kind === "work" ? "There's work ready to review." : front.kind === "site" ? SITE_WORDS : "Something needs setting up.");
   // A step or task in front can be protected; a request or a merge is answered, not focused on.
   const target = front.kind === "work" ? front.work.target : null;
   const protectable = front.kind === "work" && target && target.kind !== "card" ? { kind: target.kind, id: target.id, project: front.work.project } : null;
@@ -433,7 +437,7 @@ function InFront({ front, projects, projectOf, onOpenStep, onLater, onRefused }:
           {title}
         </h1>
         <div className="stack zen-choices">
-          {onOpenStep ? <button type="button" className="btn btn-primary btn-large" onClick={onOpenStep}>Open it</button> : <a className="btn btn-primary btn-large" href={front.kind === "work" ? priorityHref(front.work) : front.kind === "fix" ? cardHref(front.card.id) : "#/merge"}>
+          {onOpenStep ? <button type="button" className="btn btn-primary btn-large" onClick={onOpenStep}>Open it</button> : <a className="btn btn-primary btn-large" href={front.kind === "work" ? priorityHref(front.work) : front.kind === "fix" ? cardHref(front.card.id) : front.kind === "site" ? siteHref(front.site.project) : "#/merge"}>
             {front.kind === "work" ? "Open it" : front.kind === "fix" ? "Fix it" : "Look at it"}
           </a>}
         </div>

@@ -38,6 +38,11 @@ up when you need it.
   current topics, such as a waiting question, a step to review, or pull
   requests ready for your merge. Choose a topic to start with its context,
   open the item to act on it, or speak or type about something else.
+- **Publishing a project's site.** Set the site up once in the project's
+  **Site** view. After that, each merge builds a fresh preview by itself, and
+  Zen shows a card when it is ready. Press **Look at it**, then **Publish**.
+  The card says how many changes the live site is behind. Nothing is published
+  without your press. See [a project's site](docs/loop.md#a-projects-site-preview-and-publish).
 - **Keeping a diary of your Operator visits.** From the rover home, open
   **Something else → Operator diary**. Elsewhere, look in **More** or the
   desktop header. Write what you came to do in your own words. Add an outcome

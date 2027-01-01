@@ -8,13 +8,15 @@ import { useBump, useOverHttp, useRead } from "../client/data.tsx";
 import { useHomeReadRetry, useHomeReadsLive, useHostReachable } from "../client/network.ts";
 import { usePrFlow } from "../client/prFlow.ts";
 import { useWorkPriority } from "../components/WorkPriority.tsx";
-import { frontsOf, withStopped } from "./one.ts";
+import { useSitesWaiting } from "../client/siteWaiting.ts";
+import { frontsOf, withSites, withStopped } from "./one.ts";
 
 export function useOneFacts() {
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   const priority = useWorkPriority();
   const { view: flow, read: flowAnswer, act } = usePrFlow();
+  const { sites, read: sitesAnswer } = useSitesWaiting();
   const overHttp = useOverHttp();
   const connected = useHostReachable();
   const fresh = useHomeReadsLive();
@@ -22,10 +24,10 @@ export function useOneFacts() {
   const live = !overHttp || (fresh && portfolio.state === "ready" && cards.state === "ready" && priority.state === "ready");
   const ready = !!portfolio.data && !!cards.data && priority.state !== "reading";
   const { fronts: ranked, held } = ready ? frontsOf(cards.data!, priority.data ?? null, flow) : { fronts: [], held: [] };
-  const fronts = ready ? withStopped(ranked, portfolio.data!, priority.data?.statuses ?? []) : ranked;
+  const fronts = ready ? withSites(withStopped(ranked, portfolio.data!, priority.data?.statuses ?? []), sites) : ranked;
   // A record behind the order, or the finished changes, couldn't be read: not knowing is never drawn as calm.
-  const unchecked = !!priority.data?.unread || flowAnswer === "failed";
-  return { portfolio, cards, priority, flow, flowAnswer, act, overHttp, connected, live, ready, fronts, held, unchecked };
+  const unchecked = !!priority.data?.unread || flowAnswer === "failed" || sitesAnswer === "failed";
+  return { portfolio, cards, priority, flow, flowAnswer, sitesAnswer, act, overHttp, connected, live, ready, fronts, held, unchecked };
 }
 
 const LATER_KEY = "arcadia.one.later";
@@ -98,13 +100,14 @@ export function pruneLater(store: LaterStore, listed: (key: string) => boolean):
 }
 
 /** What the operator put off with "Not now", kept on this device. `done` is a request just finished here, no longer in front. */
-export function useLater({ live, ready, cards, priority, fronts, flowAnswer }: ReturnType<typeof useOneFacts>, done: string | null = null): [ReadonlySet<string>, (next: ReadonlySet<string>) => void] {
+export function useLater({ live, ready, cards, priority, fronts, flowAnswer, sitesAnswer }: ReturnType<typeof useOneFacts>, done: string | null = null): [ReadonlySet<string>, (next: ReadonlySet<string>) => void] {
   const [store, setStore] = useState<LaterStore>(loadLater);
   const open = cards.data;
   // What is over is forgotten: a new bill or a new merge asks afresh, and a failed answer doesn't outlive its request.
   const keys = fronts.filter((item) => item.key !== done).map((item) => item.key).join("\n");
   const failedKeys = useFailedAnswers();
   const flowRead = flowAnswer === "ready";
+  const sitesRead = sitesAnswer === "ready";
   // A record behind the order couldn't be read, so this read can't say what is over.
   const short = !!priority.data?.unread;
   /**
@@ -124,11 +127,11 @@ export function useLater({ live, ready, cards, priority, fronts, flowAnswer }: R
     setStore((kept) => {
       // A request the host holds back for now is still open, so it stays put off.
       // Finished changes are read apart from the rest: until then, not seeing them says nothing.
-      const next = pruneLater(kept, (key) => now.has(key) || ids.has(key.replace(/^card:/, "")) || (key === "merge" && !flowRead));
+      const next = pruneLater(kept, (key) => now.has(key) || ids.has(key.replace(/^card:/, "")) || (key === "merge" && !flowRead) || (key.startsWith("site:") && !sitesRead));
       if (next !== kept) saveLater(next);
       return next;
     });
-  }, [live, ready, open, keys, failedKeys, flowRead, answer, short]);
+  }, [live, ready, open, keys, failedKeys, flowRead, sitesRead, answer, short]);
   return [store.later, (later) => {
     const next = { later, missed: new Set([...store.missed].filter((key) => later.has(key))) };
     setStore(next);

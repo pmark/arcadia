@@ -12,7 +12,7 @@ import { SourceProvider } from "../client/data.tsx";
 import { createFixtureSource } from "../fixtures/source.ts";
 import type { ProjectSiteClient } from "../client/projectSite.ts";
 import { fixtureLabSite } from "../client/labSite.ts";
-import type { ProjectSitePreview, ProjectSiteView } from "../contract/projectSite.ts";
+import type { ProjectSiteLatest, ProjectSitePreview, ProjectSiteView } from "../contract/projectSite.ts";
 import { ProjectSite } from "../views/ProjectSite.tsx";
 
 let root: Root | null = null;
@@ -58,16 +58,16 @@ it("opens Your site inside its project's Site page and leaves Publish on Site", 
   client.resetPieces = (project) => client.pieces!(project);
   const button = (name: string) => [...document.querySelectorAll("button")].find((b) => b.textContent === name)!;
   await render(<ProjectSite slug="rover" client={client} />);
-  expect(button("Publish 0123456")).toBeTruthy();
+  expect(button("Publish")).toBeTruthy();
   await act(async () => button("Your site").click());
   expect(document.querySelector("h1")!.textContent).toBe("Your site");
-  expect(button("Publish 0123456")).toBeUndefined();
+  expect(button("Publish")).toBeUndefined();
   expect(document.body.textContent).toContain("Plays this week");
   const toggle = document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Tide clock on your site"]')!;
   await act(async () => toggle.click());
   expect(toggle.getAttribute("aria-checked")).toBe("true");
   await act(async () => button("Back to Site").click());
-  expect(button("Publish 0123456")).toBeTruthy();
+  expect(button("Publish")).toBeTruthy();
   expect(client.calls).toEqual([]);
 });
 
@@ -86,6 +86,8 @@ function fake(view: ProjectSiteView): ProjectSiteClient & { calls: string[] } {
     }
   };
 }
+
+const publishButton = () => [...document.querySelectorAll<HTMLButtonElement>(".site-now button")].find((b) => b.textContent === "Publish");
 
 describe("a project's Site", () => {
   it("is one of the project's own Views, not a new main screen", async () => {
@@ -121,7 +123,7 @@ describe("a project's Site", () => {
     await act(async () => document.querySelector<HTMLFormElement>(".site-setup")!.requestSubmit());
     await tick();
     expect(client.calls).toEqual(["save"]);
-    expect(document.querySelector(".site-settings")?.textContent).toContain("The feed");
+    expect(document.querySelector(".site-setup-kept")?.textContent).toContain("The feed");
   });
 
   it("says on the site's page whether visits are counted, and shows the one step for a new domain's tag", async () => {
@@ -138,25 +140,25 @@ describe("a project's Site", () => {
   it("refuses Publish when counting says so, and says why", async () => {
     const view = { ...base, settings: { build: "", out: ".", address: "https://rover.example/", must: [] }, preview: preview({ refused: ["Choose whether this site's visits are counted, in its settings"], press: null }) };
     await render(<ProjectSite slug="rover" client={fake(view)} />);
-    expect(document.querySelector('.site-preview [role="alert"]')?.textContent).toContain("Publish is refused.Choose whether this site's visits are counted");
-    expect(document.querySelector<HTMLButtonElement>(".site-preview .btn-primary")!.disabled).toBe(true);
+    expect(document.querySelector('.site-now [role="alert"]')?.textContent).toContain("Choose whether this site's visits are counted");
+    expect(document.querySelector(".site-now")!.textContent).toContain("The newest version can't be published yet");
+    expect(publishButton()).toBeUndefined();
   });
 
   it("refuses Publish and says what is missing", async () => {
     const view = { ...base, settings: { build: "", out: ".", address: "https://rover.example/", must: [] }, preview: preview({ missing: ["Visitor counting: index.html doesn't contain “count.js”"], press: null }) };
     await render(<ProjectSite slug="rover" client={fake(view)} />);
-    const alert = document.querySelector('.site-preview [role="alert"]');
-    expect(alert?.textContent).toContain("Publish is refused");
+    const alert = document.querySelector('.site-now [role="alert"]');
     expect(alert?.textContent).toContain("Visitor counting: index.html doesn't contain “count.js”");
-    expect(document.querySelector<HTMLButtonElement>(".site-preview .btn-primary")!.disabled).toBe(true);
+    expect(document.querySelector(".site-now")!.textContent).toContain("The newest version can't be published yet");
+    expect(publishButton()).toBeUndefined();
   });
 
   it("shows what changed, and publishes only on a real press of that preview", async () => {
     const client = fake({ ...base, settings: { build: "", out: ".", address: "https://rover.example/", must: [] }, preview: preview() });
     await render(<ProjectSite slug="rover" client={client} />);
-    expect(document.querySelector(".site-preview")?.textContent).toContain("0123456 Make the sky red");
-    const button = document.querySelector<HTMLButtonElement>(".site-preview .btn-primary")!;
-    expect(button.textContent).toBe("Publish 0123456");
+    expect(document.querySelector(".site-changes")?.textContent).toContain("Make the sky red");
+    const button = publishButton()!;
     // A script's click isn't the operator's press.
     act(() => button.click());
     await tick();
@@ -167,6 +169,62 @@ describe("a project's Site", () => {
     await tick();
     expect(client.calls).toEqual(["publish abcdef012345 press-1"]);
     expect(document.body.textContent).toContain("The new version (0123456) answers at https://rover.example/.");
-    expect(document.body.textContent).toContain("This preview's press was used.");
+    expect(document.body.textContent).toContain("The newest version is live");
+    expect(publishButton()).toBeUndefined();
+  });
+
+  const latest = (over: Partial<ProjectSiteLatest> = {}): ProjectSiteLatest => ({
+    state: "ready", sha: SHA, at: "2026-12-30T09:00:00Z", checkedAt: "2026-12-30T09:01:00Z", liveSha: "f".repeat(40), liveElsewhere: false, liveBehind: 6, previewBehind: 0, why: null, problem: null, ...over
+  });
+  const set = { ...base, settings: { build: "", out: ".", address: "https://rover.example/", must: [] }, live: { sha: "f".repeat(40), address: "https://rover.example/", at: "2026-12-29T09:00:00Z", buildId: "aaaaaaaaaaaa" } };
+
+  it("says how far behind the live site is, and keeps the settings folded away", async () => {
+    await render(<ProjectSite slug="rover" client={fake({ ...set, counting: { ...base.counting, choice: "not-counted", label: "Not counted", words: "No tracking." }, preview: preview(), latest: latest() })} />);
+    const card = document.querySelector(".site-now")!.textContent;
+    expect(card).toContain("6 changes ready to publish");
+    expect(card).toContain("6 changes behind (fffffff");
+    expect(card).toContain("The newest (0123456");
+    expect(document.querySelector<HTMLDetailsElement>(".site-setup-kept")!.open).toBe(false);
+  });
+
+  it("says so when the live site was published outside Operator", async () => {
+    await render(<ProjectSite slug="rover" client={fake({ ...set, preview: preview({ changes: { first: false, unknown: true, commits: [], more: 0, added: [], changed: [], removed: [] } }), latest: latest({ liveElsewhere: true, liveSha: null, liveBehind: null }) })} />);
+    const card = document.querySelector(".site-now")!.textContent;
+    expect(card).toContain("The newest version is ready to publish");
+    expect(card).toContain("Published outside Operator, so which version it is can't be told");
+  });
+
+  it("asks for a look at a newer version built since the last look, before Publish", async () => {
+    const view = { ...set, preview: preview(), latest: latest() };
+    const client = fake(view);
+    await render(<ProjectSite slug="rover" client={client} />);
+    const look = () => [...document.querySelectorAll<HTMLAnchorElement>(".site-now a")].find((a) => a.textContent === "Look at it")!;
+    look().addEventListener("click", (event) => event.preventDefault());
+    await act(async () => look().click());
+    expect(publishButton()).toBeDefined();
+    // The card comes back with another build, as it does on a later read or another screen.
+    await render(<ProjectSite key="later" slug="rover" client={fake({ ...view, preview: preview({ id: "bbbbbbbbbbbb", press: "press-2" }) })} />);
+    expect(document.querySelector(".site-now")!.textContent).toContain("A newer version was built since you looked");
+    expect(publishButton()).toBeUndefined();
+    look().addEventListener("click", (event) => event.preventDefault());
+    await act(async () => look().click());
+    expect(publishButton()).toBeDefined();
+  });
+
+  it("offers neither a look nor Publish for an older preview while the newest is being built", async () => {
+    await render(<ProjectSite slug="rover" client={fake({ ...set, preview: preview(), latest: latest({ state: "building", previewBehind: 5 }) })} />);
+    const card = document.querySelector(".site-now")!;
+    expect(card.textContent).toContain("Building the newest version");
+    expect(card.textContent).toContain("5 changes behind");
+    expect(card.querySelector("a")).toBeNull();
+    expect(publishButton()).toBeUndefined();
+  });
+
+  it("says why the newest version didn't build, and tries again on a press", async () => {
+    const client = fake({ ...set, latest: latest({ state: "failed", why: "The site's build failed: no dist", previewBehind: null }) });
+    await render(<ProjectSite slug="rover" client={client} />);
+    expect(document.querySelector('.site-now [role="alert"]')!.textContent).toContain("no dist");
+    await act(async () => [...document.querySelectorAll("button")].find((b) => b.textContent === "Try again")!.click());
+    expect(client.calls).toEqual(["preview"]);
   });
 });

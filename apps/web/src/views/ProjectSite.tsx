@@ -1,13 +1,16 @@
 /**
- * A Project's Site, one of its views (#/p/<slug>/site): set the site up once in four guided steps, Preview
- * merged main built in a clean copy on the host, and Publish that exact preview with your own press. After
- * a Publish it says whether the new version answers at its address, or that the old one was put back.
+ * A Project's Site, one of its views (#/p/<slug>/site): set the site up once in guided steps. From then on the
+ * host builds the newest merge by itself, and this page says how far behind the live site is, opens that build
+ * and publishes exactly it with your own press. The settings stay folded away. After a Publish it says whether
+ * the new version answers at its address, or that the old one was put back.
  */
-import { useEffect, useState } from "react";
-import { shortSha, type ProjectSiteCounting, type ProjectSiteCountingView, type ProjectSiteMust, type ProjectSitePreview, type ProjectSiteSettings, type ProjectSiteView } from "../contract/projectSite.ts";
+import { useEffect, useRef, useState } from "react";
+import { shortSha, type ProjectSiteCounting, type ProjectSiteCountingView, type ProjectSiteMust, type ProjectSitePreview, type ProjectSiteSettings, type ProjectSiteState, type ProjectSiteView } from "../contract/projectSite.ts";
 import { fixtureProjectSite, httpProjectSite, type ProjectSiteClient } from "../client/projectSite.ts";
 import { useOverHttp } from "../client/data.tsx";
 import { Reading } from "../components/Reading.tsx";
+import { StatusGlyph } from "../components/StatusGlyph.tsx";
+import type { Status } from "../contract/operator.ts";
 import { href } from "../client/router.ts";
 import { ProjectSiteEditor } from "./LabSite.tsx";
 
@@ -19,21 +22,48 @@ export const MUST_OFFERS: ProjectSiteMust[] = [
   { label: "The feed", file: "feed.xml" }
 ];
 
+/** How often the page reads again: soon while a build is on its way, calmly otherwise. */
+const SOON_MS = 4000;
+const CALM_MS = 30_000;
+
+/** Where the site stands; a host that doesn't watch for merges only has its last preview to go by. */
+function stateOf(view: ProjectSiteView): ProjectSiteState | "none" {
+  if (view.latest) return view.latest.state;
+  const p = view.preview;
+  if (!p) return "none";
+  if (view.live?.buildId === p.id) return "live";
+  return p.missing.length || p.refused.length ? "refused" : p.press ? "ready" : "none";
+}
+
+const changes = (n: number) => `${n} ${n === 1 ? "change" : "changes"}`;
+
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
-export function ProjectSite({ slug, client: given }: { slug: string; client?: ProjectSiteClient }) {
+/** One site's view, kept current, and the presses on it. `hold` stops the reading again while something else is open over it. */
+function useSite(slug: string, given: ProjectSiteClient | undefined, hold: boolean) {
   const overHttp = useOverHttp();
   const [client] = useState<ProjectSiteClient>(() => given ?? (overHttp ? httpProjectSite() : (fixture ??= fixtureProjectSite())));
   const [view, setView] = useState<ProjectSiteView | null>(null);
-  const [editing, setEditing] = useState(false);
-  const [arranging, setArranging] = useState(false);
   const [busy, setBusy] = useState<"save" | "preview" | "publish" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [said, setSaid] = useState<string[]>([]);
   const why = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
   useEffect(() => {
-    client.open(slug).then((v) => (setView(v), setEditing(!v.settings)), why);
+    client.open(slug).then(setView, why);
   }, [client, slug]);
+  const state = !view ? null : busy === "preview" ? "building" : stateOf(view);
+  const reads = !!view?.latest && !busy && !hold;
+  useEffect(() => {
+    if (!reads) return;
+    let current = true;
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") client.open(slug).then((next) => current && setView(next), () => undefined);
+    }, state === "checking" || state === "behind" || state === "building" ? SOON_MS : CALM_MS);
+    return () => {
+      current = false;
+      clearInterval(timer);
+    };
+  }, [client, slug, reads, state]);
   const act = async (kind: "save" | "preview" | "publish", work: () => Promise<void>) => {
     if (busy) return;
     setBusy(kind);
@@ -49,79 +79,254 @@ export function ProjectSite({ slug, client: given }: { slug: string; client?: Pr
       setBusy(null);
     }
   };
+  const again = () => void client.open(slug).then(setView, why);
+  const build = () => void act("preview", async () => setView(await client.preview(slug)));
+  const publish = (id: string, press: string) => void act("publish", async () => {
+    const done = await client.publish(slug, id, press);
+    setView(done.view);
+    setSaid(done.said);
+  });
+  return { client, view, setView, state, busy, error, said, setSaid, act, again, build, publish };
+}
+
+function Said({ said, error }: { said: string[]; error: string | null }) {
+  if (!said.length && !error) return null;
+  return (
+    <div className="panel" role={error ? "alert" : "status"}>
+      <ul className="t-small stack">
+        {said.map((line) => <li key={line}>{line}</li>)}
+        {error && <li className="lab-error">{error}</li>}
+      </ul>
+    </div>
+  );
+}
+
+/** The same card on a home screen: look at the newest version and publish it without going to the project. */
+export function SiteCard({ slug, name, client: given, onPublish }: { slug: string; name: string; client?: ProjectSiteClient; /** Publish was pressed: what comes of it is said on this card, so it has to stay. */ onPublish?: () => void }) {
+  const { view, state, busy, error, said, build, publish } = useSite(slug, given, false);
+  const publishing = busy === "publish";
+  useEffect(() => {
+    if (publishing) onPublish?.();
+    // Told once for each press.
+  }, [publishing]);
+  if (!view?.settings || !state) return error ? <p className="panel lab-error" role="alert">{error}</p> : <Reading what="the site" />;
+  return (
+    <section className="stack project-site" aria-label={`${name}'s site`}>
+      <Now view={view} name={name} state={state} busy={busy} build={build} publish={publish} />
+      <Said said={said} error={error} />
+    </section>
+  );
+}
+
+/** A link straight to the Site view lands on it, not on what the project's page shows above it. */
+function useLandHere(ready: boolean) {
+  const at = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const pane = at.current?.closest<HTMLElement>(".pane-map") ?? at.current;
+    if (!ready || !pane || pane.getBoundingClientRect().top < window.innerHeight / 2) return;
+    pane.scrollIntoView?.({ block: "start" });
+    const landed = window.scrollY;
+    // What is above may still be loading and push this down; once more, unless the operator has moved.
+    const timer = setTimeout(() => window.scrollY === landed && pane.scrollIntoView?.({ block: "start" }), 800);
+    return () => clearTimeout(timer);
+  }, [ready]);
+  return at;
+}
+
+export function ProjectSite({ slug, client: given }: { slug: string; client?: ProjectSiteClient }) {
+  const [editing, setEditing] = useState(false);
+  const [arranging, setArranging] = useState(false);
+  const { client, view, setView, state, busy, error, said, setSaid, act, again, build, publish } = useSite(slug, given, editing || arranging);
+  const at = useLandHere(!!view);
   if (!view) return error ? <p className="panel lab-error" role="alert">{error}</p> : <Reading what="the site" />;
   if (view.lab) return <a className="btn" href={href({ name: "lab", experiment: "site" })}>Your site in the Lab</a>;
   if (view.pieces && client.pieces && client.changePieces && client.resetPieces && arranging) {
     return <ProjectSiteEditor client={client} slug={slug} back={() => {
       setView({ ...view, preview: null });
       setArranging(false);
-      void client.open(slug).then(setView, why);
+      again();
     }} />;
   }
-  const live = view.live;
+  const address = view.settings?.address ?? view.live?.address;
   return (
-    <section className="stack project-site" aria-labelledby={`site-head-${slug}`}>
+    <section ref={at} className="stack project-site" aria-labelledby={`site-head-${slug}`}>
       <header className="stack">
         <h2 className="t-heading" id={`site-head-${slug}`}>Site</h2>
-        <p className="t-small">
-          {live ? (
-            <>Live: {shortSha(live.sha)} since {when(live.at)} at <a href={live.address} target="_blank" rel="noopener noreferrer">{new URL(live.address).host}</a>.</>
-          ) : view.settings ? "Not published from Operator yet." : "Nothing goes public until you preview it and press Publish on that version."}
-        </p>
+        {address && view.settings ? <p className="t-small"><a href={address} target="_blank" rel="noopener noreferrer">{new URL(address).host}</a></p>
+          : <p className="t-small">Set it up once. After that, every merge is ready here to look at and publish.</p>}
         {view.pieces && client.pieces && <div><button type="button" className="btn" disabled={!!busy} onClick={() => setArranging(true)}>Your site</button></div>}
       </header>
-      {(said.length > 0 || error) && (
-        <div className="panel" role={error ? "alert" : "status"}>
-          <ul className="t-small stack">
-            {said.map((line) => <li key={line}>{line}</li>)}
-            {error && <li className="lab-error">{error}</li>}
-          </ul>
-        </div>
-      )}
+      <Said said={said} error={error} />
       {editing || !view.settings ? (
         <SetUp view={view} busy={busy === "save"} cancel={view.settings ? () => setEditing(false) : null}
           save={(settings) => void act("save", async () => {
             const next = await client.save(slug, settings);
             setView(next);
             setEditing(false);
-            setSaid(["Saved in this host's settings. Preview builds merged main with them."]);
+            setSaid(["Saved."]);
           })} />
       ) : (
-        <Settings view={view} change={() => setEditing(true)} />
-      )}
-      {view.settings && !editing && (
-        <div className="row row-wrap site-actions">
-          <button type="button" className="btn" disabled={!!busy} onClick={() => void act("preview", async () => setView(await client.preview(slug)))}>
-            {busy === "preview" ? "Building merged main…" : view.preview ? "Preview again" : "Preview"}
-          </button>
-        </div>
-      )}
-      {view.settings && !editing && view.preview && (
-        <Preview preview={view.preview} live={!!live} busy={busy}
-          publish={(build, press) => void act("publish", async () => {
-            const done = await client.publish(slug, build, press);
-            setView(done.view);
-            setSaid(done.said);
-          })} />
+        <>
+          <Now view={view} state={state!} busy={busy} build={build} publish={publish} />
+          <Settings view={view} busy={!!busy} change={() => setEditing(true)} build={build} />
+        </>
       )}
     </section>
   );
 }
 
-function Settings({ view, change }: { view: ProjectSiteView; change: () => void }) {
-  const s = view.settings!;
+// Waiting, not amber: amber is for cards and stopped plans that need the operator now (design/attention.ts); a version ready to publish holds nothing up.
+const GLYPH: Record<ProjectSiteState | "none", Status> = { checking: "working", building: "working", behind: "working", ready: "waiting", refused: "blocked", failed: "failed", same: "done", live: "done", none: "idle" };
+
+function headline(view: ProjectSiteView, state: ProjectSiteState | "none"): string {
+  const behind = view.latest?.liveBehind;
+  switch (state) {
+    case "checking": return view.latest?.problem ? "Couldn't look for newer changes" : "Looking for the newest changes…";
+    case "behind": return view.latest?.problem ? "Couldn't get the newest version yet" : "Building the newest version…";
+    case "building": return "Building the newest version…";
+    case "ready": return behind ? `${changes(behind)} ready to publish` : "The newest version is ready to publish";
+    case "refused": return "The newest version can't be published yet";
+    case "failed": return "The newest version didn't build";
+    case "same": return "Nothing visitors see has changed";
+    case "live": return "The newest version is live";
+    case "none": return "No preview yet";
+  }
+}
+
+/** How far the live site is from the newest merge, as its own address says. */
+function liveWords({ live, latest }: ProjectSiteView): string {
+  if (!live) return "Nothing published from Operator yet";
+  if (latest?.liveElsewhere) {
+    const how = latest.liveSha ? `${shortSha(latest.liveSha)}, published outside Operator` : "Published outside Operator, so which version it is can't be told";
+    return latest.liveBehind === null ? how : `${latest.liveBehind ? `${changes(latest.liveBehind)} behind` : "Has every change"} (${how})`;
+  }
+  const since = `${shortSha(live.sha)}, since ${when(live.at)}`;
+  if (!latest || latest.liveBehind === null) return since;
+  return `${latest.liveBehind ? `${changes(latest.liveBehind)} behind` : "Has every change"} (${since})`;
+}
+
+function previewWords({ preview, latest }: ProjectSiteView, state: ProjectSiteState | "none"): string {
+  if (!preview) return state === "failed" ? "None" : state === "live" ? "Not needed" : state === "none" ? "None yet" : "On its way";
+  const built = `${shortSha(preview.sha)}, built ${when(preview.builtAt)}`;
+  if (!latest || latest.previewBehind === null) return built;
+  return `${latest.previewBehind ? `${changes(latest.previewBehind)} behind` : "The newest"} (${built})`;
+}
+
+/** The build last opened with Look at it, by site: kept for the tab, through a card coming and going or the page loading again, so a newer build never takes its place unsaid. */
+const lookedKey = (slug: string) => `arcadia-site-looked:${slug}`;
+function lastLookedAt(slug: string): string | null {
+  try {
+    return sessionStorage.getItem(lookedKey(slug));
+  } catch {
+    return null;
+  }
+}
+function keepLookedAt(slug: string, build: string): void {
+  try {
+    sessionStorage.setItem(lookedKey(slug), build);
+  } catch {
+    // Without storage it holds while the card is on screen.
+  }
+}
+
+/** The whole job on one card: where the site stands, the newest version to look at, and Publish. */
+function Now({ view, name, state, busy, build, publish }: { view: ProjectSiteView; /** Said first where the card stands away from its project. */ name?: string; state: ProjectSiteState | "none"; busy: string | null; build: () => void; publish: (build: string, press: string) => void }) {
+  const [looked, setLooked] = useState<string | null>(() => lastLookedAt(view.project));
+  const preview = view.preview;
+  const { latest } = view;
+  // Only the newest version is offered: an older preview is never the one to look at or publish.
+  const offered = preview && (state === "ready" || state === "refused" || state === "same") ? preview : null;
+  const blocked = offered ? [...offered.missing, ...offered.refused] : [];
+  const seen = looked === offered?.id;
+  // Previews build themselves, so one may arrive while the operator reads the last: that one needs its own look before Publish.
+  const replaced = !!offered && !!looked && !seen && looked !== view.live?.buildId;
+  const look = () => {
+    if (!offered) return;
+    keepLookedAt(view.project, offered.id);
+    setLooked(offered.id);
+  };
+  const ready = !!offered?.press && blocked.length === 0;
+  const canPublish = ready && !replaced;
   return (
-    <div className="panel stack">
+    <div className="panel stack site-now">
+      <h3 className="t-heading row"><StatusGlyph status={GLYPH[state]} size="sm" /><span role="status">{name && `${name}: `}{headline(view, state)}</span></h3>
       <dl className="stack t-small site-settings">
-        <div><dt>Built with</dt><dd>{s.build ? <code>{s.build}</code> : "Nothing: the folder is the site"}</dd></div>
-        <div><dt>Folder</dt><dd><code>{s.out}</code></dd></div>
-        <div><dt>Address</dt><dd>{s.address}</dd></div>
-        <div><dt>Must appear</dt><dd>{s.must.length ? s.must.map((m) => m.label).join(", ") : "Nothing listed"}</dd></div>
-        {view.ownConfig && <div><dt>Cloudflare</dt><dd>Its own {view.ownConfig}, used as it is</dd></div>}
+        <div><dt>Live</dt><dd>{liveWords(view)}</dd></div>
+        {state !== "live" && <div><dt>Preview</dt><dd>{previewWords(view, state)}</dd></div>}
       </dl>
-      <Counting counting={view.counting} />
-      <div className="row"><button type="button" className="btn btn-quiet" onClick={change}>Change the site's settings</button></div>
+      {(state === "building" || (state === "behind" && !latest?.problem)) && <p className="t-small">You can leave this page. It's on your home screen when it's ready.</p>}
+      {state === "same" && <p className="t-small">The merges since the live version don't change the site, so there's nothing you need to publish.</p>}
+      {state === "failed" && latest?.why && <p className="t-small lab-error" role="alert">{latest.why}</p>}
+      {blocked.length > 0 && <div role="alert" className="stack lab-error"><ul>{blocked.map((m) => <li key={m}>{m}</li>)}</ul></div>}
+      {replaced && ready && <p className="t-small" role="status">A newer version was built since you looked. Look at this one to publish it.</p>}
+      {latest?.problem && <p className="t-small">{latest.problem}</p>}
+      <div className="row row-wrap site-actions">
+        {offered && <a className={`btn${ready && !seen && state === "ready" ? " btn-primary" : ""}`} href={offered.href} target="_blank" rel="noopener noreferrer" onClick={look} onAuxClick={look} onContextMenu={look}>Look at it</a>}
+        {offered && canPublish && (
+          <button type="button" className={`btn${seen && state === "ready" ? " btn-primary" : ""}`} disabled={!!busy}
+            onClick={(event) => { if (event.nativeEvent.isTrusted && offered.press) publish(offered.id, offered.press); }}>
+            {busy === "publish" ? "Publishing and checking it is live…" : "Publish"}
+          </button>
+        )}
+        {(state === "failed" || state === "none") && <button type="button" className="btn btn-primary" disabled={!!busy} onClick={build}>{state === "failed" ? "Try again" : "Build the newest version"}</button>}
+      </div>
+      {offered && <Changes preview={offered} />}
     </div>
+  );
+}
+
+/** What the newest version brings, in the merges' own titles; the files are one tap further. */
+function Changes({ preview }: { preview: ProjectSitePreview }) {
+  const c = preview.changes;
+  const files = (label: string, list: string[]) => list.length > 0 && (
+    <div><strong>{label}: {list.length}</strong><ul>{list.slice(0, 50).map((f) => <li key={f}><code>{f}</code></li>)}{list.length > 50 && <li>and {list.length - 50} more</li>}</ul></div>
+  );
+  const tag = preview.tag;
+  return (
+    <div className="stack t-small site-changes">
+      {c.unknown ? <p>The live site was published outside Operator, so what changed since can't be listed.</p>
+        : c.commits.length > 0 && <ul>{c.commits.slice(0, 5).map((line) => <li key={line}>{line.replace(/^[0-9a-f]{7,40} /, "")}</li>)}{c.commits.length + c.more > 5 && <li>and {c.commits.length + c.more - 5} more</li>}</ul>}
+      <details>
+        <summary>Details</summary>
+        <div className="stack">
+          <p>{preview.files} {preview.files === 1 ? "file" : "files"}, built from merged main. A preview remembers nothing: what a page saves is gone when you leave it. The published site keeps it.</p>
+          {files("New files", c.added)}
+          {files("Changed files", c.changed)}
+          {files("Files taken off", c.removed)}
+          {tag && (
+            <p>
+              {tag.own ? `The build counts its own visits, so nothing was added.${tag.uncounted ? ` It leaves ${tag.uncounted} ${tag.uncounted === 1 ? "page" : "pages"} uncounted.` : ""}` : tag.added ? `Cloudflare's counting tag was added to ${tag.added} ${tag.added === 1 ? "page" : "pages"}; this preview leaves it out, so looking is never counted.` : "No counting tag was added."}
+              {tag.skip.length > 0 && ` Left out: ${tag.skip.join(", ")}.`}
+            </p>
+          )}
+        </div>
+      </details>
+    </div>
+  );
+}
+
+/** Set once, so folded away. Opens by itself only when something in it needs the operator. */
+function Settings({ view, busy, change, build }: { view: ProjectSiteView; busy: boolean; change: () => void; build: () => void }) {
+  const s = view.settings!;
+  const needs = view.counting.choice === null || view.counting.report?.state === "bad";
+  return (
+    <details className="panel site-setup-kept" open={needs || undefined}>
+      <summary>Site settings</summary>
+      <div className="stack">
+        <dl className="stack t-small site-settings">
+          <div><dt>Built with</dt><dd>{s.build ? <code>{s.build}</code> : "Nothing: the folder is the site"}</dd></div>
+          <div><dt>Folder</dt><dd><code>{s.out}</code></dd></div>
+          <div><dt>Address</dt><dd>{s.address}</dd></div>
+          <div><dt>Must appear</dt><dd>{s.must.length ? s.must.map((m) => m.label).join(", ") : "Nothing listed"}</dd></div>
+          {view.ownConfig && <div><dt>Cloudflare</dt><dd>Its own {view.ownConfig}, used as it is</dd></div>}
+        </dl>
+        <Counting counting={view.counting} />
+        <div className="row row-wrap">
+          <button type="button" className="btn btn-quiet" disabled={busy} onClick={change}>Change the site's settings</button>
+          <button type="button" className="btn btn-quiet" disabled={busy} onClick={build}>Build the preview again</button>
+        </div>
+      </div>
+    </details>
   );
 }
 
@@ -279,46 +484,5 @@ function SetUp({ view, busy, save, cancel }: { view: ProjectSiteView; busy: bool
         <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
       </div>
     </form>
-  );
-}
-
-function Preview({ preview, live, busy, publish }: { preview: ProjectSitePreview; live: boolean; busy: string | null; publish: (build: string, press: string) => void }) {
-  const c = preview.changes;
-  const files = (label: string, list: string[]) => list.length > 0 && (
-    <details><summary>{label}: {list.length}</summary><ul className="t-small">{list.slice(0, 50).map((f) => <li key={f}><code>{f}</code></li>)}{list.length > 50 && <li>and {list.length - 50} more</li>}</ul></details>
-  );
-  return (
-    <div className="panel stack site-preview" aria-labelledby={`preview-${preview.id}`}>
-      <h3 className="t-heading" id={`preview-${preview.id}`}>Preview of {shortSha(preview.sha)}</h3>
-      <p className="t-small">Merged main, built {when(preview.builtAt)} in a clean copy: {preview.files} {preview.files === 1 ? "file" : "files"}.</p>
-      <p><a className="btn" href={preview.href} target="_blank" rel="noopener noreferrer">Open this preview</a></p>
-      <p className="t-small">A preview remembers nothing: what a page saves is gone when you leave that page. The published site keeps it.</p>
-      <div className="stack t-small">
-        <strong>{c.first ? "What goes up: the first publish from Operator" : live ? "What changed since the live version" : "What changed"}</strong>
-        {c.commits.length > 0 ? <ul>{c.commits.map((line) => <li key={line}>{line}</li>)}{c.more > 0 && <li>and {c.more} more commits</li>}</ul> : !c.first && <p>No new commits since the live version.</p>}
-        {files("New files", c.added)}
-        {files("Changed files", c.changed)}
-        {files("Files taken off", c.removed)}
-      </div>
-      {preview.tag && (
-        <p className="t-small">
-          {preview.tag.own ? `The build counts its own visits, so nothing was added.${preview.tag.uncounted ? ` It leaves ${preview.tag.uncounted} ${preview.tag.uncounted === 1 ? "page" : "pages"} uncounted.` : ""}` : preview.tag.added ? `Cloudflare's counting tag was added to ${preview.tag.added} ${preview.tag.added === 1 ? "page" : "pages"}; this preview leaves it out, so looking is never counted.` : "No counting tag was added."}
-          {preview.tag.skip.length > 0 && ` Left out: ${preview.tag.skip.join(", ")}.`}
-        </p>
-      )}
-      {(preview.missing.length > 0 || preview.refused.length > 0) && (
-        <div role="alert" className="stack lab-error">
-          <strong>{preview.missing.length ? "Publish is refused: something that must appear is missing." : "Publish is refused."}</strong>
-          <ul>{[...preview.missing, ...preview.refused].map((m) => <li key={m}>{m}</li>)}</ul>
-        </div>
-      )}
-      <div className="row">
-        <button type="button" className="btn btn-primary" disabled={!!busy || !preview.press || preview.missing.length > 0 || preview.refused.length > 0}
-          onClick={(event) => { if (event.nativeEvent.isTrusted && preview.press) publish(preview.id, preview.press); }}>
-          {busy === "publish" ? "Publishing and checking it is live…" : `Publish ${shortSha(preview.sha)}`}
-        </button>
-      </div>
-      {!preview.press && preview.missing.length === 0 && preview.refused.length === 0 && <p className="t-small">This preview's press was used. Preview again to publish a version.</p>}
-    </div>
   );
 }

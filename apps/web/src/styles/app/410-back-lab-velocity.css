@@ -448,3 +448,12 @@
   padding: var(--space-gap-tight) var(--space-inset-control);
   border-radius: var(--radius-card);
 }
+/* A project's Site (views/ProjectSite.tsx): where it stands, one card; its settings folded away. */
+.project-site .site-settings { display: grid; grid-template-columns: auto minmax(0, 1fr); margin: 0; gap: var(--space-gap-tight) var(--space-gap-related); }
+.project-site .site-settings > div { display: contents; }
+.pane-map:has(.project-site) { scroll-margin-top: calc(var(--size-target-min) * 2); }
+.project-site .site-settings dt { color: var(--color-ink-secondary); }
+.project-site .site-settings dd { margin: 0; overflow-wrap: anywhere; }
+.project-site summary { min-height: var(--size-target-min); display: flex; align-items: center; cursor: pointer; }
+.site-changes ul { margin: 0; padding-inline-start: var(--space-gap-group); overflow-wrap: anywhere; }
+.site-now .lab-error { overflow-wrap: anywhere; }

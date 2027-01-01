@@ -1,4 +1,5 @@
 /** Browser OperatorSource over the host's operator API. */
+import { PROJECT_SITES_WAITING_PATH, type SiteWaiting } from "../contract/projectSite.ts";
 import { OPERATOR_API_PREFIX, OperatorError, artifactPath, type OperatorSource } from "../contract/operator.ts";
 import { ROUTES, fillPath, type RouteName } from "../contract/routes.ts";
 import { MOMENT_CLAIM_PATH, type MomentClaimAnswer } from "../contract/moments.ts";
@@ -211,6 +212,11 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
     changeSideWork: (change) => call("changeSideWork", {}, {}, change),
     beginFocus: (input) => call("beginFocus", {}, {}, input),
     endFocus: (since, id) => call("endFocus", {}, {}, { since, id }),
+    sitesWaiting: () => read<SiteWaiting[]>(`${base}${OPERATOR_API_PREFIX}${PROJECT_SITES_WAITING_PATH}`).catch((error: unknown) => {
+      // An older host has no such list.
+      if (error instanceof OperatorError && error.code === "not_found") return [];
+      throw error;
+    }),
     triage: (since) => call("triage", {}, { since }),
     addTask: (slug, oneLine) => call("addTask", { slug }, {}, { oneLine }),
     addProposal: (slug, draft) => call("addProposal", { slug }, {}, draft),

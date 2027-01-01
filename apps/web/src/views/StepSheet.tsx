@@ -878,7 +878,7 @@ function SitePublishLink({ slug }: { slug: string }) {
     <div className="panel stack step-site">
       {site.settings ? (
         <>
-          <p className="t-small">If this deploy is the project's site, publish it from its Site: preview merged main, then press Publish on that version. This step closes by itself once it answers at {new URL(site.settings.address).host}.</p>
+          <p className="t-small">If this deploy is the project's site, publish it from its Site: the newest version is already built there, so look at it and press Publish. This step closes by itself once it answers at {new URL(site.settings.address).host}.</p>
           <div className="row"><a className="btn" href={to}>Open the project's Site</a></div>
         </>
       ) : (

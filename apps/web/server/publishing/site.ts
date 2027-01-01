@@ -99,6 +99,13 @@ async function putBack(run: Wrangler, name: string, dir: string, env: NodeJS.Pro
 
 /** Goes at the end of the site's index.html: the new version is live once the address answers with it. */
 export const versionMarker = (id: string) => `<!-- arcadia-site-build:${id} -->`;
+/** Says which commit a page was built from. A site published without Operator can carry it too, so Operator still knows how far behind it is. */
+export const commitMarker = (sha: string) => `<!-- arcadia-site-commit:${sha} -->`;
+/** The marks a served front page carries, the last of each. */
+export function readMarkers(html: string): { build: string | null; commit: string | null } {
+  const last = (pattern: RegExp) => [...html.matchAll(pattern)].at(-1)?.[1] ?? null;
+  return { build: last(/<!-- arcadia-site-build:([0-9a-f]{12}) -->/g), commit: last(/<!-- arcadia-site-commit:([0-9a-f]{40}) -->/g) };
+}
 
 /**
  * What the site's own Worker needs beyond its files, written into the Wrangler config as given. Omitted, the
