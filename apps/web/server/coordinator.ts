@@ -751,7 +751,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           emit(res, { kind: "delta", text: `${savedInside.join("\n")}\n\n` });
         }
         if (keepIdea) extras.push("This turn is a saved idea. Reply briefly to the idea. Arcadia will offer Start, so don't promise work or mention a task as started.");
-        const latest = thread.findLast((message) => message.from.kind !== "system" && (message.thread?.key ?? threadKey(message.about ?? { kind: "topic", id: GENERAL_TOPIC })) === threadKey(turnThread));
+        const latest = thread.filter((message) => message.from.kind !== "system" && (message.thread?.key ?? threadKey(message.about ?? { kind: "topic", id: GENERAL_TOPIC })) === threadKey(turnThread)).at(-1);
         const accepted = !previousOffer && latest?.from.kind === "persona" && latest.from.persona === persona
           ? acceptedWorkOffer(text, latest.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n")) : null;
         if (accepted) extras.push(`The operator accepted your latest offer in this thread: “${accepted}”. Use their answer as the quote when starting this work.`);
