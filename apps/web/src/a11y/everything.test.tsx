@@ -120,6 +120,12 @@ it("says what the host holds back or the operator put off is waiting, and lists 
   await draw("#/projects", source);
   expect(row()).toMatch(/Nothing needs you yet\. \d+ are waiting or put off\.$/);
   expect(document.querySelector(".nav-badge")).toBeNull();
+
+  // With a project it can't read, it isn't sure: not amber, and not calm.
+  const portfolio = await source.portfolio();
+  await draw("#/projects", { ...source, portfolio: async () => ({ ...portfolio, projects: portfolio.projects.map((project, i) => (i ? project : { ...project, unavailable: "moved" })) }) });
+  expect(row()).toMatch(/Arcadia can't tell yet whether anything needs you\. \d+ are waiting or put off\.$/);
+  expect(document.querySelector('.needs-row [data-status="attention"]')).toBeNull();
 });
 
 it("keeps the header's number and the page's the same when finished changes arrive", async () => {

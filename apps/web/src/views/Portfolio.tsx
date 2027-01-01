@@ -86,9 +86,9 @@ export function Portfolio() {
  * are answered. The card the voice is talking about opens here in full.
  */
 export function NeedsYou({ cards, steps = [], portfolio, focusId, total }: { cards: DecisionCard[]; steps?: YourStep[]; portfolio: PortfolioT; focusId: string | null; total?: number | null }) {
-  // The one count, as the header, Everything and the home screen say it; until it is known, what this page read itself.
-  const n = total ?? cards.length + steps.length;
   const waiting = cards.length + steps.length;
+  // The one count, as the header, Everything and the home screen say it. Null is a zero nobody is sure of: never amber, never calm.
+  const n = total === undefined ? waiting : (total ?? 0);
   const spoken = focusId ? cards.find((c) => c.id === focusId) : undefined;
   const projectOf = (slug: string) => portfolio.projects.find((x) => x.slug === slug) ?? null;
   // Held back by the host, or put off on this device: open, and not asked now.
@@ -96,8 +96,8 @@ export function NeedsYou({ cards, steps = [], portfolio, focusId, total }: { car
     return (
       <section className="needs-you" aria-label="Needs you">
         <a className="panel row needs-row" href={href({ name: "everything" })}>
-          <StatusGlyph status="waiting" size="md" />
-          <span className="grow">{`Nothing needs you yet. ${waiting} ${waiting === 1 ? "is" : "are"} waiting or put off.`}</span>
+          <StatusGlyph status={total === null ? "unknown" : "waiting"} size="md" />
+          <span className="grow">{`${total === null ? "Arcadia can't tell yet whether anything needs you." : "Nothing needs you yet."} ${waiting} ${waiting === 1 ? "is" : "are"} waiting or put off.`}</span>
           <span className="chevron" aria-hidden="true" />
         </a>
         {spoken && <DecisionCardView key={spoken.id} card={spoken} project={projectOf(spoken.project)} />}
