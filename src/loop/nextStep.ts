@@ -49,6 +49,8 @@ export interface NextStep {
   opens: number;
   /** A part left to do has a command for the Mac. */
   desk: boolean;
+  /** The step as read, so a press on words that changed is refused (board.ts stepSelectionRevision). */
+  revision?: string;
 }
 
 /** An agent's step the operator can start with one press. */
@@ -168,6 +170,11 @@ export function nextSteps({ ranked, steps, done = new Set(), held = new Set(), p
     const harm = work.outage || work.customerHarm;
     const pressing: NextReason | null = work.id === choice ? "chosen" : harm || work.level === 1 ? "harm" : due - now.getTime() <= URGENT_MS ? "due" : null;
     if (step && named) {
+      // Every part is ticked: whatever comes before it, it only wants a yes.
+      if (step.kind === "you" && allTicked(step)) {
+        out.finished.push(named);
+        continue;
+      }
       // What the operator put first, and what is urgent of their own, is never kept waiting by the order of its group.
       const first = pressing === "chosen" || (pressing && step.kind === "you") ? null : before(step, steps, isOpen);
       if (first) {
@@ -176,10 +183,6 @@ export function nextSteps({ ranked, steps, done = new Set(), held = new Set(), p
       }
       if (step.kind !== "you") {
         out.hand.push({ ...named, deploys: step.deploys?.length || step.group === DEPLOY_GROUP ? Math.max(1, stepDeploys(step).length) : 0, ...(held.has(step.code) ? { held: true as const } : {}) });
-        continue;
-      }
-      if (allTicked(step)) {
-        out.finished.push(named);
         continue;
       }
     } else if (work.launchUnchecked) continue;
@@ -207,7 +210,8 @@ export function nextSteps({ ranked, steps, done = new Set(), held = new Set(), p
     }
     out.order.push({
       id: work.id, project: work.project, title: work.title, target: work.target, reason, why,
-      minutes: step ? stepMinutes(step) ?? step.estimate?.minutes?.value ?? null : work.effortMinutes, since: from, opens, desk: step ? stepNeedsDesk(step) : false
+      minutes: step ? stepMinutes(step) ?? step.estimate?.minutes?.value ?? null : work.effortMinutes, since: from, opens, desk: step ? stepNeedsDesk(step) : false,
+      ...(named?.revision ? { revision: named.revision } : {})
     });
   }
   const day = (step: NextStep) => (step.since ? Math.floor(Date.parse(step.since) / DAY_MS) : Infinity);

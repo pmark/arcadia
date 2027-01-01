@@ -12,6 +12,7 @@ import type { SiteWaiting } from "../contract/projectSite.ts";
 import { SiteCard } from "./ProjectSite.tsx";
 import { canClear, canLeave } from "../design/nextWords.ts";
 import { withoutCovered } from "./NextStep.tsx";
+import { placeIn, savedVisit } from "../client/nextVisit.ts";
 import { askForPlan } from "../client/zenPlan.ts";
 import { AgentsNow } from "../components/AgentsNow.tsx";
 import { Mark } from "../components/Mark.tsx";
@@ -114,7 +115,9 @@ export function Zen() {
   const uncovered = ({ target }: RankedWork) => !(target.kind === "step" && covered.has(target.id));
   const next = priority.data?.next ? withoutCovered(priority.data.next, covered) : null;
   // With the next step sorted out (src/loop/nextStep.ts), the home names the same step that screen opens on, and never one that can leave the list instead.
-  const sorted = (ranked: RankedWork[]) => (next ? next.order.flatMap(({ id }) => ranked.find((item) => item.id === id) ?? []) : ranked);
+  const spot = next ? placeIn(next.order, savedVisit()) : null;
+  const shown = spot?.list[spot.index];
+  const sorted = (ranked: RankedWork[]) => (next ? [...(shown ? [shown] : []), ...next.order.filter((step) => step !== shown)].flatMap(({ id }) => ranked.find((item) => item.id === id) ?? []) : ranked);
   const currentPriority = priority.data ? { ...priority.data, ranked: priority.data.ranked.filter(uncovered) } : null;
   const choices = sorted(currentPriority?.ranked ?? []);
   const recommendation: RankedWork | undefined = choices[0];
@@ -187,7 +190,7 @@ export function Zen() {
       live={live}
       alternatives={next ? [] : choices.slice(1)}
       askHref={askHref}
-      why={next?.order[0]?.why}
+      why={next?.order.find(({ id }) => id === recommendation?.id)?.why}
       leaving={leaving}
       nextStep={!!next && (choices.length > 0 || canClear(next) || next.behind.length > 0)}
       backHome={back}

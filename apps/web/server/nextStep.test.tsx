@@ -174,3 +174,30 @@ it("says so when everything left waits its turn, rather than calling it calm", a
   const page = await open(<NextStepPage />, only);
   expect(page.find("One later step waits its turn")).toBeDefined();
 });
+
+it("Zen names the step its button opens on after one was passed over", async () => {
+  const page = await open();
+  const first = page.title();
+  await page.press(/^Show me another/);
+  const second = page.title()!;
+  expect(second).not.toBe(first);
+  const zen = await open(<Zen />);
+  expect(zen.el.textContent).toContain(second);
+  expect(zen.el.textContent).not.toContain(first);
+});
+
+it("asks a lost start again with its own key, and refuses to drop a step that was reworded", async () => {
+  const { api, source, el, press } = await open();
+  const keys: string[] = [];
+  source.launchStep = async (_code, _revision, key) => { keys.push(key!); throw new Error("lost"); };
+  await press("Look at them");
+  for (const box of [...el.querySelectorAll<HTMLInputElement>(".next-pick input")].slice(1)) await act(async () => box.click());
+  await press("Start this one");
+  await press("Start this one");
+  expect(keys).toHaveLength(2);
+  expect(keys[1]).toBe(keys[0]);
+  const marked = vi.spyOn(api, "markBoardStep");
+  const shown = calculatePriority(api, true)!.next!.order[0];
+  await press("I'm not doing this");
+  expect(marked.mock.calls[0]?.[1]).toMatchObject({ expectedRevision: shown.revision });
+});
