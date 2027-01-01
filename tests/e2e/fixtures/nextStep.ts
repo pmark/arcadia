@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { LoopApi } from "../../../src/loop/api.ts";
+import { notePass } from "../../../src/loop/selfStart.ts";
 import { triagePath } from "../../../src/loop/triage.ts";
 
 /** Six days after everything was first seen waiting. */
@@ -17,6 +18,7 @@ export function nextStepState(root: string, now = () => NEXT_AT) {
   mkdirSync(state, { recursive: true });
   const api = new LoopApi(state, { ARCADIA_LOOP: "1", ARCADIA_PREPARED_STEPS: "1" }, now);
   api.setEnabled(true);
+  notePass(state, now());
   const projects = [["garden", "Garden Planner"], ["tuner", "Pocket Tuner"], ["bakery", "Corner Bakery"]] as const;
   for (const [slug, title] of projects) api.registerProject({ slug, title, repoPath: root });
   api.importBoard({

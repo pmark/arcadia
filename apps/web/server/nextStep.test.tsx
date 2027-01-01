@@ -98,6 +98,19 @@ it("asks nothing about an agent's step that starts by itself, and says what it i
   expect(el.querySelector(".next-shorter")?.textContent).not.toContain("Crop the seed photos");
 });
 
+it("puts a project's logo and name on every step it lists", async () => {
+  const { el, press } = await open();
+  await press("Look at them");
+  const rows = [...el.querySelectorAll(".next-title, .next-name")];
+  expect(rows.length).toBeGreaterThan(6);
+  for (const row of rows) expect(row.closest(".project-group")?.querySelector(".project-name .mark"), row.textContent ?? "").toBeTruthy();
+  await press("15 min");
+  for (const row of el.querySelectorAll(".next-fits")) expect(row.querySelector(".mark") && row.querySelector(".next-where")?.textContent).toBeTruthy();
+  const zen = await open(<Zen />);
+  expect(zen.el.querySelector(".zen-step")?.textContent).toContain("Garden Planner");
+  expect(zen.el.querySelector(".zen-step .mark")).toBeTruthy();
+});
+
 it("starts only the ticked agent work, one press each, and keeps a refusal beside its step", async () => {
   const { source, el, press } = await open(undefined, undefined, false);
   const launchStep = vi.fn(async (code: string) => {
@@ -112,7 +125,7 @@ it("starts only the ticked agent work, one press each, and keeps a refusal besid
   expect(launchStep.mock.calls.map(([code]) => code).sort()).toEqual(["GP-4", "PT-3"]);
   expect(launchStep.mock.calls.every((call) => typeof (call as unknown[])[1] === "string")).toBe(true);
   expect(el.textContent).toContain("One agent started. One couldn't start yet. The reason is beside it.");
-  expect(el.querySelector(".next-list")?.textContent).toContain("2 of 2 workers running");
+  expect(el.querySelector(".project-groups")?.textContent).toContain("2 of 2 workers running");
 });
 
 it("closes a finished step, and answers \"still yours?\" once, with its way back", async () => {
@@ -126,13 +139,13 @@ it("closes a finished step, and answers \"still yours?\" once, with its way back
   await press("Undo");
   expect(api.board().steps.some(({ code }) => code === "GP-1")).toBe(true);
   await press("Keep it");
-  expect(el.textContent).not.toContain("“Store page”");
+  expect(el.textContent).not.toContain("Store page");
 });
 
 it("fills the time there is, goes through it, and says when it is over", async () => {
   const { api, el, press, title } = await open();
   await press("5 min");
-  expect(el.querySelector(".next-list")?.textContent).toBe("Play the tuner on a real phonePocket Tuner5 min");
+  expect(el.querySelector(".next-list")?.textContent).toBe("PPlay the tuner on a real phonePocket Tuner5 min");
   await press("Start with this");
   expect(title()).toBe("Play the tuner on a real phone");
   expect(el.textContent).toContain("Step 1 of 1 in your 5 minutes");

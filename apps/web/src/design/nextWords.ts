@@ -51,7 +51,7 @@ export function byItselfWords(next: NextSteps): string | null {
   const soon = next.hand.filter(({ starts }) => starts).length;
   const started = next.started?.length ?? 0;
   return [
-    started && `Arcadia started ${few(started, "agent's step", "agents' steps")} by itself today.`,
+    started && `Arcadia started ${few(started, "agent's step", "agents' steps")} by itself in the last day.`,
     soon && `${capital(few(soon, started ? "more starts" : "agent's step starts", started ? "more start" : "agents' steps start"))} by ${soon === 1 ? "itself" : "themselves"} when an agent is free.`
   ].filter(Boolean).join(" ") || null;
 }

@@ -16,6 +16,7 @@ import { placeIn, savedVisit } from "../client/nextVisit.ts";
 import { askForPlan } from "../client/zenPlan.ts";
 import { AgentsNow } from "../components/AgentsNow.tsx";
 import { Mark } from "../components/Mark.tsx";
+import { ProjectName } from "../components/ProjectGroups.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { speak, speechAvailable } from "../voice/speech.ts";
@@ -269,6 +270,10 @@ function ZenHome({
   const asking = new Set([...asks.map((card) => card.project), ...projects.filter((project) => project.yourSteps?.length).map((project) => project.slug)]);
   const shown = open ? projects.find((project) => project.slug === open) : undefined;
   const canSpeak = speechAvailable();
+  // The step this home names, under its project's logo. A card keeps its plain line: its own screen shows whose it is.
+  const step = !!line && !!recommendation && recommendation.target.kind !== "card";
+  const stepProject = step ? projects.find((project) => project.slug === recommendation.project) ?? null : null;
+  const reason = recommendation && (why ?? recommendation.explanation);
   const tell = () => {
     const summary = tellMe({ sentence, line: [line, heldLine].filter(Boolean).join(" ") }, [finished, handledWords].filter(Boolean).join(" "));
     const words = live ? summary : `Saved status. ${summary}`;
@@ -288,10 +293,16 @@ function ZenHome({
           )}
           {sentence}
         </h1>
-        {line && <p className="zen-line">{line}</p>}
+        {step ? (
+          <Scope kind="project" brand={stepProject?.brand ?? null} className="stack zen-step">
+            <ProjectName project={stepProject} size="lg" />
+            <p className="t-title">{line}</p>
+            {reason && <p className="zen-line">{reason}</p>}
+          </Scope>
+        ) : line && <p className="zen-line">{line}</p>}
         {heldLine && <p className="t-small">{heldLine}</p>}
         {priorityNotice && <p className="t-small">{priorityNotice}</p>}
-        {recommendation && (why ?? recommendation.explanation) && <p className="t-small">{why ?? recommendation.explanation}</p>}
+        {!step && reason && <p className="t-small">{reason}</p>}
         {rotationAvailable === false && <p className="t-small">{ROTATION_UNAVAILABLE}</p>}
         {finished && <p className="zen-line zen-finished">{finished}</p>}
         <HandledByItself handled={handled} now={now} className="t-small zen-handled" />

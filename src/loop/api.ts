@@ -858,7 +858,7 @@ export class LoopApi {
     const codes = (is: (step: BoardStep) => boolean) => new Set(steps.filter(is).map(({ code }) => code));
     const now = this.clock();
     // Only what some process will really start: without one, each keeps its press.
-    const starting = new Set(loopGate(this.store, this.env).state === "on" || passedLately(this.store.stateDir, now) ? this.selfStarting().map(({ code }) => code) : []);
+    const starting = new Set(passedLately(this.store.stateDir, now) ? this.selfStarting().map(({ code }) => code) : []);
     return nextSteps({ ranked, steps, done: codes((step) => this.boardStepDone(step)), held: codes((step) => !!this.boardTaskOf(step)?.onHold),
       starts: starting,
       started: codes((step) => step.kind !== "you" && startedByItself(this.boardTaskOf(step), now)),

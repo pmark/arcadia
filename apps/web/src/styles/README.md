@@ -71,7 +71,7 @@ the foundations (010–100).
 | `330-learned` | 3778–4173 | Learned, Plans, jump-to-newest, Closeout | `views/Learned.tsx`, `views/Plans.tsx` | 250 (corner) |
 | `340-crew-busy-rows` | 4174–4326 | Crew rows and graph | `views/Crew.tsx` | 180 |
 | `350-session-queued-notes` | 4327–4383 | Queued notes, tool calls, `.composer.note-edit` | `views/TaskSession.tsx` | 150 |
-| `360-zen` | 4384–4533 | Zen Mode, `Checklist.tsx` | `views/Zen.tsx` | |
+| `360-zen` | 4384–4533 | Zen Mode, `Checklist.tsx` | `views/Zen.tsx`, `views/NextStep.tsx` | |
 | `370-session-spring-in` | 4534–4621 | Spring-in, answer-soon, work groups | `TaskRow.tsx`, `DecisionCardView.tsx` | 120 |
 | `380-room` | 4622–4847 | The room | `views/Room.tsx`, `RoutedPair.tsx` | 510 |
 | `390-thread` | 4848–5063 | A thread | `views/ThreadView.tsx` | |
