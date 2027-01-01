@@ -377,9 +377,15 @@
   overflow-wrap: anywhere;
   cursor: pointer;
 }
-.world-bot > span:last-child {
+.world-bot > span:last-of-type {
   display: grid;
+  flex: 1;
   min-width: 0;
+}
+/* A robot's insignia, as it carries it in the scene. */
+.world-stop > .insignia,
+.world-bot > .insignia {
+  color: inherit;
 }
 /* In the list the way out stays at hand. */
 .world[data-flat] > .world-foot {

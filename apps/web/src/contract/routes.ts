@@ -540,7 +540,8 @@ export const ROUTES = {
     method: "GET",
     path: "/sessions/now",
     call: (s) => {
-      if (!s.sessionsNow) throw new OperatorError("unavailable", "This host doesn't read every session. Update Arcadia to see them.");
+      // Not found, as an older host says: the page leaves it out, rather than say a look failed.
+      if (!s.sessionsNow) throw new OperatorError("not_found", "This host doesn't read every session. Update Arcadia to see them.");
       return s.sessionsNow();
     }
   },

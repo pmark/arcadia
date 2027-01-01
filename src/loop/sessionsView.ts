@@ -111,6 +111,8 @@ const WEEK = 168 * HOUR;
 const REREAD_MS = HOUR;
 /** Work that waits less than this is only between two steps. */
 const STUCK_AFTER_MS = HOUR / 2;
+/** A conversation whose log was written this lately is being answered. */
+const ANSWERING_MS = 90_000;
 /** Counting stops here and goes on at the next read, so the first read of a busy week still answers. */
 const COUNT_BUDGET_MS = 3_000;
 const RUNNING_COUNT_MS = 60_000;
@@ -402,7 +404,10 @@ export class SessionsReader {
       if (!project) continue;
       const times = this.logTimes(session);
       if (!times?.first || !times.last) untimed += 1;
-      else if (Date.parse(times.last) >= from) rows.push({ id: `conversation:${session}`, kind: "conversation", project: slug, title: `Conversation in ${project.title}`, agent, startedAt: times.first, endedAt: times.last, state: now ? "open" : "done" });
+      else if (Date.parse(times.last) >= from) {
+        const answering = now && this.clock().getTime() - Date.parse(times.last) < ANSWERING_MS;
+        rows.push({ id: `conversation:${session}`, kind: "conversation", project: slug, title: `Conversation in ${project.title}`, agent, startedAt: times.first, endedAt: answering ? null : times.last, state: answering ? "working" : now ? "open" : "done" });
+      }
     }
     return { rows, untimed };
   }

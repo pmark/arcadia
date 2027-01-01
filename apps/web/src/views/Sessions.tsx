@@ -40,6 +40,8 @@ export function SessionsPage({ tab, open }: { tab: SessionsTab; open?: string })
   const [hours, setHours] = useState<SessionsHours>(24);
   const [project, setProject] = useState("");
   const clock = useClock();
+  // The link's session is gone to once: changing a filter draws the list again, and must keep the operator where they are.
+  const arrived = useRef<string | null>(null);
   const read = useRead(`sessions:${hours}`, (s) => s.allSessions?.(hours) ?? Promise.resolve(null));
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
@@ -77,7 +79,7 @@ export function SessionsPage({ tab, open }: { tab: SessionsTab; open?: string })
       ) : (
         <>
           <Stale read={read} />
-          {tab === "overview" ? <Overview {...ctx} needs={knowsNeeds ? needs : null} /> : tab === "list" ? <List key={open} {...ctx} start={open} /> : ctx.view.sessions.length ? <SessionMapView {...ctx} /> : <div className="panel"><p className="muted">No session in this time.</p></div>}
+          {tab === "overview" ? <Overview {...ctx} needs={knowsNeeds ? needs : null} /> : tab === "list" ? <List key={open} {...ctx} start={open} arrived={arrived} /> : ctx.view.sessions.length ? <SessionMapView {...ctx} /> : <div className="panel"><p className="muted">No session in this time.</p></div>}
           <Coverage view={ctx.view} />
         </>
       )}
@@ -264,21 +266,31 @@ function Fold({ title, empty = false, children }: { title: string; empty?: boole
   );
 }
 
-function List({ start, ...ctx }: Ctx & { /** The session a link asked for. */ start?: string }) {
+function List({ start, arrived, ...ctx }: Ctx & { /** The session a link asked for. */ start?: string; arrived: { current: string | null } }) {
   const { view, now, titleOf } = ctx;
   const [words, setWords] = useState("");
   const [kind, setKind] = useState("");
   const [group, setGroup] = useState<SessionGroup>("");
   const [sort, setSort] = useState<{ by: SessionSort; down: boolean }>({ by: "active", down: true });
-  const [limit, setLimit] = useState(LIST_FIRST);
-  const [open, setOpen] = useState<string | null>(start ?? null);
+  // A review gets another id once it ends, so a link to one under way finds that pull request's latest.
+  const [asked] = useState(() => {
+    if (!start) return null;
+    const pr = /^review:(.+#\d+)@/.exec(start)?.[1];
+    const newest = sortRows(view.sessions, "active", true, { from: viewFrom(view), now, titleOf });
+    const at = newest.findIndex((s) => s.id === start);
+    const found = at >= 0 || !pr ? at : newest.findIndex((s) => s.kind === "review" && s.pr === pr);
+    return { id: newest[found]?.id ?? null, at: found };
+  });
+  const [limit, setLimit] = useState(Math.max(LIST_FIRST, (asked?.at ?? 0) + 1));
+  const [open, setOpen] = useState<string | null>(asked?.id ?? null);
   const table = useRef<HTMLTableElement>(null);
   useEffect(() => {
-    if (!start) return;
+    if (!start || arrived.current === start) return;
+    arrived.current = start;
     const at = table.current?.querySelector<HTMLElement>('.sessions-open[aria-expanded="true"]');
     at?.scrollIntoView({ block: "center" });
     at?.focus({ preventScroll: true });
-  }, [start]);
+  }, [start, arrived]);
   const query = useDeferredValue(words);
   const from = viewFrom(view);
   const rows = sortRows(view.sessions.filter((s) => (!kind || s.kind === kind) && matches(s, query)), sort.by, sort.down, { from, now, titleOf });
@@ -298,6 +310,7 @@ function List({ start, ...ctx }: Ctx & { /** The session a link asked for. */ st
         <Choice label="Group by" value={group} onChange={(v) => setGroup(v as SessionGroup)} options={[["", "Nothing"], ["project", "Project"], ["work", "Shared work"], ["state", "State"]]} />
         <div className="phone-only"><Choice label="Sort by" value={sort.by} onChange={(v) => setSort({ by: v as SessionSort, down: !["title", "project", "state"].includes(v) })} options={columns.map(([by, label]): [string, string] => [by, label])} /></div>
       </div>
+      {asked && !asked.id && <p className="muted" role="status">The session you asked for isn't in this time.</p>}
       {rows.length === 0 ? <p className="muted">No session matches.</p> : (
         <table ref={table} className="sessions-table sessions-list">
           <thead>

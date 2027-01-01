@@ -140,6 +140,13 @@ it("lists each Project's conversation, with only what it used in the chosen time
   expect(r.read(24).gaps[0]).toContain("1 conversation has no log here");
 });
 
+it("says a conversation is being answered while its log is being written", () => {
+  project([]);
+  transcript(uuid(5), [said("new", ago(1 / 60), { input_tokens: 7, output_tokens: 2 })]);
+  json(path.join(state, "web/coordinator-sessions.agent-sdk.json"), { a: { session: uuid(5) } });
+  expect(reader().read(24).sessions).toMatchObject([{ kind: "conversation", state: "working", endedAt: null, tokens: { input: 7 } }]);
+});
+
 it("keeps the end of a worker that was stopped before it wrote anything", () => {
   // Claude Code writes its run log only with its last answer, so a stopped run's log is as old as its start.
   run("wrk_k", "claude", "", 8);

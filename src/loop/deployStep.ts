@@ -79,11 +79,12 @@ const GENERIC_WORDS = new Set(("a an the it its this that to from of with under 
 /** Set to 1 to have changes that wait only for the beta channel raise a deploy step again. */
 export const BETA_DEPLOYS_ENV = "ARCADIA_BETA_DEPLOYS";
 const BETA_WORDS = new Set([...GENERIC_WORDS, ...("arcadia beta pilot channel release promote checked checks check pass passes passed ci green " +
-  "host hosts mac macs operator checkout repository repo commit revision sha merged-main-sha same automatically pick up in on at for before").split(" ")]);
+  "host hosts mac macs operator checkout repository repo commit revision sha merged-main-sha merged-commit same automatically pick up in on at for before " +
+  "installed beta-installed running serving service dev main-tracking followed if automatic updates are off approved approval promoted promotion").split(" ")]);
 
 /**
  * Whether a deploy note asks only for the beta channel: promote-beta.sh, and
- * the beta machines picking it up. That script ships everything on main in
+ * the beta machines picking it up (or only that second half, naming the beta). That script ships everything on main in
  * one run, by hand, whenever the next beta goes out, so a step per change
  * says nothing the next beta doesn't already cover. As narrow as
  * appOnlyShip: any other command, setting or word keeps the step.
@@ -91,8 +92,9 @@ const BETA_WORDS = new Set([...GENERIC_WORDS, ...("arcadia beta pilot channel re
 export function betaOnlyShip(ship: string, env: NodeJS.ProcessEnv): boolean {
   if (env[BETA_DEPLOYS_ENV] === "1" || ship.length >= 500) return false;
   const promote = /(?<![\w./-])(?:bash )?(?:\.\/)?scripts\/pilot\/promote-beta\.sh(?![\w-])/g;
-  if (!promote.test(ship)) return false;
-  const rest = ship.replace(promote, " ").replace(/\barcadia-app (?:update|restart)(?![\w-])/g, " ");
+  const appCommands = /\barcadia-app (?:update|restart)(?![\w-])(?: && arcadia-app (?:update|restart)(?![\w-]))*/g;
+  if (!promote.test(ship) && !(appCommands.test(ship) && /\bbeta\b/i.test(ship))) return false;
+  const rest = ship.replace(promote, " ").replace(appCommands, " ");
   // Only the beta machines' own arcadia-app restarts are the beta's: any other restart or build is a step of its own.
   if (/[$=`|&]|--|\b(?:re)?(?:start|build|install|pull|press)\b/i.test(rest)) return false;
   return (rest.toLowerCase().match(/[a-z0-9_.'’/-]+/g) ?? []).every((word) => BETA_WORDS.has(word.replace(/['’]s$/, "").replace(/[.]$/, "")));

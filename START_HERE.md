@@ -946,8 +946,10 @@ and `undo`.
 Agent Asks waiting for your Accept or Reject also appear in the Operator app,
 as cards that need you, beside its own cards: each Project's 20 newest from
 the last 30 days that ask you to choose (not logs or completions). Accept or Reject there
-settles the Ask exactly as the To-do page below does. Older Asks stay on the
-To-do page. The host turns this off with `ARCADIA_OPERATOR_ASKS=0`.
+settles the Ask exactly as the To-do page below does. A proposal that only
+records an idea or a handoff changes nothing when accepted, so it gets no card.
+It stays on the To-do page, as older Asks do. The host turns the cards off with
+`ARCADIA_OPERATOR_ASKS=0`, or shows those proposals too with `ARCADIA_OPERATOR_ASKS=all`.
 
 Open **Runs** at <http://arcadia-1.alpine-rattlesnake.ts.net:3020/runs> (on
 this Mac: <http://127.0.0.1:3020/runs>). It leads with the buttons you come for:

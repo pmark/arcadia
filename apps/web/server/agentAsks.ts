@@ -94,11 +94,26 @@ export function askCard(item: AgentAskPendingItem): DecisionCard {
  */
 const NOT_A_CHOICE = new Set(["log", "complete"]);
 
+/** Set to "all" to show every pending proposal as a card again. */
+const SHOW_ALL = "all";
+
+/**
+ * A proposal that asks nothing. Accepting one keeps it as evidence and changes
+ * no plan, queue or project (src/ask/settlement.ts, case "proposal"), so it is
+ * not a choice that waits on the operator: agents file design notes, handoffs
+ * and ideas this way, and 44 of the 65 Ask cards on the operator's Mac were
+ * these (2026-12-31). It stays pending, in `arcadia agent-ask pending` and the
+ * dashboard's To-do. One that carries a question, options or a required
+ * Decision still asks, and keeps its card.
+ */
+export const asksNothing = (item: Pick<AgentAskPendingItem, "intent" | "gateQuestion" | "options" | "requiredDecisions">): boolean =>
+  item.intent === "proposal" && !item.gateQuestion?.trim() && !item.options?.length && !item.requiredDecisions?.length;
+
 /** Asks that wait for the operator's choice inside the window, newest first. */
-export function waitingAsks(items: readonly AgentAskPendingItem[], now: Date, windowDays: number): AgentAskPendingItem[] {
+export function waitingAsks(items: readonly AgentAskPendingItem[], now: Date, windowDays: number, env: NodeJS.ProcessEnv = process.env): AgentAskPendingItem[] {
   const since = now.getTime() - windowDays * 24 * 60 * 60 * 1000;
   return items
-    .filter((item) => !NOT_A_CHOICE.has(item.intent))
+    .filter((item) => !NOT_A_CHOICE.has(item.intent) && (env[ASK_CARDS_OFF_ENV] === SHOW_ALL || !asksNothing(item)))
     .filter((item) => {
       const at = Date.parse(item.createdAt);
       return Number.isFinite(at) && at >= since;

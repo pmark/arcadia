@@ -3,6 +3,8 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { SourceProvider } from "../client/data.tsx";
+import { createHttpSource } from "../client/http.ts";
+import { hostReachable, trackNetwork } from "../client/network.ts";
 import { href, parse } from "../client/router.ts";
 import { AgentsNow } from "../components/AgentsNow.tsx";
 import type { OperatorSource, SessionGlance, SessionsNow } from "../contract/operator.ts";
@@ -51,6 +53,7 @@ it("follows along by itself, says when it can't, and keeps the last it knew", as
     expect(div.textContent).toContain("Finished 5 min ago");
     answer = async () => { throw new Error("gone"); };
     await settle(5_000);
+    expect(div.querySelector("h2")!.textContent).toBe("No agent was working");
     expect(div.querySelector('[role="status"]')!.textContent).toContain("from its last look");
     expect(div.textContent).toContain("Page 1");
   } finally { done(); }
@@ -65,7 +68,7 @@ it("uses plain words only, and isn't there on a host that can't read sessions", 
   delete source.sessionsNow;
   const none = await draw(source, <AgentsNow projects={[]} />);
   try { expect(none.div.textContent).toBe(""); } finally { none.done(); }
-  expect(() => ROUTES.sessionsNow.call(source, {}, new URLSearchParams())).toThrow("Update Arcadia");
+  expect(() => ROUTES.sessionsNow.call(source)).toThrow("Update Arcadia");
 });
 
 it("opens the list on the session a link names", async () => {
@@ -76,4 +79,45 @@ it("opens the list on the session a link names", async () => {
   try {
     expect(div.querySelector('.sessions-open[aria-expanded="true"]')!.textContent).toContain("App Store");
   } finally { done(); }
+});
+
+it("finds a linked session far down a busy day, a review that has since ended, and says when it's gone; a filter never takes the operator back to it", async () => {
+  Element.prototype.scrollIntoView = () => {};
+  const source = createFixtureSource();
+  const view = await source.allSessions!(24);
+  const ago = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+  const same = Array.from({ length: 60 }, (_, i) => ({ ...view.sessions[1], id: `worker:x${i}`, title: "Same work", startedAt: ago(1), endedAt: ago(0.5) }));
+  const busy: OperatorSource = { ...source, allSessions: async (hours) => ({ ...view, hours, sessions: [...same, ...view.sessions] }) };
+  const opened = (div: HTMLElement) => div.querySelector('.sessions-open[aria-expanded="true"]');
+  const far = await draw(busy, <SessionsPage tab="list" open="worker:b1" />);
+  try {
+    expect(opened(far.div)!.textContent).toContain("App Store");
+    expect(document.activeElement).toBe(opened(far.div));
+    const period = [...far.div.querySelectorAll("label")].find((l) => l.textContent.startsWith("Period"))!.querySelector("select")!;
+    period.focus();
+    await act(async () => { period.value = "168"; period.dispatchEvent(new Event("change", { bubbles: true })); });
+    await settle(10);
+    expect(opened(far.div)).not.toBeNull();
+    expect(document.activeElement).toBe(period);
+  } finally { far.done(); }
+  const review = await draw(busy, <SessionsPage tab="list" open="review:demo/ppn#41@abc" />);
+  try { expect(opened(review.div)!.textContent).toContain("Let clients pick a time"); } finally { review.done(); }
+  const gone = await draw(busy, <SessionsPage tab="list" open="worker:gone" />);
+  try { expect(gone.div.textContent).toContain("isn't in this time"); } finally { gone.done(); }
+});
+
+it("asks a host without this no more, and a failed look says nothing about the home's own reads", async () => {
+  const fetcher = vi.fn(async () => new Response(JSON.stringify({ error: "not_found", message: "No such route" }), { status: 404 }));
+  const target = { fetch: fetcher as typeof fetch };
+  trackNetwork(target);
+  vi.stubGlobal("fetch", target.fetch);
+  const old = await draw(createHttpSource(), <AgentsNow projects={[]} />);
+  try {
+    await settle(20_000);
+    expect(old.div.textContent).toBe("");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    fetcher.mockRejectedValue(new TypeError("gone"));
+    await expect(target.fetch("/api/v1/sessions/now")).rejects.toThrow("gone");
+    expect(hostReachable()).toBe(true);
+  } finally { old.done(); vi.unstubAllGlobals(); }
 });

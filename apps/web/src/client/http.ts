@@ -133,9 +133,9 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
     for (const [k, v] of Object.entries(query)) if (v !== undefined) qs.set(k, String(v));
     const url = `${base}${OPERATOR_API_PREFIX}${fillPath(def.path, params)}${qs.toString() ? `?${qs.toString()}` : ""}`;
     if (def.method === "GET") {
-      const signal = name === "activity" ? AbortSignal.timeout(10_000) : undefined;
+      const signal = name === "activity" ? AbortSignal.timeout(10_000) : name === "sessionsNow" ? AbortSignal.timeout(30_000) : undefined;
       return read<T>(url, signal).catch((error: unknown) => {
-        if (signal?.aborted) throw new OperatorError("unavailable", "Activity history took too long to load.");
+        if (signal?.aborted && name === "activity") throw new OperatorError("unavailable", "Activity history took too long to load.");
         throw error;
       });
     }

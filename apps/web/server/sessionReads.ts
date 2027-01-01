@@ -18,7 +18,7 @@ export interface SessionReads {
 }
 
 const STUCK_MS = 5 * 60_000;
-/** Open pages ask every few seconds; one reading serves them all for this long. Zen shows the day live (client/sessionsNow.ts), and reading it takes under a tenth of a second. */
+/** Open pages ask every few seconds; one reading serves them all for this long. Zen shows the day live (client/sessionsNow.ts), and reading it again took 67 ms on the operator's Mac. */
 const FRESH_MS = { 24: 4_000, 168: 15_000 };
 /** An unchanged view still moves its period on this often. */
 const SAME_MS = 10 * 60_000;

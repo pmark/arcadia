@@ -21,25 +21,35 @@ const RECENT = 3;
 
 const KIND: Record<SessionGlance["kind"], string> = { worker: "Building", review: "Checking a change", conversation: "A conversation", direct: "Opened by hand" };
 
-export function agentsLine(working: number): string {
+/** `late`: the last look failed, so it says what was so, not what is. */
+export function agentsLine(working: number, late = false): string {
+  if (late) return working === 0 ? "No agent was working" : `${working} ${working === 1 ? "agent was" : "agents were"} working`;
   return working === 0 ? "No agent is working right now" : `${working} ${working === 1 ? "agent is" : "agents are"} working now`;
+}
+
+/** What it is doing, or what came of it and when. */
+function doing(row: SessionGlance, now: number): string {
+  const span = glanceSpan(row.at, now);
+  const long = span && span !== "now" ? ` for ${span}` : "";
+  // A conversation is open for days: how long says nothing about what it does now.
+  if (row.state === "working") return row.kind === "conversation" ? "Answering now" : `${stateWords(row)}${long}`;
+  if (row.state === "open") return `Quiet${long}`;
+  if (row.state === "waiting") return `${stateWords(row)}${long}`;
+  return `${row.state === "settled" ? "Stopped" : stateWords(row)}${span ? (span === "now" ? " just now" : ` ${span} ago`) : ""}`;
 }
 
 function Row({ row, projects, now }: { row: SessionGlance; projects: readonly ProjectSummary[]; now: number }) {
   const project = projects.find(({ slug }) => slug === row.project);
   const title = zenWords(plainTitle(row.title), projects) ?? KIND[row.kind];
-  const span = glanceSpan(row.at, now);
-  const working = row.state === "working";
-  const when = !span ? "" : span === "now" ? "just now" : working ? `for ${span}` : `${span} ago`;
   return (
     <li>
       <a className="agents-row" href={href({ name: "sessions", tab: "list", open: row.id })}>
-        <span aria-hidden="true"><StatusGlyph status={ROW_STATUS[row.state]} size="md" still={!working} /></span>
+        <span aria-hidden="true"><StatusGlyph status={ROW_STATUS[row.state]} size="md" still={row.state !== "working"} /></span>
         <span className="agents-words">
           <span className="agents-title">{title}</span>
           <span className="t-small agents-where">
             {project && <Scope kind="project" brand={project.brand}><Mark brand={project.brand} size="sm" fallback={project.title} project={project.slug} decorative /></Scope>}
-            <span>{[project ? zenProjectName(project, projects) : "", row.state === "open" ? (span === "now" ? "Open" : `Quiet for ${span ?? "a while"}`) : [stateWords(row), when].filter(Boolean).join(" ")].filter(Boolean).join(". ")}</span>
+            <span>{[project ? zenProjectName(project, projects) : "", doing(row, now)].filter(Boolean).join(". ")}</span>
           </span>
         </span>
         <span className="chevron" aria-hidden="true" />
@@ -60,7 +70,7 @@ export function AgentsNow({ projects, only, panel = false }: { projects: readonl
     <section className={`stack agents-now${panel ? " panel zen-panel" : ""}`} aria-labelledby="agents-now">
       <div className="spread agents-head">
         {only ? <h3 id="agents-now" className="t-heading">Recent</h3>
-          : <h2 id="agents-now" className="t-heading">{data ? agentsLine(data.working) : state === "late" ? "Agents" : "Looking for agents"}</h2>}
+          : <h2 id="agents-now" className="t-heading">{data ? agentsLine(data.working, state === "late") : state === "late" ? "Agents" : "Looking for agents"}</h2>}
         <a className="btn btn-quiet" href={href({ name: "sessions", tab: "overview" })}>All sessions</a>
       </div>
       {state === "late" && <p className="t-small" role="status">{data ? "Arcadia couldn't check just now. This is from its last look." : "Arcadia can't check on them right now."}</p>}
