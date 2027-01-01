@@ -10,7 +10,7 @@
  * and what a look for watched sessions finds (sessions.json).
  * What was never recorded stays absent; nothing is guessed or drawn as zero.
  */
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import path from "node:path";
 import { DirectSessions, SESSION_AGENTS, defaultFindPaths } from "./directSessions.js";
 import { claudeConfigDir, subagentFiles } from "./harness/claudeTranscript.js";
@@ -113,6 +113,20 @@ const REREAD_MS = HOUR;
 const STUCK_AFTER_MS = HOUR / 2;
 /** A conversation whose log was written this lately is being answered. */
 const ANSWERING_MS = 90_000;
+/** Enough of a log's end to hold its last time; if it doesn't, the whole log is read. */
+const TAIL_BYTES = 262_144;
+const stampsIn = (text: string): string[] => [...text.matchAll(/"timestamp":"(\d{4}-\d\d-\d\dT[\d:.]+Z)"/g)].map((m) => m[1]);
+
+function tailOf(file: string, size: number): string {
+  const fd = openSync(file, "r");
+  try {
+    const bytes = Buffer.alloc(Math.min(size, TAIL_BYTES));
+    return bytes.toString("utf8", 0, readSync(fd, bytes, 0, bytes.length, size - bytes.length));
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** Counting stops here and goes on at the next read, so the first read of a busy week still answers. */
 const COUNT_BUDGET_MS = 3_000;
 const RUNNING_COUNT_MS = 60_000;
@@ -419,8 +433,10 @@ export class SessionsReader {
       const size = statSync(file).size;
       const known = this.times.get(file);
       if (known?.size === size) return known;
-      const stamps = [...logText(file).matchAll(/"timestamp":"(\d{4}-\d\d-\d\dT[\d:.]+Z)"/g)];
-      const times = { size, first: stamps[0]?.[1] ?? null, last: stamps.at(-1)?.[1] ?? null };
+      // A log only grows: once its start is known, its last time is near its end, and a long one isn't read whole every few seconds.
+      const grown = known?.first && size > known.size && file.endsWith(".jsonl") ? stampsIn(tailOf(file, size)).at(-1) : undefined;
+      const stamps = grown ? [known!.first!, grown] : stampsIn(logText(file));
+      const times = { size, first: stamps[0] ?? null, last: stamps.at(-1) ?? null };
       this.times.set(file, times);
       return times;
     } catch {

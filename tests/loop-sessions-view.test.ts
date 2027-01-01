@@ -147,6 +147,21 @@ it("says a conversation is being answered while its log is being written", () =>
   expect(reader().read(24).sessions).toMatchObject([{ kind: "conversation", state: "working", endedAt: null, tokens: { input: 7 } }]);
 });
 
+it("follows a long conversation as its log grows, and keeps its start", () => {
+  project([]);
+  const file = path.join(dir, `claude/projects/somewhere/${uuid(6)}.jsonl`);
+  transcript(uuid(6), [said("old", ago(5), { input_tokens: 1, output_tokens: 1 })]);
+  json(path.join(state, "web/coordinator-sessions.agent-sdk.json"), { a: { session: uuid(6) } });
+  const r = reader();
+  expect(r.read(24).sessions).toMatchObject([{ state: "open", startedAt: ago(5), endedAt: ago(5) }]);
+  const long = "x".repeat(300_000);
+  appendFileSync(file, `\n{"text":"${long}"}\n{"timestamp":"${ago(2)}"}\n`);
+  expect(r.read(24).sessions).toMatchObject([{ state: "open", startedAt: ago(5), endedAt: ago(2) }]);
+  // A last line longer than the part read: the whole log still gives its last time.
+  appendFileSync(file, `{"timestamp":"${ago(1)}","text":"${long}"}\n`);
+  expect(r.read(24).sessions).toMatchObject([{ startedAt: ago(5), endedAt: ago(1) }]);
+});
+
 it("keeps the end of a worker that was stopped before it wrote anything", () => {
   // Claude Code writes its run log only with its last answer, so a stopped run's log is as old as its start.
   run("wrk_k", "claude", "", 8);

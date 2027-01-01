@@ -31,3 +31,9 @@ it("puts a conversation being answered first, however long ago it began", () => 
   ] });
   expect(now.now.map(({ id }) => id)).toEqual(["c1", "w1"]);
 });
+
+it("shows each conversation and each session opened by hand, whatever they are called", () => {
+  const own = (id: string, kind: SessionRow["kind"], endedAt: string | null) => ({ ...row(id, endedAt ? "done" : "working", "2026-12-31T07:00:00Z", endedAt, "Same words"), kind });
+  const now = sessionsNow({ sessions: [own("d1", "direct", null), own("d2", "direct", "2026-12-31T09:00:00Z"), own("d3", "direct", "2026-12-31T08:00:00Z"), own("c1", "conversation", "2026-12-31T07:30:00Z")] });
+  expect(now.recent.map(({ id }) => id)).toEqual(["d2", "d3", "c1"]);
+});
