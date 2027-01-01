@@ -81,7 +81,7 @@ it takes. So a rover that needs the operator says, after its request, what
 waits on it by name and its minutes: "“Run the release test” waits on it. It
 takes about 10 minutes." The question over the scene says it under its own
 line, the rover's report in the tour and a visit's stop say it after the
-request, and the list says it under each request (`whyOf` and `whyFor` in
+request, and the list says it under each request (`whyFor` in
 `views/world.ts`).
 
 - These are the facts Project, Focus and Zen read: the shared order's
