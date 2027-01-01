@@ -205,7 +205,7 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
   const asRemote = handoff.side === "remote";
   const diary = place.name === "diary";
   /** These show one thing at a time, and nothing floats over it. */
-  const oneThing = place.name === "next" || place.name === "todo" || place.name === "brief" || place.name === "ask" || place.name === "everything";
+  const oneThing = place.name === "next" || place.name === "todo" || place.name === "brief" || place.name === "ask" || place.name === "everything" || place.name === "settings";
   const zenTalk = place.name === "zen-talk";
   const recapActive = recap.phase === "writing" || recap.phase === "voicing" || recap.phase === "playing";
   const { phase: recapPhase, stop: stopRecap } = recap;
