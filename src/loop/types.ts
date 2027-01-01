@@ -17,6 +17,7 @@ import type { ReleaseWatch } from "./releases.js";
 import type { CustomerPage } from "./customerPages.js";
 import type { CountingChoice, UsageSource } from "./productUsage.js";
 import type { Situation } from "./recovery.js";
+import type { DispatchStamp } from "./startupTelemetry.js";
 
 export const LOOP_SCHEMA = "arcadia-loop-v1" as const;
 
@@ -902,6 +903,8 @@ export interface WorkerStartRequest {
    * so a retry continues the work instead of redoing it.
    */
   prior?: { attemptId: string; workerId: string | null; links: string[] } | null;
+  /** The dispatcher's startup stamp (startupTelemetry.ts), kept in the run's meta.json; absent from older callers. */
+  startup?: DispatchStamp;
 }
 
 /**

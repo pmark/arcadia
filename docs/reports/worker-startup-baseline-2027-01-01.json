@@ -1,0 +1,681 @@
+{
+  "generatedAt": "2027-01-01T08:14:40.044Z",
+  "since": "2026-12-18",
+  "counts": {
+    "folders": 432,
+    "instrumented": 0,
+    "running": 36,
+    "multiAgentCases": 0,
+    "revisionKnown": 23,
+    "permissionsKnown": 0
+  },
+  "rows": [
+    {
+      "kind": "build",
+      "harness": "claude",
+      "model": "claude-opus-5-5",
+      "effort": "unknown",
+      "briefVariant": "current",
+      "start": "fresh",
+      "cache": "warm",
+      "runs": 111,
+      "noUsefulAction": 1,
+      "failedOrNoOutcome": 5,
+      "retries": 6,
+      "known": {
+        "firstRequest": 111,
+        "firstUseful": 110,
+        "wholeTokens": 111
+      },
+      "median": {
+        "briefBytes": 20022,
+        "firstRequestTotal": 54627,
+        "firstRequestUncached": 37689,
+        "firstRequestCached": 17037,
+        "msToFirstRequest": 12985,
+        "msToFirstUseful": 24797,
+        "contextRetrievals": 0,
+        "wholeAttemptMs": 1542017,
+        "wholeTokens": 5070262
+      }
+    },
+    {
+      "kind": "build",
+      "harness": "claude",
+      "model": "claude-opus-5-5",
+      "effort": "unknown",
+      "briefVariant": "current",
+      "start": "fresh",
+      "cache": "cold",
+      "runs": 41,
+      "noUsefulAction": 0,
+      "failedOrNoOutcome": 3,
+      "retries": 7,
+      "known": {
+        "firstRequest": 41,
+        "firstUseful": 41,
+        "wholeTokens": 41
+      },
+      "median": {
+        "briefBytes": 15529,
+        "firstRequestTotal": 48019,
+        "firstRequestUncached": 48019,
+        "firstRequestCached": 0,
+        "msToFirstRequest": 10823,
+        "msToFirstUseful": 22047,
+        "contextRetrievals": 0,
+        "wholeAttemptMs": 1395580,
+        "wholeTokens": 4741619
+      }
+    },
+    {
+      "kind": "build",
+      "harness": "codex",
+      "model": "gpt-6.2-sol",
+      "effort": "high",
+      "briefVariant": "current",
+      "start": "fresh",
+      "cache": "warm",
+      "runs": 85,
+      "noUsefulAction": 0,
+      "failedOrNoOutcome": 12,
+      "retries": 6,
+      "known": {
+        "firstRequest": 85,
+        "firstUseful": 85,
+        "wholeTokens": 85
+      },
+      "median": {
+        "briefBytes": 19601,
+        "firstRequestTotal": 25434,
+        "firstRequestUncached": 12477,
+        "firstRequestCached": 13056,
+        "msToFirstRequest": 33335,
+        "msToFirstUseful": 29777,
+        "contextRetrievals": 9,
+        "wholeAttemptMs": 1611305,
+        "wholeTokens": 16127609
+      }
+    },
+    {
+      "kind": "build",
+      "harness": "codex",
+      "model": "gpt-6.2-sol",
+      "effort": "medium",
+      "briefVariant": "current",
+      "start": "fresh",
+      "cache": "warm",
+      "runs": 43,
+      "noUsefulAction": 0,
+      "failedOrNoOutcome": 8,
+      "retries": 0,
+      "known": {
+        "firstRequest": 43,
+        "firstUseful": 43,
+        "wholeTokens": 43
+      },
+      "median": {
+        "briefBytes": 19928,
+        "firstRequestTotal": 25649,
+        "firstRequestUncached": 12593,
+        "firstRequestCached": 13056,
+        "msToFirstRequest": 23261,
+        "msToFirstUseful": 28249,
+        "contextRetrievals": 5,
+        "wholeAttemptMs": 1045546,
+        "wholeTokens": 7482671
+      }
+    },
+    {
+      "kind": "build",
+      "harness": "codex",
+      "model": "gpt-6.3-astra",
+      "effort": "high",
+      "briefVariant": "current",
+      "start": "fresh",
+      "cache": "warm",
+      "runs": 14,
+      "noUsefulAction": 0,
+      "failedOrNoOutcome": 1,
+      "retries": 1,
+      "known": {
+        "firstRequest": 14,
+        "firstUseful": 14,
+        "wholeTokens": 14
+      },
+      "median": {
+        "briefBytes": 20316,
+        "firstRequestTotal": 23884,
+        "firstRequestUncached": 12748,
+        "firstRequestCached": 11136,
+        "msToFirstRequest": 38526,
+        "msToFirstUseful": 85221,
+        "contextRetrievals": 17,
+        "wholeAttemptMs": 2559843,
+        "wholeTokens": 16034210
+      }
+    },
+    {
+      "kind": "build",
+      "harness": "codex",
+      "model": "gpt-6.1-terra",
+      "effort": "high",
+      "briefVariant": "current",
+      "start": "fresh",
+      "cache": "warm",
+      "runs": 6,
+      "noUsefulAction": 0,
+      "failedOrNoOutcome": 6,
+      "retries": 0,
+      "known": {
+        "firstRequest": 6,
+        "firstUseful": 6,
+        "wholeTokens": 6
+      },
+      "median": {
+        "briefBytes": 18833,
+        "firstRequestTotal": 24239,
+        "firstRequestUncached": 12335,
+        "firstRequestCached": 11904,
+        "msToFirstRequest": 15413,
+        "msToFirstUseful": 17415,
+        "contextRetrievals": 9,
+        "wholeAttemptMs": 131394,
+        "wholeTokens": 534818
+      }
+    },
+    {
+      "kind": "build",
+      "harness": "codex",
+      "model": "gpt-6.1-terra",
+      "effort": "medium",
+      "briefVariant": "current",
+      "start": "fresh",
+      "cache": "warm",
+      "runs": 2,
+      "noUsefulAction": 0,
+      "failedOrNoOutcome": 2,
+      "retries": 0,
+      "known": {
+        "firstRequest": 2,
+        "firstUseful": 2,
+        "wholeTokens": 2
+      },
+      "median": {
+        "briefBytes": 10609,
+        "firstRequestTotal": 20798,
+        "firstRequestUncached": 8894,
+        "firstRequestCached": 11904,
+        "msToFirstRequest": 16621,
+        "msToFirstUseful": 18678,
+        "contextRetrievals": 1,
+        "wholeAttemptMs": 7283254,
+        "wholeTokens": 352986
+      }
+    },
+    {
+      "kind": "build",
+      "harness": "codex",
+      "model": "gpt-6.2-sol",
+      "effort": "medium",
+      "briefVariant": "current",
+      "start": "fresh",
+      "cache": "cold",
+      "runs": 1,
+      "noUsefulAction": 0,
+      "failedOrNoOutcome": 0,
+      "retries": 0,
+      "known": {
+        "firstRequest": 1,
+        "firstUseful": 1,
+        "wholeTokens": 1
+      },
+      "median": {
+        "briefBytes": 19950,
+        "firstRequestTotal": 25582,
+        "firstRequestUncached": 25582,
+        "firstRequestCached": 0,
+        "msToFirstRequest": 43449,
+        "msToFirstUseful": 49609,
+        "contextRetrievals": 10,
+        "wholeAttemptMs": 2840555,
+        "wholeTokens": 40179614
+      }
+    },
+    {
+      "kind": "build",
+      "harness": "codex",
+      "model": "gpt-6.1-terra",
+      "effort": "low",
+      "briefVariant": "current",
+      "start": "fresh",
+      "cache": "warm",
+      "runs": 1,
+      "noUsefulAction": 0,
+      "failedOrNoOutcome": 1,
+      "retries": 0,
+      "known": {
+        "firstRequest": 1,
+        "firstUseful": 1,
+        "wholeTokens": 1
+      },
+      "median": {
+        "briefBytes": 8822,
+        "firstRequestTotal": 21194,
+        "firstRequestUncached": 9290,
+        "firstRequestCached": 11904,
+        "msToFirstRequest": 21593,
+        "msToFirstUseful": 21339,
+        "contextRetrievals": 6,
+        "wholeAttemptMs": 857106,
+        "wholeTokens": 1852243
+      }
+    },
+    {
+      "kind": "investigation",
+      "harness": "claude",
+      "model": "claude-opus-5-5",
+      "effort": "unknown",
+      "briefVariant": "current",
+      "start": "fresh",
+      "cache": "cold",
+      "runs": 2,
+      "noUsefulAction": 0,
+      "failedOrNoOutcome": 0,
+      "retries": 0,
+      "known": {
+        "firstRequest": 2,
+        "firstUseful": 2,
+        "wholeTokens": 2
+      },
+      "median": {
+        "briefBytes": 12436,
+        "firstRequestTotal": 47812,
+        "firstRequestUncached": 47812,
+        "firstRequestCached": 0,
+        "msToFirstRequest": 8822,
+        "msToFirstUseful": 14243,
+        "contextRetrievals": 1,
+        "wholeAttemptMs": 514785,
+        "wholeTokens": 2813375
+      }
+    },
+    {
+      "kind": "investigation",
+      "harness": "claude",
+      "model": "claude-opus-5-5",
+      "effort": "unknown",
+      "briefVariant": "current",
+      "start": "fresh",
+      "cache": "warm",
+      "runs": 2,
+      "noUsefulAction": 0,
+      "failedOrNoOutcome": 1,
+      "retries": 1,
+      "known": {
+        "firstRequest": 2,
+        "firstUseful": 2,
+        "wholeTokens": 2
+      },
+      "median": {
+        "briefBytes": 16435,
+        "firstRequestTotal": 51089,
+        "firstRequestUncached": 35039,
+        "firstRequestCached": 16051,
+        "msToFirstRequest": 17889,
+        "msToFirstUseful": 24242,
+        "contextRetrievals": 0,
+        "wholeAttemptMs": 476116,
+        "wholeTokens": 2145437
+      }
+    },
+    {
+      "kind": "investigation",
+      "harness": "codex",
+      "model": "gpt-6.2-sol",
+      "effort": "high",
+      "briefVariant": "current",
+      "start": "fresh",
+      "cache": "warm",
+      "runs": 3,
+      "noUsefulAction": 0,
+      "failedOrNoOutcome": 0,
+      "retries": 0,
+      "known": {
+        "firstRequest": 3,
+        "firstUseful": 3,
+        "wholeTokens": 3
+      },
+      "median": {
+        "briefBytes": 17518,
+        "firstRequestTotal": 25061,
+        "firstRequestUncached": 12005,
+        "firstRequestCached": 13056,
+        "msToFirstRequest": 17200,
+        "msToFirstUseful": 38640,
+        "contextRetrievals": 6,
+        "wholeAttemptMs": 355335,
+        "wholeTokens": 1462888
+      }
+    },
+    {
+      "kind": "investigation",
+      "harness": "codex",
+      "model": "gpt-6.2-sol",
+      "effort": "medium",
+      "briefVariant": "current",
+      "start": "fresh",
+      "cache": "warm",
+      "runs": 1,
+      "noUsefulAction": 0,
+      "failedOrNoOutcome": 1,
+      "retries": 0,
+      "known": {
+        "firstRequest": 1,
+        "firstUseful": 1,
+        "wholeTokens": 1
+      },
+      "median": {
+        "briefBytes": 18020,
+        "firstRequestTotal": 25181,
+        "firstRequestUncached": 12125,
+        "firstRequestCached": 13056,
+        "msToFirstRequest": 31927,
+        "msToFirstUseful": 57352,
+        "contextRetrievals": 2,
+        "wholeAttemptMs": 670682,
+        "wholeTokens": 3916318
+      }
+    },
+    {
+      "kind": "other",
+      "harness": "claude",
+      "model": "claude-opus-5-5",
+      "effort": "unknown",
+      "briefVariant": "current",
+      "start": "resumed",
+      "cache": "warm",
+      "runs": 19,
+      "noUsefulAction": 0,
+      "failedOrNoOutcome": 0,
+      "retries": 19,
+      "known": {
+        "firstRequest": 19,
+        "firstUseful": 19,
+        "wholeTokens": 19
+      },
+      "median": {
+        "briefBytes": 2719,
+        "firstRequestTotal": 264853,
+        "firstRequestUncached": 8312,
+        "firstRequestCached": 255492,
+        "msToFirstRequest": 5557,
+        "msToFirstUseful": 13521,
+        "contextRetrievals": 0,
+        "wholeAttemptMs": 653331,
+        "wholeTokens": 8146203
+      }
+    },
+    {
+      "kind": "other",
+      "harness": "claude",
+      "model": "claude-opus-5-5",
+      "effort": "unknown",
+      "briefVariant": "current",
+      "start": "fresh",
+      "cache": "warm",
+      "runs": 17,
+      "noUsefulAction": 0,
+      "failedOrNoOutcome": 3,
+      "retries": 5,
+      "known": {
+        "firstRequest": 17,
+        "firstUseful": 17,
+        "wholeTokens": 17
+      },
+      "median": {
+        "briefBytes": 18255,
+        "firstRequestTotal": 53978,
+        "firstRequestUncached": 37221,
+        "firstRequestCached": 17037,
+        "msToFirstRequest": 15377,
+        "msToFirstUseful": 21193,
+        "contextRetrievals": 0,
+        "wholeAttemptMs": 916544,
+        "wholeTokens": 5767998
+      }
+    },
+    {
+      "kind": "other",
+      "harness": "claude",
+      "model": "claude-opus-5-5",
+      "effort": "unknown",
+      "briefVariant": "current",
+      "start": "fresh",
+      "cache": "cold",
+      "runs": 9,
+      "noUsefulAction": 0,
+      "failedOrNoOutcome": 2,
+      "retries": 5,
+      "known": {
+        "firstRequest": 9,
+        "firstUseful": 9,
+        "wholeTokens": 9
+      },
+      "median": {
+        "briefBytes": 18209,
+        "firstRequestTotal": 53893,
+        "firstRequestUncached": 53893,
+        "firstRequestCached": 0,
+        "msToFirstRequest": 11613,
+        "msToFirstUseful": 20581,
+        "contextRetrievals": 0,
+        "wholeAttemptMs": 362389,
+        "wholeTokens": 2836602
+      }
+    },
+    {
+      "kind": "other",
+      "harness": "codex",
+      "model": "gpt-6.2-sol",
+      "effort": "high",
+      "briefVariant": "current",
+      "start": "fresh",
+      "cache": "warm",
+      "runs": 20,
+      "noUsefulAction": 0,
+      "failedOrNoOutcome": 9,
+      "retries": 4,
+      "known": {
+        "firstRequest": 20,
+        "firstUseful": 20,
+        "wholeTokens": 19
+      },
+      "median": {
+        "briefBytes": 18265,
+        "firstRequestTotal": 25256,
+        "firstRequestUncached": 12210,
+        "firstRequestCached": 13056,
+        "msToFirstRequest": 46193,
+        "msToFirstUseful": 53791,
+        "contextRetrievals": 12,
+        "wholeAttemptMs": 976268,
+        "wholeTokens": 9261861
+      }
+    },
+    {
+      "kind": "other",
+      "harness": "codex",
+      "model": "gpt-6.2-sol",
+      "effort": "medium",
+      "briefVariant": "current",
+      "start": "resumed",
+      "cache": "warm",
+      "runs": 8,
+      "noUsefulAction": 0,
+      "failedOrNoOutcome": 0,
+      "retries": 8,
+      "known": {
+        "firstRequest": 8,
+        "firstUseful": 8,
+        "wholeTokens": 8
+      },
+      "median": {
+        "briefBytes": 2616,
+        "firstRequestTotal": 296725,
+        "firstRequestUncached": 4194,
+        "firstRequestCached": 213885,
+        "msToFirstRequest": 15194,
+        "msToFirstUseful": 15918,
+        "contextRetrievals": 1,
+        "wholeAttemptMs": 624695,
+        "wholeTokens": 142584465
+      }
+    },
+    {
+      "kind": "other",
+      "harness": "codex",
+      "model": "gpt-6.2-sol",
+      "effort": "medium",
+      "briefVariant": "current",
+      "start": "fresh",
+      "cache": "warm",
+      "runs": 4,
+      "noUsefulAction": 0,
+      "failedOrNoOutcome": 2,
+      "retries": 0,
+      "known": {
+        "firstRequest": 4,
+        "firstUseful": 4,
+        "wholeTokens": 4
+      },
+      "median": {
+        "briefBytes": 17912,
+        "firstRequestTotal": 25183,
+        "firstRequestUncached": 12127,
+        "firstRequestCached": 13056,
+        "msToFirstRequest": 31693,
+        "msToFirstUseful": 115705,
+        "contextRetrievals": 8,
+        "wholeAttemptMs": 692589,
+        "wholeTokens": 6720812
+      }
+    },
+    {
+      "kind": "other",
+      "harness": "codex",
+      "model": "gpt-6.3-astra",
+      "effort": "high",
+      "briefVariant": "current",
+      "start": "fresh",
+      "cache": "warm",
+      "runs": 4,
+      "noUsefulAction": 0,
+      "failedOrNoOutcome": 0,
+      "retries": 0,
+      "known": {
+        "firstRequest": 4,
+        "firstUseful": 4,
+        "wholeTokens": 4
+      },
+      "median": {
+        "briefBytes": 19231,
+        "firstRequestTotal": 23613,
+        "firstRequestUncached": 12477,
+        "firstRequestCached": 11136,
+        "msToFirstRequest": 32502,
+        "msToFirstUseful": 62006,
+        "contextRetrievals": 24,
+        "wholeAttemptMs": 2172756,
+        "wholeTokens": 20978864
+      }
+    },
+    {
+      "kind": "other",
+      "harness": "codex",
+      "model": "gpt-6.2-sol",
+      "effort": "high",
+      "briefVariant": "current",
+      "start": "resumed",
+      "cache": "warm",
+      "runs": 1,
+      "noUsefulAction": 0,
+      "failedOrNoOutcome": 1,
+      "retries": 1,
+      "known": {
+        "firstRequest": 1,
+        "firstUseful": 1,
+        "wholeTokens": 1
+      },
+      "median": {
+        "briefBytes": 4122,
+        "firstRequestTotal": 348379,
+        "firstRequestUncached": 4169,
+        "firstRequestCached": 344210,
+        "msToFirstRequest": 12433,
+        "msToFirstUseful": 13137,
+        "contextRetrievals": 3,
+        "wholeAttemptMs": 40581,
+        "wholeTokens": 100205546
+      }
+    },
+    {
+      "kind": "other",
+      "harness": "codex",
+      "model": "gpt-6.3-astra",
+      "effort": "high",
+      "briefVariant": "current",
+      "start": "resumed",
+      "cache": "warm",
+      "runs": 1,
+      "noUsefulAction": 0,
+      "failedOrNoOutcome": 0,
+      "retries": 1,
+      "known": {
+        "firstRequest": 1,
+        "firstUseful": 1,
+        "wholeTokens": 1
+      },
+      "median": {
+        "briefBytes": 532,
+        "firstRequestTotal": 133822,
+        "firstRequestUncached": 122686,
+        "firstRequestCached": 11136,
+        "msToFirstRequest": 15076,
+        "msToFirstUseful": 25219,
+        "contextRetrievals": 12,
+        "wholeAttemptMs": 1721267,
+        "wholeTokens": 35626601
+      }
+    },
+    {
+      "kind": "other",
+      "harness": "codex",
+      "model": "gpt-6.1-terra",
+      "effort": "high",
+      "briefVariant": "current",
+      "start": "resumed",
+      "cache": "warm",
+      "runs": 1,
+      "noUsefulAction": 0,
+      "failedOrNoOutcome": 1,
+      "retries": 1,
+      "known": {
+        "firstRequest": 1,
+        "firstUseful": 1,
+        "wholeTokens": 1
+      },
+      "median": {
+        "briefBytes": 804,
+        "firstRequestTotal": 49681,
+        "firstRequestUncached": 2833,
+        "firstRequestCached": 46848,
+        "msToFirstRequest": 28808,
+        "msToFirstUseful": 10576,
+        "contextRetrievals": 2,
+        "wholeAttemptMs": 642975,
+        "wholeTokens": 5835983
+      }
+    }
+  ]
+}
