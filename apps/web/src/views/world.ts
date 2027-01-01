@@ -6,7 +6,7 @@
  * rover that needs them says so alike.
  */
 import { launchKey } from "../client/launches.ts";
-import type { Brand, DirectSessionView, Portfolio, ProjectSummary, ProjectWorkStatus, RankedWork, ReleasesView } from "../contract/operator.ts";
+import { PERSONA_IDS, type Brand, type DirectSessionView, type PersonaId, type Portfolio, type ProjectSummary, type ProjectWorkStatus, type RankedWork, type ReleasesView } from "../contract/operator.ts";
 import { personaName } from "../contract/personaNames.ts";
 import type { PrFlowView } from "../contract/prFlow.ts";
 import { frontProject, frontTitle, inPlainWords, mergeWords, plainTitle, troublesIn, type Front } from "./one.ts";
@@ -69,6 +69,8 @@ export interface Bot {
   /** The words themselves, where they are too technical to show unasked. */
   exact?: string;
   who: string;
+  /** Whose insignia it carries; null for a session that is none of the named agents. */
+  persona: PersonaId | null;
   /** What it runs on, such as "Claude Code"; null when unknown. */
   agent: string | null;
   /** `quiet`: its worker hasn't been heard from; it isn't called working. */
@@ -313,6 +315,7 @@ function crewOf(project: ProjectSummary, projects: Portfolio["projects"]): Bot[]
     id: task.id,
     ...inPlainWords(plainTitle(task.title), projects, "A step of this project"),
     who: personaName(task.persona),
+    persona: PERSONA_IDS.includes(task.persona) ? task.persona : null,
     agent: task.agent ?? null,
     state: task.state === "working" ? "working" : "quiet",
     startedAt: task.startedAt ?? null,
@@ -329,6 +332,7 @@ function guestOf(session: DirectSessionView, projects: Portfolio["projects"]): B
     id: session.key,
     ...inPlainWords(session.purpose ?? "", projects, "A session you opened"),
     who: session.name,
+    persona: null,
     agent: session.name,
     state: "working",
     startedAt: session.startedAt,

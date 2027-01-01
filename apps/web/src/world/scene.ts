@@ -476,13 +476,14 @@ export class RoverScene {
     // Each session known by name has its own robot; an older host only counts them.
     const short = rover.state === "short" && !rover.crew.length;
     const ids = rover.crew.length ? this.shown(unit) : Array.from({ length: Math.min(rover.bots, 6) }, () => "");
-    const crew = JSON.stringify([short, ids]);
+    const whose = new Map(rover.crew.map(({ id, persona }) => [id, persona]));
+    const crew = JSON.stringify([short, ids.map((id) => [id, whose.get(id) ?? null])]);
     if (unit.crew.userData.crew !== crew) {
       unit.crew.userData.crew = crew;
       unit.crew.children.forEach((child) => !(child instanceof THREE.Sprite) && child.traverse(free));
       unit.crew.clear();
       if (!short) for (const id of ids) {
-        const bot = makeBot();
+        const bot = makeBot(whose.get(id) ?? null);
         bot.userData.bot = id;
         unit.crew.add(bot);
       }
@@ -714,6 +715,9 @@ export class RoverScene {
       const z = broken ? spot.z + Math.sin(turn) * 2.7 : spot.z - spot.dz * behind + spot.dx * side * 1.9;
       child.position.set(x, y(x, z) + (still ? 0 : Math.abs(Math.sin(this.clock * (broken ? 6 : 3.4) + i * 1.7)) * 0.16), z);
       child.rotation.y = broken ? Math.atan2(z - spot.z, spot.x - x) : Math.atan2(-spot.dz, spot.dx);
+      // Its insignia turns to whoever is watching, so it is never seen edge-on or mirrored.
+      const sign = child.userData.sign as THREE.Object3D | undefined;
+      if (sign) sign.rotation.y = Math.atan2(this.camera.position.x - unit.site.position.x - x, this.camera.position.z - unit.site.position.z - z) - child.rotation.y;
     });
     for (const lamp of unit.lamps) {
       const lit = unit.t >= (lamp.userData.t as number) - 0.004;

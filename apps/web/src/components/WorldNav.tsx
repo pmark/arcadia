@@ -1,8 +1,9 @@
 /** Getting around the rover world (views/spots.ts): the way through one project, what stands at a stop, and the list of every session. */
 import { useEffect, useRef, useState } from "react";
-import type { ProjectSummary } from "../contract/operator.ts";
+import type { PersonaId, ProjectSummary } from "../contract/operator.ts";
 import { BASE, botWords, ROVER, sessionCount, type Spot, type SpotWords } from "../views/spots.ts";
 import type { Rover, World } from "../views/world.ts";
+import { Insignia } from "./Insignia.tsx";
 import { Mark } from "./Mark.tsx";
 import { useSheetFocus } from "./useSheetFocus.ts";
 
@@ -38,9 +39,9 @@ export function WorldNav({ rover, part, count, steps, onStep, onPart, onList }: 
     // Only the strip itself moves, never the page.
     if (at && strip.current) strip.current.scrollLeft = at.offsetLeft - (strip.current.clientWidth - at.clientWidth) / 2;
   }, [part, rover?.slug]);
-  const stop = (at: string, name: string) => (
+  const stop = (at: string, name: string, persona: PersonaId | null = null) => (
     <button key={at} type="button" className="world-stop" aria-label={name} title={name} aria-current={part === at ? "true" : undefined} onClick={() => onPart(at)}>
-      <Picture part={at} />
+      {persona ? <Insignia persona={persona} decorative /> : <Picture part={at} />}
     </button>
   );
   return (
@@ -51,7 +52,7 @@ export function WorldNav({ rover, part, count, steps, onStep, onPart, onList }: 
           <>
             {stop(BASE, `${rover.name}: its base`)}
             {stop(ROVER, `${rover.name}: its rover`)}
-            {rover.crew.map((bot) => stop(bot.id, `${bot.who}: ${bot.title}`))}
+            {rover.crew.map((bot) => stop(bot.id, `${bot.who}: ${bot.title}`, bot.persona))}
           </>
         )}
       </div>
@@ -115,6 +116,7 @@ export function BotList({ world, projects, maybeMore, onGo, onClose }: { world: 
                   <strong>{bot.title}</strong>
                   <span className="t-small">{rover.name}. {botWords(bot, rover.slug, now).said}</span>
                 </span>
+                {bot.persona && <Insignia persona={bot.persona} decorative />}
               </button>
             </li>
           )))}
