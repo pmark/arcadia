@@ -1,6 +1,7 @@
 /** GitHub reads through the gh CLI: the loop's merge check and the Focus Board's pull request reader. */
 import { execFile } from "node:child_process";
 import { parsePrUrl, unknownPr, type BoardPrState, type PrReader } from "./board.js";
+import { parseMergeAfter } from "./mergeAfter.js";
 import { addedOpenGaps, draftHold, NOT_BUILT_FILE, prHints } from "./notBuilt.js";
 import type { MergeCheck, MergeState } from "./tick.js";
 import type { OpenPr, PrFile } from "./prFlow.js";
@@ -228,6 +229,7 @@ export async function githubOpenPrs(repo: string): Promise<OpenPr[]> {
       const details = await githubPrReader(item.html_url);
       const partial = prHints(String(item.title ?? ""), String(item.body ?? ""));
       const hold = item.draft ? draftHold(String(item.title ?? ""), String(item.body ?? "")) : null;
+      const mergeAfter = parseMergeAfter(repo, item.body);
       let mergeableState = "unknown";
       try {
         const pr = (await ghJson(`repos/${repo}/pulls/${item.number}`)) as { mergeable_state?: string };
@@ -255,6 +257,7 @@ export async function githubOpenPrs(repo: string): Promise<OpenPr[]> {
         mergeableState,
         ...(partial.length > 0 ? { partial } : {}),
         ...(hold ? { hold } : {}),
+        ...(mergeAfter ? { mergeAfter } : {}),
         labels: (item.labels ?? []).map((l) => String(l.name ?? "")).filter(Boolean)
       } satisfies OpenPr;
     }

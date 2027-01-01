@@ -30,7 +30,7 @@ function open(over: Partial<OpenPr> = {}): OpenPr {
   };
 }
 
-function harness(opts: { prs?: OpenPr[]; repos?: string[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error; base?: Record<string, string> | Error; sync?: SyncResult[]; way?: { slug: string | null; line: string }[]; project?: string | null; fixing?: boolean; author?: DraftAuthor; gaps?: string[]; refuseFix?: boolean; refuseReady?: number; quietNow?: () => boolean; mergePings?: () => MergePings; holdFocusNotices?: PrFlowApiLike["holdFocusNotices"]; list?: (repo: string) => "ok" | "down"; during?: () => Promise<void> } = {}) {
+function harness(opts: { prs?: OpenPr[]; repos?: string[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; others?: Record<string, Partial<PullState> | Error>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error; base?: Record<string, string> | Error; sync?: SyncResult[]; way?: { slug: string | null; line: string }[]; project?: string | null; fixing?: boolean; author?: DraftAuthor; gaps?: string[]; refuseFix?: boolean; refuseReady?: number; quietNow?: () => boolean; mergePings?: () => MergePings; holdFocusNotices?: PrFlowApiLike["holdFocusNotices"]; list?: (repo: string) => "ok" | "down"; during?: () => Promise<void> } = {}) {
   const verdicts = opts.verdicts ?? { abc1234: "pass" };
   const started: ReviewRequest[] = [];
   const republished: string[] = [];
@@ -95,6 +95,9 @@ function harness(opts: { prs?: OpenPr[]; repos?: string[]; verdicts?: Record<str
       read: async (repo, n) => {
         calls.push(`read ${repo}#${n}`);
         if (badReads-- > 0) throw new Error("HTTP 502");
+        const other = opts.others?.[`${repo}#${n}`];
+        if (other instanceof Error) throw other;
+        if (other) return { ...pull, ...other };
         return { ...pull };
       },
       markReady: async (repo, n) => {
@@ -540,6 +543,55 @@ describe("PR flow auto-merge", () => {
     const view = await h.flow.sweep();
     expect(h.calls.filter((c) => c.startsWith("merge"))).toEqual([]);
     expect(view.prs[0].owner).toBe("operator");
+  });
+});
+
+describe("PR flow merge order", () => {
+  const AFTER = "Merge after: acme/reports#13";
+  const waiting = () => open({ mergeAfter: { after: [{ repo: "acme/reports", number: 13 }] } });
+
+  // 2027-01-01: two sites' changes merged by themselves before the report change in a third repository.
+  it("holds a finished pull request until the one it names in another repository has merged, and asks nobody", async () => {
+    const others: Record<string, Partial<PullState>> = { "acme/reports#13": { merged: false } };
+    const h = harness({ autoMerge: true, prs: [waiting()], pull: { body: AFTER }, others });
+    const view = await h.flow.sweep();
+    expect(h.calls.some((call) => call.startsWith("merge"))).toBe(false);
+    expect(view).toMatchObject({ waiting: 0 });
+    expect(view.prs[0]).toMatchObject({ stage: "checking", owner: "arcadia", move: "wait", why: expect.stringContaining("it merges after acme/reports#13, which hasn't merged yet") });
+    h.setClock(new Date(NOW.getTime() + 30 * 24 * 60 * 60_000));
+    expect((await h.flow.sweep()).prs[0]).toMatchObject({ stage: "checking", owner: "arcadia" });
+    expect(h.pings).toEqual([]);
+    others["acme/reports#13"] = { merged: true, state: "closed" };
+    await h.flow.sweep();
+    expect(h.calls).toContain("merge acme/storefront#12@abc1234");
+  });
+
+  it("refuses a press before its turn", async () => {
+    const h = harness({ pull: { body: AFTER }, others: { "acme/reports#13": {} } });
+    const result = await h.flow.act({ move: "merge", repo: "acme/storefront", number: 12, headSha: "abc1234" });
+    expect(result).toMatchObject({ ok: false, line: expect.stringContaining("it merges after acme/reports#13") });
+    expect(h.calls.some((call) => call.startsWith("merge"))).toBe(false);
+  });
+
+  it("never merges by itself when the line was added after the list was read", async () => {
+    const h = harness({ autoMerge: true, pull: { body: AFTER }, others: { "acme/reports#13": {} } });
+    await h.flow.sweep();
+    expect(h.calls.some((call) => call.startsWith("merge"))).toBe(false);
+  });
+
+  it("gives it to the operator when the one it waits for closed without merging, and lets their press merge it", async () => {
+    const h = harness({ autoMerge: true, prs: [waiting()], pull: { body: AFTER }, others: { "acme/reports#13": { state: "closed" } } });
+    const view = await h.flow.sweep();
+    expect(view.prs[0]).toMatchObject({ stage: "ready", owner: "operator", why: expect.stringContaining("closed without merging") });
+    expect(await h.flow.act({ move: "merge", repo: "acme/storefront", number: 12, headSha: "abc1234" })).toMatchObject({ ok: true });
+  });
+
+  it("waits out a failed read, and asks the operator after three in a row", async () => {
+    const h = harness({ autoMerge: true, prs: [waiting()], pull: { body: AFTER }, others: { "acme/reports#13": new Error("HTTP 404") } });
+    expect((await h.flow.sweep()).prs[0]).toMatchObject({ owner: "arcadia", move: "wait" });
+    await h.flow.sweep();
+    expect((await h.flow.sweep()).prs[0]).toMatchObject({ stage: "ready", owner: "operator", why: expect.stringContaining("couldn't say") });
+    expect(h.calls.some((call) => call.startsWith("merge"))).toBe(false);
   });
 });
 
