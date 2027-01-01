@@ -100,9 +100,12 @@ async function visit(size, [name, [query, hash, saved = {}]]) {
   });
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
+  // Chromium's headless shell crashes when a page asks whether speech can be heard on the device.
+  await page.addInitScript(() => { for (const Speech of [window.SpeechRecognition, window.webkitSpeechRecognition]) if (Speech) delete Speech.available; });
   await page.addInitScript((entries) => Object.entries(entries).forEach(([key, value]) => localStorage.setItem(key, value)), saved);
   await page.goto(`http://operator.test/?source=fixtures&${query}${hash}`);
   await page.locator("main").waitFor();
+  await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(700);
   const check = async (part) => {
     const found = await page.evaluate(look);
@@ -134,6 +137,7 @@ for (const size of [320, 390]) {
   }));
 }
 await browser.close();
-for (const line of problems) console.log(line);
+// To stderr: a test that runs this shows what it said there when it fails.
+for (const line of problems) console.error(line);
 console.log(problems.length ? `${problems.length} places where words don't fit.` : "Every word fits on every screen.");
 process.exitCode = problems.length ? 1 : 0;
