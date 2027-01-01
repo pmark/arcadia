@@ -99,7 +99,18 @@ describe("which ship notes wait only for the beta channel", () => {
     "run scripts/pilot/promote-beta.sh from Arcadia for the beta channel, then arcadia-app update on the pilot Operator Mac",
     "run scripts/pilot/promote-beta.sh from the Arcadia repository after merge to release to the beta channel. Beta hosts pick it up automatically or via arcadia-app update",
     "run scripts/pilot/promote-beta.sh from the Arcadia release checkout after the merged main commit passes its checks, then run arcadia-app update on the Operator Mac for the beta channel",
-    "run bash scripts/pilot/promote-beta.sh <merged-main-sha> from the release checkout"
+    "run bash scripts/pilot/promote-beta.sh <merged-main-sha> from the release checkout",
+    // The ten wordings that got past this rule into "Deploy 12 merged changes", 2026-12-31.
+    "run scripts/pilot/promote-beta.sh <merged-commit> from the Arcadia main checkout to promote to beta, then run arcadia-app update && arcadia-app restart on the Mac running the installed beta app",
+    "run scripts/pilot/promote-beta.sh from the Arcadia checkout for the beta channel, then arcadia-app update on the installed Mac if automatic updates are off",
+    "arcadia-app restart on the Operator Mac's main-tracking dev service (beta: scripts/pilot/promote-beta.sh from the main checkout, then arcadia-app restart on the beta Mac)",
+    "run scripts/pilot/promote-beta.sh from the Arcadia main checkout to promote beta, then arcadia-app update on the installed Mac",
+    "run scripts/pilot/promote-beta.sh from the Arcadia main checkout after the merge, then arcadia-app update on the beta-installed Mac",
+    "run scripts/pilot/promote-beta.sh from checked Arcadia main to the beta channel, then run arcadia-app update and arcadia-app restart on the installed beta Mac",
+    "run scripts/pilot/promote-beta.sh from the Arcadia main checkout for beta, then run arcadia-app update on the beta-installed Mac",
+    "scripts/pilot/promote-beta.sh from checked main, followed by arcadia-app update on the installed beta Mac",
+    "arcadia-app update && arcadia-app restart on the installed beta host after an approved beta promotion",
+    "run scripts/pilot/promote-beta.sh from the Arcadia release checkout to promote the merged revision to beta, then run arcadia-app update && arcadia-app restart on the Mac serving Operator"
   ])("beta only: %s", (ship) => {
     expect(betaOnlyShip(ship, SELF)).toBe(true);
     expect(betaOnlyShip(ship, { ...SELF, ARCADIA_BETA_DEPLOYS: "1" })).toBe(false);
@@ -116,7 +127,11 @@ describe("which ship notes wait only for the beta channel", () => {
     `${BETA}, then rotate the token`,
     "run scripts/pilot/promote-beta.sh --force",
     "run /tmp/scripts/pilot/promote-beta.sh from main",
-    "update the beta channel"
+    "update the beta channel",
+    "arcadia-app update on the installed Mac",
+    "run arcadia-app update && pnpm migrate on the beta Mac",
+    "after approval, run scripts/pilot/promote-beta.sh from Arcadia main, then arcadia-app update and node --import tsx scripts/product-audits.ts on the installed Mac",
+    "run scripts/pilot/promote-beta.sh for Arcadia beta, then arcadia-app update on the Operator host. The operator's Confirm Publish runs wrangler deploy --config wrangler.jsonc from the reviewed build for the selected Cloudflare Worker"
   ])("not beta only: %s", (ship) => expect(betaOnlyShip(ship, SELF)).toBe(false));
 
   it("leaves the step once the running app has the change, and keeps what is really left", () => {
