@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { DecisionCard, LoopTask, RankedWork, Trouble, ProjectSummary, ProjectWorkStatus } from "../contract/operator.ts";
+import type { DecisionCard, DirectSessionView, LoopTask, PersonaId, RankedWork, Trouble, ProjectSummary, ProjectWorkStatus } from "../contract/operator.ts";
 import type { FlowLanded, FlowPr } from "../contract/prFlow.ts";
 import { fixturePrs } from "../fixtures/prFlow.ts";
 import { triesOf } from "../design/activeTasks.ts";
@@ -320,5 +320,13 @@ describe("why a request matters and how long it takes", () => {
     expect(fronts(...cards).map(({ kind }) => kind)).toEqual(["cause"]);
     const { rovers } = read([ranked("1", { waitsOn: ["Ship the garden"], effort: { minutes: 3, from: "instructions" } }), ranked("2", { waitsOn: ["Plant seeds"] })], cards);
     expect(rovers[0].why).toBe("“Plant seeds” and “Ship the garden” wait on it.");
+  });
+});
+
+describe("whose insignia a robot carries", () => {
+  it("is its agent's, and nobody's for a session opened by hand or an agent this app doesn't know", () => {
+    const direct = { key: "s1", name: "Codex", state: "active", taskId: null, project: "a", purpose: "Tidy up", startedAt: null, lastEvidenceAt: null } as unknown as DirectSessionView;
+    const { rovers } = worldOf({ portfolio: { id: "p", title: "P", brand: null, projects: [project("a", { activeTasks: [working, { ...working, id: "u", persona: "newcomer" as PersonaId }] })] }, statuses: [], fronts: [], later: new Set(), since: null, unchecked: false, sessions: [direct] });
+    expect(rovers[0].crew.map(({ persona }) => persona)).toEqual(["ellis", null, null]);
   });
 });

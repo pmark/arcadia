@@ -6,6 +6,7 @@
  */
 import "./dom.ts";
 import { act } from "react";
+import { INSIGNIAS } from "../design/insignia.ts";
 import axe from "axe-core";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -292,9 +293,12 @@ describe("the rover world", () => {
     await draw(withAmbientFixture(createFixtureSource({ latencyMs: 0 }), { count: 6, seed: 2612, urgentAt: 0, launchAt: [1] }));
     const at = () => [drawn.calls.filter(([name]) => name === "look").at(-1)?.[1], drawn.part];
     const crew = (updates().at(-1)![1] as World).rovers.find(({ crew }) => crew.length > 1)!;
+    const insignias = (within: string) => [...document.querySelectorAll(`${within} .insignia path`)].map((path) => path.getAttribute("d"));
     const card = () => document.querySelector(".world-spot")?.textContent ?? "";
     await act(async () => { drawn.tap!.onPick(crew.slug); await settle(); });
     expect(at()).toEqual([crew.slug, "base"]);
+    // Each robot's stop shows the insignia it carries in the scene.
+    expect(insignias(".world-strip")).toEqual(crew.crew.map(({ persona }) => INSIGNIAS[persona!].path));
     await step("Next stop");
     expect(at()).toEqual([crew.slug, "rover"]);
     await step("Next stop");
@@ -309,6 +313,7 @@ describe("the rover world", () => {
     expect(card()).not.toContain("Runs on");
     await step("see the list");
     const listed = [...document.querySelectorAll<HTMLButtonElement>(".world-bots button.world-bot")];
+    expect(insignias(".world-bots")).toHaveLength(listed.length);
     expect(listed).toHaveLength((updates().at(-1)![1] as World).rovers.reduce((n, one) => n + one.crew.length, 0));
     expect((await axe.run(document.querySelector("main")!, { rules: { "color-contrast": { enabled: false }, region: { enabled: false } } })).violations.map(({ id }) => id)).toEqual([]);
     await act(async () => { listed.at(-1)!.click(); await settle(); });

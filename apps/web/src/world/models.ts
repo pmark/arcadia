@@ -1,6 +1,9 @@
 /** The rover world's things, built from simple solids: no model or picture files. Each says one fact (docs/design/zen/rover-world.md). */
 import * as THREE from "three";
+import { SVGLoader } from "three/examples/jsm/loaders/SVGLoader.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import type { PersonaId } from "../contract/operator.ts";
+import { INSIGNIA_STROKE, INSIGNIAS } from "../design/insignia.ts";
 import type { Base } from "../views/world.ts";
 import { groundAt } from "./ground.ts";
 
@@ -114,10 +117,46 @@ export function makeRover(accent: string): RoverModel {
   };
 }
 
-/** One agent at work. */
-export function makeBot(): THREE.Group {
+/** How tall an insignia's 24-unit grid stands on a robot. */
+const SIGN = 0.78;
+
+/** An agent's insignia as one solid, upright and facing +z, its foot at the origin: round rods along the same stroke the screens draw. */
+export function insigniaGeometry(persona: PersonaId): THREE.BufferGeometry {
+  const { path, dot } = INSIGNIAS[persona];
+  const scale = SIGN / 24;
+  const at = (x: number, y: number) => new THREE.Vector3((x - 12) * scale, (24 - y) * scale, 0);
+  const rod = (INSIGNIA_STROKE / 2) * scale;
+  const parts: THREE.BufferGeometry[] = [];
+  const knob = (point: THREE.Vector3, r: number) => parts.push(new THREE.SphereGeometry(r, 8, 6).translate(point.x, point.y, point.z));
+  for (const { subPaths } of new SVGLoader().parse(`<svg xmlns="http://www.w3.org/2000/svg"><path d="${path}"/></svg>`).paths) {
+    for (const line of subPaths) {
+      const points = line.getPoints(6).map(({ x, y }) => at(x, y));
+      points.forEach((point, i) => {
+        knob(point, rod);
+        const from = points[i - 1];
+        if (!from || from.distanceTo(point) < 1e-4) return;
+        const way = point.clone().sub(from);
+        const turn = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), way.clone().normalize());
+        const middle = from.clone().add(point).multiplyScalar(0.5);
+        parts.push(tube(rod, rod, way.length(), 8).applyQuaternion(turn).translate(middle.x, middle.y, middle.z));
+      });
+    }
+  }
+  if (dot) knob(at(dot[0], dot[1]), dot[2] * scale);
+  const whole = mergeGeometries(parts);
+  parts.forEach((one) => one.dispose());
+  return whole;
+}
+
+/** One agent at work. All are the same robot; a named agent's carries its insignia on its antenna (`userData.sign`), where any other has a plain light. */
+export function makeBot(persona: PersonaId | null): THREE.Group {
   const group = new THREE.Group();
-  group.add(part(ball(0.42), solid(WHITE), 0, 0.62, 0), part(box(0.2, 0.18, 0.5), solid(DARK), 0.33, 0.68, 0), part(tube(0.2, 0.34, 0.2, 10), solid(GREY), 0, 0.18, 0), part(ball(0.1), glow(CYAN), 0, 1.12, 0, false));
+  group.add(part(ball(0.42), solid(WHITE), 0, 0.62, 0), part(box(0.2, 0.18, 0.5), solid(DARK), 0.33, 0.68, 0), part(tube(0.2, 0.34, 0.2, 10), solid(GREY), 0, 0.18, 0));
+  if (persona) {
+    const sign = part(insigniaGeometry(persona), glow(CYAN), 0, 1.1, 0, false);
+    group.add(part(tube(0.025, 0.025, 0.2, 6), solid(GREY), 0, 1.08, 0), sign);
+    group.userData.sign = sign;
+  } else group.add(part(ball(0.1), glow(CYAN), 0, 1.12, 0, false));
   for (const z of [0.11, -0.11]) group.add(part(ball(0.06), glow(CYAN), 0.44, 0.7, z, false));
   return group;
 }
