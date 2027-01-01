@@ -88,18 +88,33 @@ export interface AskBoxProps {
   mustPick?: boolean;
   /** For a new message from the rovers, use a named project or ask the operator. */
   projectChoices?: readonly { slug: string; title: string }[];
+  /** The portfolio's full-screen Zen conversation page. */
+  zenPage?: {
+    opening: React.ReactNode;
+    topicsToRead: string;
+    beforeSend: () => string | null;
+    onClose: () => void;
+  };
 }
 
 /** What "Return to …" calls the place it goes back to. */
 export const returnWord = (about: About): string => (about.kind === "topic" ? "thread" : about.kind);
 
-export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name, projectTitle, titleOf, placeholder, label, field, id, rows = 2, back = null, draftKey, onWriting, mustPick = false, projectChoices }: AskBoxProps) {
+export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name, projectTitle, titleOf, placeholder, label, field, id, rows = 2, back = null, draftKey, onWriting, mustPick = false, projectChoices, zenPage }: AskBoxProps) {
   const { send, busy, pending } = useTalk();
   /** The Zen composer: this box's words on a full screen (components/ZenComposer.tsx). */
-  const [zen, setZen] = useState(false);
+  const [fullScreen, setZen] = useState(false);
+  const contextualZen = !!zenPage;
+  const zen = fullScreen || contextualZen;
+  const [zenTurn, setZenTurn] = useState<{ slug: string; after: number; about?: About } | null>(null);
+  const [zenReceipt, setZenReceipt] = useState("");
   const zenNow = useRef(zen);
   zenNow.current = zen;
-  const turn = slug ? pending[slug] : undefined;
+  const target = contextualZen ? zenTurn?.slug : slug;
+  const pendingTurn = target ? pending[target] : undefined;
+  const turn = !contextualZen || (pendingTurn && zenTurn && (pendingTurn.sent ?? 0) > zenTurn.after &&
+    (pendingTurn.about ? threadKey(pendingTurn.about) : null) === (zenTurn.about ? threadKey(zenTurn.about) : null))
+    ? pendingTurn : undefined;
   const replyText = turn?.reply ? turn.reply.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join("\n\n") : turn?.text || null;
   const status = useCoordinatorStatus(useOverHttp());
   const canPicture = !!status.live && !!status.pictures;
@@ -111,7 +126,7 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
   const [announce, setAnnounce] = useState("");
   const [asking, setAsking] = useState<Extract<AskRoute, { kind: "ask" }> | null>(null);
   const editText: typeof setText = (next) => {
-    if (projectChoices) setAsking(null);
+    if (projectChoices || contextualZen) setAsking(null);
     setText(next);
   };
   const askingNow = useRef(asking);
@@ -158,10 +173,10 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
   }, []);
   useEffect(() => {
     if (!asking) return;
-    // A new "which Project?" question is on the composer, not in Zen: step out so it can be answered.
-    if (zenNow.current) setZen(false);
+    // The Zen landing page keeps the project choice with the message.
+    if (zenNow.current && !contextualZen) setZen(false);
     else firstChoice.current?.focus();
-  }, [asking]);
+  }, [asking, contextualZen]);
   // Back from Zen with a question waiting: its first choice gets the focus. Opening Zen
   // while a question waits is the operator's choice and stays open.
   useEffect(() => {
@@ -223,6 +238,10 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
   const hasSomething = !!text.trim() || ready.length > 0;
 
   const deliver = async (to: string, what: About | undefined, said = text) => {
+    if (contextualZen) {
+      setZenTurn({ slug: to, after: pending[to]?.sent ?? 0, about: what });
+      setZenReceipt("");
+    }
     const words = said.trim() || "What do you make of this?";
     const keep = said;
     // The words stay on this device until the host has them, even if the page closes now.
@@ -234,7 +253,9 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
     if (!sent && !hostReachable() && ready.length === 0 && queueMessage({ slug: to, words, ...(what ? { about: what } : {}), from: slug ?? "*" })) {
       // No connection: it waits on this device and goes by itself when the host is back (client/outbox.ts).
       kept.done();
-      setAnnounce("No connection. Saved on this device; it sends by itself when the host is back.");
+      const note = "No connection. Saved on this device; it sends by itself when the host is back.";
+      setAnnounce(note);
+      if (contextualZen) setZenReceipt(note);
       return;
     }
     if (!sent) {
@@ -251,6 +272,9 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
       const words = storedOnlyWords(name, titleOf?.(to) ?? (to === slug ? projectTitle : undefined) ?? to);
       setSaved({ words, href: threadHref(to, sent.said, what) });
       setAnnounce(words);
+      if (contextualZen) setZenReceipt(words);
+    } else if (contextualZen) {
+      setZenReceipt(`Sent to ${titleOf?.(to) ?? to}.`);
     }
     if (!slug) setWent(`Sent to ${titleOf?.(to) ?? to}${what?.kind === "step" ? `, about ${what.code}` : ""}.`);
     onSent?.(to);
@@ -367,6 +391,23 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
   useEffect(() => () => tellWriting.current?.(false), []);
   const talkLabel = !talk ? "" : talk.state === "held" ? "Listening. Let go to send" : talk.state === "latched" ? "Listening. Press again to send" : talk.state === "sending" ? "Sending what you said" : `Talk to ${name}. Hold to speak, let go to send`;
 
+  const routingQuestion = asking && (
+        <div className="ask-question stack" role="group" aria-labelledby={questionId}>
+          <p id={questionId} className="t-small" style={{ margin: 0 }}>
+            <strong>{name}:</strong> {asking.question}
+          </p>
+          <div className="ask-choices">
+            {asking.choices.map((c, i) => (
+              <button key={`${c.slug}-${i}`} ref={i === 0 ? firstChoice : undefined} type="button" className="btn" onClick={() => pick(c)} disabled={busy || uploading || !hasSomething}>
+                {projectChoices ? `Send to ${c.label}` : c.label}
+              </button>
+            ))}
+            <button type="button" className="btn btn-quiet" onClick={() => { setAsking(null); if (projectChoices) area.current?.focus(); }}>
+              {projectChoices ? "Back to message" : "Not these"}
+            </button>
+          </div>
+        </div>
+      );
   return (
     <div className="ask-box stack">
       <p className="sr-only" role="status" aria-live="polite">
@@ -423,23 +464,7 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
         </div>
       )}
 
-      {asking && (
-        <div className="ask-question stack" role="group" aria-labelledby={questionId}>
-          <p id={questionId} className="t-small" style={{ margin: 0 }}>
-            <strong>{name}:</strong> {asking.question}
-          </p>
-          <div className="ask-choices">
-            {asking.choices.map((c, i) => (
-              <button key={`${c.slug}-${i}`} ref={i === 0 ? firstChoice : undefined} type="button" className="btn" onClick={() => pick(c)} disabled={busy || uploading || !hasSomething}>
-                {projectChoices ? `Send to ${c.label}` : c.label}
-              </button>
-            ))}
-            <button type="button" className="btn btn-quiet" onClick={() => { setAsking(null); if (projectChoices) area.current?.focus(); }}>
-              {projectChoices ? "Back to message" : "Not these"}
-            </button>
-          </div>
-        </div>
-      )}
+      {!zen && routingQuestion}
 
       {tray.length > 0 && (
         <ul className="ask-tray" aria-label="Pictures to send">
@@ -646,13 +671,23 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
       <ZenComposer
         open={zen}
         onClose={() => {
-          setZen(false);
-          area.current?.focus();
+          if (zenPage) zenPage.onClose();
+          else {
+            setZen(false);
+            area.current?.focus();
+          }
         }}
         text={text}
         setText={editText}
-        onSend={(words) => submit(words)}
-        to={projectChoices ? "Name a project, or choose where it goes" : slug ? `${name}${projectTitle ? ` in ${projectTitle}` : ""}` : `${name} (it works out the Project)`}
+        onSend={(words) => {
+          const blocked = zenPage?.beforeSend();
+          return blocked ? Promise.resolve(blocked) : submit(words);
+        }}
+        opening={zenPage?.opening}
+        routeQuestion={routingQuestion}
+        receipt={contextualZen ? zenReceipt : undefined}
+        topicsToRead={zenPage?.topicsToRead}
+        to={contextualZen && !slug ? name : projectChoices ? "Name a project, or choose where it goes" : slug ? `${name}${projectTitle ? ` in ${projectTitle}` : ""}` : `${name} (it works out the Project)`}
         reply={replyText}
         busy={busy || routing}
       />

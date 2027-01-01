@@ -266,6 +266,7 @@ function ZenHome({
           <a className={`btn btn-large zen-start${amber || recommendation ? "" : " btn-primary"}`} href={href({ name: "board", step: null, home: "start" })}>
             {hasKeptDraft(START_DRAFT) ? "Resume draft" : "Start something"}
           </a>
+          <a className="btn btn-quiet" href={href({ name: "zen-talk" })}>Talk with Arcadia</a>
           <button type="button" className="btn btn-quiet zen-tell" onClick={tell}>Catch me up</button>
         </div>
         {said && <p className="t-small" role="status">{said}</p>}

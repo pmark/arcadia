@@ -33,6 +33,11 @@ up when you need it.
   went, and which sessions took over from which. The List finds, sorts and
   groups sessions; the Map draws them by the work they share. There is nothing
   to manage there. See [every agent session](docs/loop.md#every-agent-session).
+- **Talking with Arcadia in Zen.** Open **Talk with Arcadia** in Zen or
+  **Something else → Talk with Arcadia** from the rovers. Zen offers a few
+  current topics, such as a waiting question, a step to review, or pull
+  requests ready for your merge. Choose a topic to start with its context,
+  open the item to act on it, or speak or type about something else.
 - **Keeping a diary of your Operator visits.** From the rover home, open
   **Something else → Operator diary**. Elsewhere, look in **More** or the
   desktop header. Write what you came to do in your own words. Add an outcome
