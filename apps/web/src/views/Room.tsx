@@ -1,3 +1,5 @@
+import { useWorkPriority } from "../components/WorkPriority.tsx";
+import { sharedView } from "../design/sharedNext.ts";
 import { withoutCode } from "../design/titles.ts";
 import { useEffect, useRef, useState } from "react";
 import { isOpenCard, type About, type ConversationMessage, type DecisionCard, type Persona, type PersonaId } from "../contract/operator.ts";
@@ -47,6 +49,9 @@ export function Room({ project, people, sheet = null }: { project: FullProject; 
   const messages = useRead(`convo:${slug}`, (s) => s.conversation(slug));
   const cards = useRead(`cards:${slug}`, (s) => s.cards({ project: slug }));
   const threads = useRead(threadsKey(slug), (s) => readThreads(s, slug, project));
+  // The page already leads with this request, in full and with its button: here it is a row, so it is asked once.
+  const priority = useWorkPriority();
+  const top = priority.data && priority.state !== "error" ? sharedView(priority.data, slug).top : null;
   if (!threads.data) return threads.state === "error" ? <Failed error={threads.error} /> : <Reading what="the room" />;
   const all = cards.data ?? [];
   // The address says which thread is open: #/p/:slug/thread/:key, or a card's sheet, #/p/:slug/card/:id.
@@ -59,6 +64,7 @@ export function Room({ project, people, sheet = null }: { project: FullProject; 
       messages={messages.data}
       cards={all}
       openKey={openKey}
+      leads={top?.target.kind === "card" ? top.target.id : null}
       onOpen={(key) => go({ name: "project", slug, tab: "map", sheet: key ? { kind: "thread", id: key } : null })}
     />
   );
@@ -73,6 +79,7 @@ export function RoomView({
   cards,
   before,
   openKey,
+  leads = null,
   onOpen
 }: {
   project: FullProject;
@@ -84,6 +91,8 @@ export function RoomView({
   before?: string[];
   /** The thread open over the room (from the address); absent, the room keeps it itself. */
   openKey?: string | null;
+  /** The request the page above already asks: a row here, never a second card. */
+  leads?: string | null;
   /** Open a thread, or (null) go back to the room. */
   onOpen?: (key: string | null) => void;
 }) {
@@ -221,7 +230,7 @@ export function RoomView({
   const shown = Math.min(Math.max(page.shown, open ? rows.findIndex((t) => t.key === open) + 1 : 0), Math.max(page.shown, ROOM_MAX));
   const more = Math.max(0, Math.min(ROOM_STEP, Math.min(rows.length, ROOM_MAX) - shown));
   // The first question opens in place as its card; an open thread is drawn as its row and messages instead.
-  const firstAsk = rows.find((t) => t.key !== open && asks(t) && t.openCardId && cardsById.get(t.openCardId) && !cardsById.get(t.openCardId)!.answer);
+  const firstAsk = rows.find((t) => t.key !== open && asks(t) && t.openCardId && t.openCardId !== leads && cardsById.get(t.openCardId) && !cardsById.get(t.openCardId)!.answer);
   const calm = !rows.some((t) => t.needsYou);
   const working = [...new Set(project.tasks.filter((t) => t.status === "running").map((t) => t.persona))];
   const coordinatorId: PersonaId = coordinator.persona ?? "rowan";
@@ -358,11 +367,10 @@ export function RoomView({
                 className="thread-open"
                 aria-expanded={shippedOpen}
                 onClick={() => setShippedOpen((v) => !v)}
-                aria-label={`Finished, ${shipped.length}: ${titlesOf(shipped)}`}
+                aria-label={`${shipped.length} finished: ${titlesOf(shipped)}`}
               >
                 <StatusGlyph status="done" size="xs" />
-                <span className="room-shipped-count">{shipped.length}</span>
-                <span className="thread-title room-shipped-titles">{titlesOf(shipped)}</span>
+                <span className="thread-title room-shipped-titles">{shipped.length} finished</span>
               </button>
               {source.markThreadSeen && (
                 <button type="button" className="btn btn-quiet room-shipped-clear" onClick={clearShipped} aria-label={`Mark all ${shipped.length} seen`} title="Mark all seen">

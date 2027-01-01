@@ -54,8 +54,8 @@
   margin-block-end: calc(-1 * var(--space-inset-card));
 }
 /* The title is read, not seen (300-pass-minimal-2.css), so the status takes the row's start. */
-.project-head > .grow {
-  flex: none;
+.project-head {
+  column-gap: var(--space-gap-tight);
 }
 .project-head > .project-health {
   flex-wrap: nowrap;
@@ -102,7 +102,7 @@
     align-items: start;
   }
   .project-next > .project-card:first-child {
-    grid-row: span 3;
+    grid-row: span 2;
   }
   .project-next > .project-card {
     padding: calc(var(--space-gap-group) * 1.5);

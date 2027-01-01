@@ -55,7 +55,7 @@ export function ActiveWork({ projects, people, single = false, waiting: asks = 0
           ))}
         </span>
         {single && asks > 0 && !open && (
-          <span className="t-small active-work-why">
+          <span className="sr-only">
             {" "}
             · Folded: {asks} {asks === 1 ? "request waits" : "requests wait"} for you below
           </span>

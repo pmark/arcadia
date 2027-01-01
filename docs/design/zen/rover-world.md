@@ -347,7 +347,7 @@ operator never darkens the sky. `airOf` in `world.ts` decides it.
 | Over the plain | It means |
 |---|---|
 | Clear skies, to the horizon | Arcadia could read everything, and nothing has broken down |
-| Dust in the air, thicker with each | Projects broke down, are stuck, or can't be read. A dust devil turns beyond each of them, five at most |
+| Dust in the air, thicker with each | Projects where work stopped, or that can't be read. A dust devil turns beyond each of them, five at most |
 | A dust storm | Arcadia can't see: a record behind the scene couldn't be read, or at least half of the projects |
 
 So dust over one project and dust over them all say the same thing. The haze is

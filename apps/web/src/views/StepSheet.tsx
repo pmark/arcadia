@@ -15,6 +15,7 @@ import { Mark } from "../components/Mark.tsx";
 import { Route } from "../components/Route.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { SheetBack } from "../components/BackButton.tsx";
+import { TapFold } from "../components/TapRow.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { CopyBlock } from "../components/CopyBlock.tsx";
 import { PreparedMessage, SentQuestion, WaitingForReply } from "../components/PreparedMessage.tsx";
@@ -123,10 +124,10 @@ function SelectedStepSheet({
             <span className="row-tight">
               <SheetBack />
               <Mark brand={brand} size="md" fallback={project?.title ?? code} project={step?.project} />
-              <span className="t-label sheet-place" title={project?.title}>
+              <span className="t-heading sheet-place" title={project?.title}>
                 {project?.title ?? ""}
               </span>
-              {shownCode(code) && <span className="t-label">{` · ${code}`}</span>}
+              {shownCode(code) && <span className="t-small">{` · ${code}`}</span>}
             </span>
             <button type="button" className="btn btn-quiet" onClick={close} aria-label="Close">
               <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
@@ -167,7 +168,9 @@ function SelectedStepSheet({
           )}
           {step && !stale && !closing && !isStepDone(step) && step.code.toUpperCase().startsWith("DEPLOY-") && <SitePublishLink slug={step.project} />}
           {/* Back burner comes after the task's own instructions: the work first, putting it off second. */}
-          {overHttp && step && recordable && !stale && <OpenStepRecord step={step} ideasKept={ideasKept} />}
+          {overHttp && step && recordable && !stale && (board.preparedSteps && step.kind === "you"
+            ? <TapFold title="Notes and history"><OpenStepRecord step={step} ideasKept={ideasKept} /></TapFold>
+            : <OpenStepRecord step={step} ideasKept={ideasKept} />)}
           {/* Outside the record's own conditions: words being typed outlast a step that changes or finishes meanwhile. */}
           {overHttp && <div className="row"><PassingIdea project={step && recordable ? { slug: step.project, title: project?.title ?? step.project, beside: `step:${code}` } : undefined} onKept={() => setIdeasKept((n) => n + 1)} /></div>}
           {step && !stale && !closing && <ParkPanel key={`park-${step.code}`} step={step} board={board} offer={!board.preparedSteps || step.kind !== "you"} onSaved={adopt} />}
@@ -358,6 +361,7 @@ function Instructions({ step, board, ask, canAsk, mark, inline, disabled }: { st
   // Put off twice already: one different way, beside Later. Not while a reply is what's missing.
   const way = prepared && awaited === null ? anotherWay(step, ticks.ticks, canAsk) : null;
   const later = !step.doneAt && board ? <CantDoNowPanel step={step} board={board} mark={mark} ticks={ticks.ticks} inline={inline} disabled={busy} /> : null;
+  const folded = prepared && !inline;
   const notDoing = () => void run((s) => mark(s, NOT_DOING));
   const [waitLonger, setWaitLonger] = useState(false);
   const noReply = useRef<HTMLButtonElement>(null);
@@ -384,17 +388,18 @@ function Instructions({ step, board, ask, canAsk, mark, inline, disabled }: { st
   return (
     <>
       <header className="stack" style={{ gap: "var(--space-gap-tight)" }}>
-        <span className="row-tight">
+        {/* It opened as the operator's own; only a board without prepared steps says so again. */}
+        {!prepared && <span className="row-tight">
           <KindTag step={step} />
           <StepStatus step={step} />
-        </span>
+        </span>}
         {!inline && <h2 id="step-title" className="t-title">
           {step.title}
         </h2>}
         {!step.planTask && step.detail && lines.length <= 1 && <Markdown text={step.detail} compact />}
         {step.frees && !step.doneAt && <p className="t-small" style={{ margin: 0 }}>Frees up <strong>{step.frees}</strong></p>}
         <p className="t-small" style={{ margin: 0 }}>
-          {`Owner: you${step.planTask ? ", in its plan" : ""} · `}
+          {prepared ? step.planTask ? "In its plan · " : "" : `Owner: you${step.planTask ? ", in its plan" : ""} · `}
           {step.minutes && (lines.length > 1 || !lines[0]?.minutes || allDone) ? `About ${step.minutes} min · ` : ""}
           {subtotal ? `${subtotal} min for timed parts · ` : ""}
           {allDone ? `All ${lines.length} done.` : `Part ${current + 1} of ${lines.length}`}
@@ -459,11 +464,11 @@ function Instructions({ step, board, ask, canAsk, mark, inline, disabled }: { st
 
       {!inline && !step.doneAt && board && <Preparation step={step} board={board} />}
 
-      {!step.doneAt && board && <HandledElsewhere step={step} board={board} />}
+      {!folded && !step.doneAt && board && <HandledElsewhere step={step} board={board} />}
 
       {!step.doneAt && <HelpOverTime help={step.help} />}
 
-      {(inline || !way) && later}
+      {!folded && (inline || !way) && later}
 
       {ask}
 
@@ -480,7 +485,7 @@ function Instructions({ step, board, ask, canAsk, mark, inline, disabled }: { st
           </>
         ) : (
           <>
-            {prepared && way !== "needed" && !allDone ? (
+            {prepared && !folded && way !== "needed" && !allDone ? (
               <button type="button" className="btn btn-quiet" disabled={busy} onClick={notDoing}>
                 Not doing it
               </button>
@@ -506,6 +511,17 @@ function Instructions({ step, board, ask, canAsk, mark, inline, disabled }: { st
           </>
         )}
       </footer>
+
+      {/* Every way not to do it now, together and out of the way until wanted. */}
+      {folded && board && (
+        <TapFold title="Not now, or not me">
+          <div className="stack">
+            {!way && later}
+            {!allDone && way !== "needed" && <div className="row"><button type="button" className="btn btn-quiet" disabled={busy} onClick={notDoing}>Not doing it</button></div>}
+            <HandledElsewhere step={step} board={board} />
+          </div>
+        </TapFold>
+      )}
     </>
   );
 }

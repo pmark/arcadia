@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { href } from "../client/router.ts";
 import type { RankedWork, WorkPriority } from "../contract/operator.ts";
 import { dueWords, plainReason, effortWords, consequenceWords, controlWords, type SharedView, waitWords, whyFirst } from "../design/sharedNext.ts";
+import { plainTitle } from "../views/one.ts";
 import { withoutCode } from "../design/titles.ts";
 import { StatusGlyph } from "./StatusGlyph.tsx";
 import { TapFold, TapRow } from "./TapRow.tsx";
@@ -50,7 +51,7 @@ export function ProjectNext({ project, view, data, stale, now, control, rows, ch
       )}</div>
       <div className="panel project-card">
         <div className="project-goal">
-          <h2 className="t-title"><span className="sr-only">Milestone: </span>{milestone ? milestone.title : "No milestone in motion"}</h2>
+          <h2 className={milestone ? "t-title" : "t-heading"}><span className="sr-only">Milestone: </span>{milestone ? milestone.title : "No milestone in motion"}</h2>
           {milestone && milestone.total > 0 && (
             <div className="row compass-progress">
               <span className="compass-bar grow" role="progressbar" aria-label="Steps finished" aria-valuemin={0} aria-valuemax={milestone.total} aria-valuenow={milestone.done}><span style={{ width: `${Math.round((milestone.done / milestone.total) * 100)}%` }} /></span>
@@ -63,9 +64,9 @@ export function ProjectNext({ project, view, data, stale, now, control, rows, ch
           {view.moving.length ? view.moving.map((m) => <p key={m.taskId} className="row"><StatusGlyph status="working" size="md" /><a className="grow" href={href({ name: "project", slug: project, tab: "map", sheet: { kind: "task", id: m.taskId } })}>{withoutCode(m.title)}</a></p>) : <p>Nothing is running here.</p>}
         </div>
       </div>
-      {children}
       <nav className="panel tap-rows" aria-label="Also here">
         {rows}
+        {children}
         <TapRow to={href({ name: "project", slug: project, tab: "history", sheet: null })}>Conversation so far</TapRow>
         <TapRow to={href({ name: "vision", project })}>Vision</TapRow>
       </nav>
@@ -86,9 +87,9 @@ function Around({ view, stale }: { view: SharedView; stale: boolean }) {
 /** The step, why it is here in one line, and its press. The record behind it is one row away. */
 function Top({ top, view, now }: { top: RankedWork; view: SharedView; now: number }) {
   const { status } = view;
-  const title = withoutCode(top.title);
+  const title = plainTitle(top.title);
   const effort = effortWords(top);
-  const why = [plainReason(top.explanation), dueWords(top, now)].filter(Boolean).join(" ");
+  const why = [view.why ?? plainReason(top.explanation), view.why ? null : dueWords(top, now)].filter(Boolean).join(" ");
   return (
     <div className="shared-top">
       <h2 className={`${titleSize(title)} shared-title`}>{title}</h2>
@@ -101,7 +102,7 @@ function Top({ top, view, now }: { top: RankedWork; view: SharedView; now: numbe
           {effort && <div><dt>Effort</dt><dd>{effort}</dd></div>}
           <div><dt>Consequence</dt><dd>{consequenceWords(top, now)}</dd></div>
         </dl>
-        <ul>{whyFirst(top, view.batch[0]).map((line) => <li key={line}>{line}</li>)}</ul>
+        <ul>{whyFirst(top, view.passed).map((line) => <li key={line}>{line}</li>)}</ul>
         <p>{controlWords(top)}</p>
         {view.batch.length > 0 && (
           <div>

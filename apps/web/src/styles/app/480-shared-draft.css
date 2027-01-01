@@ -58,6 +58,9 @@
 .draft-readiness[data-ready="true"] {
   color: var(--color-status-done);
 }
+.draft-fold {
+  padding: var(--space-gap-tight) var(--space-gap-group);
+}
 .draft-fold > summary {
   cursor: pointer;
   min-height: var(--size-target-min);

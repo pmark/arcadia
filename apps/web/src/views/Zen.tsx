@@ -423,7 +423,8 @@ export function ZenAsk({
   onBack,
   later = false,
   onRefused,
-  onSent
+  onSent,
+  onWhole
 }: {
   card: DecisionCard;
   left: number;
@@ -435,6 +436,8 @@ export function ZenAsk({
   /** A Start the host refused (answer.refused): Zen holds it on its own screen until the operator has heard it. */
   onRefused: (answered: DecisionCard, choice: ZenChoice) => void;
   onSent?: () => void;
+  /** Where the whole request is, when not on the Focus Board (views/Ask.tsx opens it in place). */
+  onWhole?: () => void;
 }) {
   const source = useSource();
   const overHttp = useOverHttp();
@@ -448,8 +451,8 @@ export function ZenAsk({
   const waiting = later && soon ? soon.pending : null;
   const chosen = picked ?? (waiting && { optionId: waiting.optionId || null, label: waiting.label, consequence: waiting.consequence, suggested: false });
   const plainly = zenAskView(card, projects);
-  // On the one calm screen a fact nobody knows isn't worth a line.
-  const view = later ? { ...plainly, facts: plainly.facts.filter((fact) => fact.value !== "Unknown") } : plainly;
+  // On the one calm screen a fact nobody knows, or only Arcadia needs, isn't worth a line.
+  const view = later ? { ...plainly, facts: plainly.facts.filter((fact) => fact.value !== "Unknown" && fact.term !== "Time eligible for help") } : plainly;
   useEffect(() => {
     setOthers(false);
     setAsking(null);
@@ -491,6 +494,7 @@ export function ZenAsk({
     else send(choice);
   };
   const lookCloser = () => {
+    if (onWhole) return onWhole();
     window.location.hash = href({ name: "board", step: null, focus: { kind: "card", id: card.id } });
   };
   const top = (
@@ -572,6 +576,9 @@ export function ZenAsk({
   }
 
   const list = others ? view.other : view.big;
+  // By itself, a request has room to say what the suggested answer does.
+  const suggested = onWhole ? view.big.find((choice) => choice.suggested) : undefined;
+  const does = suggested ? zenWords(suggested.consequence, projects) : null;
   const othersButton = (
     <button type="button" className="btn btn-quiet zen-others" aria-expanded={others} onClick={() => setOthers(!others)}>
       {others ? "‹ The suggested choices" : "Other choices"}
@@ -602,13 +609,17 @@ export function ZenAsk({
               <button
                 key={choice.optionId ?? "ok"}
                 type="button"
-                className={`btn btn-large${i === 0 && !others ? " btn-primary" : ""}`}
+                className={`btn btn-large btn-wrap${i === 0 && !others ? " btn-primary" : ""}`}
                 onClick={() => tap(choice)}
               >
-                {choice.label}
-                {choice.suggested && <span className="zen-suggests"> · Arcadia suggests this</span>}
+                {/* One run of words, so a long answer wraps as a sentence does. */}
+                <span>
+                  {choice.label}
+                  {choice.suggested && !suggested && <span className="zen-suggests"> · Arcadia suggests this</span>}
+                </span>
               </button>
             ))}
+            {suggested && !others && <p className="t-small zen-does">Arcadia suggests “{suggested.label}”.{does && ` ${does}`}</p>}
             {view.lookCloser && (
               <button type="button" className={`btn btn-large${view.big.length === 0 ? " btn-primary" : ""}`} onClick={lookCloser}>
                 Look closer
@@ -623,7 +634,12 @@ export function ZenAsk({
           {!later && view.other.length > 0 && othersButton}
           {later && (
             <div className="row one-quiet">
-              {view.other.length > 0 && othersButton}
+              {onWhole ? !view.lookCloser && (
+                // The whole request holds the other choices too, each with what it does.
+                <button type="button" className="btn btn-quiet" onClick={onWhole}>
+                  {view.other.length > 0 ? "More choices" : "Read all of it"}
+                </button>
+              ) : view.other.length > 0 && othersButton}
               <button type="button" className="btn btn-quiet" onClick={onBack}>
                 Not now
               </button>

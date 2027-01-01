@@ -117,9 +117,7 @@ export function Project({ slug, tab, sheet, row = null, field = null, experiment
         <span className="project-head-mark">
           <Mark brand={p.brand} size="xl" fallback={p.title} icon={p.icon} project={p.slug} />
         </span>
-        <div className="grow">
-          <h1 className="t-title project-title">{p.title}</h1>
-        </div>
+        <h1 className="t-title project-title">{p.title}</h1>
         <span className="project-health row-tight">
           <StatusGlyph status={health} size="md" />
           <span className="t-heading">{p.settings.paused ? "Paused" : STATUS_WORD[health]}</span>

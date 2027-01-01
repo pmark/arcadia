@@ -246,9 +246,9 @@ function DraftBody({ project, place, view, link, pushed, accept, live }: { proje
   if (place !== "conversation") return body;
   // Beside the conversation it folds to one line until opened, so it never pushes the talk away.
   return (
-    <details className="draft-fold" open={asking || undefined}>
+    <details className="draft-fold panel" open={asking || undefined}>
       <summary className="t-small">
-        Draft{view.design.title ? `: ${view.design.title}` : ""}
+        {empty ? "Draft a design together" : "Draft"}{view.design.title ? `: ${view.design.title}` : ""}
         {items.length > 0 ? ` · ${items.length} ${items.length === 1 ? "item" : "items"}` : ""}
         {steps.length > 0 ? ` · ${ready.ready ? "ready to review" : `${steps.length} ${steps.length === 1 ? "step" : "steps"}`}` : ""}
       </summary>

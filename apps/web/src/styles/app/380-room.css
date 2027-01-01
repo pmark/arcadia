@@ -160,9 +160,6 @@
 .room-shipped-row {
   color: var(--color-ink-secondary);
 }
-.room-shipped-count {
-  font-variant-numeric: tabular-nums;
-}
 .room-shipped-titles {
   font-weight: inherit;
 }
