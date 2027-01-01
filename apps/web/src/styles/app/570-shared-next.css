@@ -119,7 +119,7 @@
   .shell:has(.project-next) .corner::before {
     display: none;
   }
-  .project-head .memory-chip {
+  .project:has(.project-next) .project-head .memory-chip {
     display: none;
   }
 }

@@ -772,6 +772,19 @@ describe("the rover world", () => {
     expect(merging).toHaveBeenCalledWith(expect.objectContaining({ move: "fix", number: 1 }));
   });
 
+  it("asks once, not twice, about a change that stayed down in the list", async () => {
+    flow.view = ready(finished(1, null));
+    const down = { ...PR_FLOW_OFF, on: true, canFix: true, prs: [{ ...finished(1, null), stage: "needs-fix" as const, owner: "ellis" as const, move: "fix" as const, forOperator: true }] };
+    merging.mockImplementation(async () => { await answer(down, "ready"); return { ok: false, line: "It clashes with a newer change.", view: down }; });
+    await draw();
+    await act(async () => { window.location.hash = "#/merge"; await settle(); });
+    await press("Launch");
+    const fixes = () => [...document.querySelectorAll("button")].filter((b) => b.textContent === "Fix it").length;
+    expect(question()).toBe("“Finished change 1” didn't launch.");
+    expect(fixes()).toBe(1);
+    await press("Not now");
+  });
+
   it("puts the list in the scene's place, keeps that choice, and shows the same facts in a table where there is room", async () => {
     drawn.on = true;
     const source = withAmbientFixture(createFixtureSource({ latencyMs: 0 }), { count: 4, seed: 2612, urgentAt: 0, sharedAt: [1, 2], launchAt: [3] });

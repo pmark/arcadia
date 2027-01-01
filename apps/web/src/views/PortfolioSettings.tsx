@@ -586,7 +586,7 @@ function PushRow({ settings, onSaved }: { settings: PortfolioSettings; onSaved: 
         </label>
         <label className="stack">
           <span className="t-label">Topic (keep it private: anyone who knows it can read these pings)</span>
-          <input className="field" value={draft.topic} spellCheck={false} autoCapitalize="off" placeholder="A private random one is picked when ntfy turns on" onChange={(e) => set({ topic: e.target.value })} />
+          <input className="field" value={draft.topic} spellCheck={false} autoCapitalize="off" placeholder="Picked for you" onChange={(e) => set({ topic: e.target.value })} />
         </label>
         <p className="t-small">{settings.push.ntfy.keySet ? "Access token set ✓" : "No access token (only a protected topic or private server needs one: ARCADIA_NTFY_TOKEN)."}</p>
       </fieldset>

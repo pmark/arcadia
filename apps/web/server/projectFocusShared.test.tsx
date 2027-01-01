@@ -279,6 +279,28 @@ it("an older host's order without statuses keeps the base recommendation on Focu
   expect(project.el.querySelector(".compass-heading")?.textContent).toContain("Release 1.1");
 });
 
+it("a Project page with nothing of its own ready still says what Focus says around it", async () => {
+  const h = host();
+  const elsewhere = { id: "x", project: "other", title: "Choose the new name", target: { kind: "step" as const, id: "OT-1" }, explanation: "", impact: 3, consequenceAt: null, actionableAt: null, effortMinutes: null, effort: null, waitsOn: [], changes: null };
+  let fail = false;
+  const project = await render(h, <Project slug="midi" tab="map" sheet={null} />, (source) => {
+    const read = source.workPriority!.bind(source);
+    source.workPriority = async () => {
+      if (fail) throw new Error("Host unreachable");
+      const full = await read();
+      return full && { ...full, ranked: [elsewhere], rotationAvailable: false };
+    };
+  });
+  expect(project.panel()!.querySelector(".shared-title")).toBeNull();
+  expect(project.panel()!.textContent).toContain("Project rotation is unavailable.");
+  expect(project.panel()!.textContent).toContain("Choose the new name");
+  // A stale read keeps the notice, and offers nothing it can't vouch for.
+  fail = true;
+  await project.click([...project.el.querySelectorAll("button")].find((b) => b.textContent === "Refresh test client")!);
+  expect(project.panel()!.textContent).toContain("Project rotation is unavailable.");
+  expect(project.panel()!.textContent).not.toContain("Choose the new name");
+});
+
 it("a retained stale order shows one notice, clears its suggestions and recovers on a fresh read", async () => {
   const h = host();
   h.plan();
@@ -335,5 +357,6 @@ it("wait and consequence words stay truthful for unreadable or future times", ()
 it("a Project page's one-line reason leaves out what has its own line", () => {
   expect(plainReason("“Run the release test” waits on it, consequence due 2026-12-19 UTC, ready since 2026-12-18 UTC, about 10 min, by its instructions.")).toBe("“Run the release test” waits on it.");
   expect(plainReason("About 5 min, by its instructions.")).toBe("");
+  expect(plainReason("“Run the release test” waits on it, under a minute.")).toBe("“Run the release test” waits on it.");
   expect(plainReason("You asked for this one")).toBe("You asked for this one.");
 });

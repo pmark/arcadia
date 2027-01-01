@@ -17,7 +17,7 @@ test("M1–M5 rehearsal checks pass on the built app", async () => {
     await run("pnpm", ["--filter", "arcadia-web", "exec", "vite", "build", "--outDir", dist, "--emptyOutDir"], { timeout: 120_000, killSignal: "SIGKILL" });
     // A killed build can still exit 0.
     expect(existsSync(join(dist, "index.html"))).toBe(true);
-    for (const name of ["check-focus-period.mjs", "check-walk-away.mjs"]) {
+    for (const name of ["check-focus-period.mjs", "check-walk-away.mjs", "check-words-fit.mjs"]) {
       await run(process.execPath, [script(name)], { timeout: 60_000, killSignal: "SIGKILL", env: { ...process.env, ARCADIA_WEB_DIST: dist } });
     }
   } finally {

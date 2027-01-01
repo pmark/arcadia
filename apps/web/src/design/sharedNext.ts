@@ -53,7 +53,7 @@ export function dueWords(work: RankedWork, now: number): string | null {
 
 /** The host's reason without the dates and time it ends with (src/loop/workPriority.ts): each has its own line already. Empty when that is all it says. */
 export function plainReason(explanation: string): string {
-  const reason = explanation.replace(/(^|, )(consequence due|ready since|about \d+ min)\b.*$/i, "").trim();
+  const reason = explanation.replace(/(^|, )(consequence due|ready since|about \d+ min|under a minute)\b.*$/i, "").trim();
   return !reason || /[.!?]$/.test(reason) ? reason : `${reason}.`;
 }
 

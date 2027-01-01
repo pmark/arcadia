@@ -262,11 +262,12 @@
 /* A field and the button that takes it, on one line. */
 .field-with-button {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   gap: var(--space-gap-related);
 }
 .field-with-button > label {
-  flex: 1 1 0;
+  flex: 1 1 calc(3 * var(--size-target-min));
   min-width: 0;
 }
 /* A caption beside a short field, such as a time. */

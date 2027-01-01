@@ -511,13 +511,17 @@
   margin: 0;
 }
 .world-facts > div {
-  display: grid;
-  grid-template-columns: 2fr 3fr;
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--space-gap-related);
   padding-block: var(--space-gap-related);
   border-block-start: 1px solid var(--color-line-subtle);
 }
+.world-facts dt {
+  flex: 2 1 calc(3 * var(--size-target-min));
+}
 .world-facts dd {
+  flex: 3 1 calc(3 * var(--size-target-min));
   margin: 0;
   overflow-wrap: anywhere;
 }

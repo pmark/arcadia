@@ -150,7 +150,7 @@ export function Project({ slug, tab, sheet, row = null, field = null, experiment
             if (tab !== "map") go({ name: "project", slug, tab: "map", sheet });
             show("talk", ".room-composer textarea");
           }}>{`Talk to ${coordinatorName()}`}</TapRow>
-          {recap?.phase === "idle" && <TapRow onPress={() => void recap.press(send, "project")}>{`Catch me up on ${p.title}`}</TapRow>}
+          {(recap?.phase === "idle" || recap?.phase === "failed") && <TapRow onPress={() => void recap.press(send, "project")}>{`Catch me up on ${p.title}`}</TapRow>}
         </>
       )} />
       <ActiveWork key={slug} projects={[{ ...p, activeTasks: activeTasks(p.tasks, p.settings) }]} people={crew} single waiting={waiting} />

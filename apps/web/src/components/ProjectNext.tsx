@@ -43,6 +43,7 @@ export function ProjectNext({ view, data, stale, now, control, rows, children }:
           </h2>
           <p className="project-why">{stale ? "Reads the host again. Nothing starts or restarts." : status?.next.consequence}</p>
           {control}
+          <Around view={view} stale={stale} />
         </>
       )}</div>
       <div className="panel project-card">
@@ -67,6 +68,16 @@ export function ProjectNext({ view, data, stale, now, control, rows, children }:
         <TapRow to={href(status ? { name: "vision", project: status.project } : { name: "vision" })}>Vision</TapRow>
       </nav>
     </section>
+  );
+}
+
+/** What Focus says around a project's own step, said whether or not it has one. */
+function Around({ view, stale }: { view: SharedView; stale: boolean }) {
+  return (
+    <>
+      {view.elsewhere && !stale && <p>Another project's step frees more work: <a href={priorityHref(view.elsewhere)}>{withoutCode(view.elsewhere.title)}</a></p>}
+      {!view.rotationAvailable && <p>{ROTATION_UNAVAILABLE}</p>}
+    </>
   );
 }
 
@@ -97,9 +108,8 @@ function Top({ top, view, now }: { top: RankedWork; view: SharedView; now: numbe
           </div>
         )}
         {status && status.cause !== "action" && <p data-status={status.cause}>Also: {status.text}</p>}
-        {view.elsewhere && <p>Another project's step frees more work: <a href={priorityHref(view.elsewhere)}>{withoutCode(view.elsewhere.title)}</a></p>}
         {view.movingElsewhere.length > 0 && <p>Running in other projects: {view.movingElsewhere.map((m) => `${m.project}: ${m.title}`).join(" · ")}</p>}
-        {!view.rotationAvailable && <p>{ROTATION_UNAVAILABLE}</p>}
+        <Around view={view} stale={false} />
       </TapFold>
     </div>
   );

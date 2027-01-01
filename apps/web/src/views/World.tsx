@@ -441,8 +441,8 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   // A launch, or a merge that stayed down, already says what it is about.
   const cover = launching || grounded || lost || elsewhere || alone || flat ? null : coverOf(flow, projects);
   const bare = !lost && !!world && world.rovers.length === 0 && !world.home && !world.unchecked;
-  /** The list has no glass: it names a change that stays down until the operator sends someone. */
-  const stuck = flat && !lost ? coverOf(flow, projects) : null;
+  /** The list has no glass: it names a change that stays down until the operator sends someone, unless the foot of the page already does. */
+  const stuck = flat && !lost && !launching && !grounded ? coverOf(flow, projects) : null;
   /** The glass was tapped, and says what is going on. */
   const [glass, setGlass] = useState<string | null>(null);
   const aloud = !busy && !alone && !flat && !recapOn;

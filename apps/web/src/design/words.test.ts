@@ -28,7 +28,7 @@ export function shownZen(name: string, code: string): string[] {
 }
 
 it("sees the word in strings, templates and page text, and not in names, paths or comments", () => {
-  expect(shownZen("a.tsx", 'import { Zen } from "./Zen.tsx"; // Zen\nconst a = <p title="Back to Zen">Open Zen {`Zen ${b}`}</p>; const c = <Zen kind="zen" />;')).toHaveLength(3);
+  expect(shownZen("a.tsx", 'import { Zen } from "Zen"; // Zen\nconst a = <p title="Back to Zen">Open Zen {`Zen ${b}`}</p>; const c = <Zen kind="zen" />;')).toHaveLength(3);
 });
 
 it("never shows the operator the word Zen", () => {

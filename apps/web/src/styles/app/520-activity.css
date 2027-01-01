@@ -203,12 +203,30 @@ details.activity-item[open] > .activity-item-line .step-line {
   }
   /* Titles show in full over two lines, as Focus's rows do on a phone. */
   .activity-item-line .step-line {
+    flex-wrap: wrap;
     white-space: normal;
+  }
+  .activity-item-line .step-title {
+    flex: 1 1 calc(3 * var(--size-target-min));
   }
   /* Open on a phone: the mark and the whole title share the first line; the Project takes the next. */
   .activity-item details[open] > .activity-item-line .step-title {
-    flex: 1 1 0;
+    flex: 1 1 calc(3 * var(--size-target-min));
     min-width: 0;
+  }
+  /* What a row asks for, or how long it has gone on, sits under its title, so the title keeps the width. */
+  .activity-item-line > .activity-glance {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .activity-item-line:has(> .activity-glance) {
+    row-gap: 0;
+  }
+  .activity-item-line:has(> .activity-glance) > :is(.glyph, .status, .chevron) {
+    grid-row: 1 / span 2;
+  }
+  .activity-item-line > .chevron {
+    grid-column: 4;
   }
   .activity-item details[open] > .activity-item-line .step-latest {
     flex: 1 0 100%;
