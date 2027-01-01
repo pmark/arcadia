@@ -45,7 +45,8 @@ container, rather than signalling only the worker group.
 ## Real synthetic evidence
 
 `artifacts/evidence/issue-847-container-2026-10-02/` retains summary and raw
-normal, stalled and broker receipts. Static HTTP and actual Lighthouse reports
+normal, stalled and broker receipts. The normal and broker receipts are
+gzipped to save space; `gzip -dc <file>` gives back the same bytes. Static HTTP and actual Lighthouse reports
 pass at 390×844 and 1440×900. External, private and host-gateway TCP return
 ENETUNREACH; external browser navigation is denied. A root-owned synthetic
 credential returns EACCES; the Docker socket is absent. A deliberate
