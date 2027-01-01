@@ -92,12 +92,6 @@
   background-color: var(--tint-cast);
 }
 /* Links into Settings from elsewhere (design/settings §5.4): Projects, a project's Settings foot, a refusal that names a rail. */
-.settings-home {
-  min-height: var(--size-target-min);
-  padding: var(--space-inset-control);
-  text-decoration: none;
-  color: inherit;
-}
 .settings-shared,
 .settings-fix {
   display: inline-flex;

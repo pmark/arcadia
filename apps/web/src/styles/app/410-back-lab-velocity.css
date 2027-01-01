@@ -420,10 +420,8 @@
 .velocity-table tfoot td {
   font-weight: 600;
 }
-.velocity-home {
-  gap: var(--space-gap-related);
-  color: inherit;
-  text-decoration: none;
+.home-row-fact {
+  color: var(--color-ink-secondary);
 }
 
 /* The Connect Cloudflare steps carry commands and an address longer than a narrow phone. */

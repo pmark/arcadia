@@ -10,12 +10,14 @@ import { parse } from "../client/router.ts";
 import type { OperatorSource, RankedWork } from "../contract/operator.ts";
 import { createFixtureSource } from "../fixtures/source.ts";
 import { onwards } from "../views/Ask.tsx";
+import { loadLater } from "../views/oneFacts.ts";
 
 let root: Root | null = null;
 afterEach(() => {
   act(() => root?.unmount());
   root = null;
   document.body.innerHTML = "";
+  localStorage.clear();
   vi.useRealTimers();
 });
 const tick = (ms = 20) => act(async () => void (await new Promise((r) => setTimeout(r, ms))));
@@ -54,6 +56,13 @@ it("shows the one question, and the whole request in the same place", async () =
   for (const option of card.options.slice(0, 3)) expect(main().textContent).toContain(option.label);
   await press("Show the short version");
   expect(window.location.hash).toBe(askHref(card.id));
+});
+
+it("puts the request off on Not now, as the home screen does", async () => {
+  await draw(createFixtureSource(), askHref("card-ppn-icons"));
+  await press("Not now");
+  expect([...loadLater().later]).toEqual(["card:card-ppn-icons"]);
+  expect(window.location.hash).not.toBe(askHref("card-ppn-icons"));
 });
 
 it("says so when the request is no longer open, with a way on", async () => {

@@ -274,7 +274,7 @@ describe("the portfolio's Settings view", () => {
 describe("links to Settings from other screens", () => {
   it("Projects links to the shared settings", async () => {
     await draw(createFixtureSource(), "#/projects");
-    expect(document.querySelector<HTMLAnchorElement>("a.settings-home")?.getAttribute("href")).toBe("#/settings");
+    expect([...document.querySelectorAll<HTMLAnchorElement>("a.tap-row")].find((a) => a.textContent === "Settings shared by every project")?.getAttribute("href")).toBe("#/settings");
     expect(document.querySelector<HTMLAnchorElement>('a[href="#/scheduled"]')?.textContent?.trim()).toBe("Scheduled work");
   });
 
