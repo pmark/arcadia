@@ -182,7 +182,7 @@ function headline(view: ProjectSiteView, state: ProjectSiteState | "none"): stri
   const behind = view.latest?.liveBehind;
   switch (state) {
     case "checking": return view.latest?.problem ? "Couldn't look for newer changes" : "Looking for the newest changes…";
-    case "behind":
+    case "behind": return view.latest?.problem ? "Couldn't get the newest version yet" : "Building the newest version…";
     case "building": return "Building the newest version…";
     case "ready": return behind ? `${changes(behind)} ready to publish` : "The newest version is ready to publish";
     case "refused": return "The newest version can't be published yet";
@@ -254,7 +254,7 @@ function Now({ view, name, state, busy, build, publish }: { view: ProjectSiteVie
         <div><dt>Live</dt><dd>{liveWords(view)}</dd></div>
         {state !== "live" && <div><dt>Preview</dt><dd>{previewWords(view, state)}</dd></div>}
       </dl>
-      {(state === "building" || state === "behind") && <p className="t-small">You can leave this page. It's on your home screen when it's ready.</p>}
+      {(state === "building" || (state === "behind" && !latest?.problem)) && <p className="t-small">You can leave this page. It's on your home screen when it's ready.</p>}
       {state === "same" && <p className="t-small">The merges since the live version don't change the site, so there's nothing you need to publish.</p>}
       {state === "failed" && latest?.why && <p className="t-small lab-error" role="alert">{latest.why}</p>}
       {blocked.length > 0 && <div role="alert" className="stack lab-error"><ul>{blocked.map((m) => <li key={m}>{m}</li>)}</ul></div>}

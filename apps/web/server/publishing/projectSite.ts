@@ -318,6 +318,8 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
   const looking = new Map<string, Promise<void>>();
   const lookedAt = new Map<string, number>();
   const pinged = new Map<string, number>();
+  /** What the address answered once that differs from this host's publish: believed when the next read says it too. */
+  const doubted = new Map<string, string>();
   let watching = false;
   const log = opts.log ?? (() => undefined);
 
@@ -557,6 +559,11 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
       if (answer.type !== "text/html" || readSitePublish(opts.stateDir, slug)?.buildId !== record.buildId) return;
       const marks = readMarkers(answer.body.toString("utf8"));
       const same = marks.build === record.buildId;
+      // Right after a publish a cache can still hand out the page before it: one odd answer isn't another publish.
+      const odd = same ? null : `${record.buildId} ${marks.build} ${marks.commit}`;
+      const known = last?.buildId === record.buildId && !last.same && last.sha === marks.commit;
+      if (odd && !known && doubted.get(slug) !== odd) return void doubted.set(slug, odd);
+      doubted.delete(slug);
       seen.set(slug, { at, buildId: record.buildId, same, sha: same ? record.sha : marks.commit });
     } catch {
       // The address didn't answer: what was last known stands.
@@ -659,7 +666,7 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
     const preview = kept ? previewOf(kept) : null;
     return {
       project: slug, title: found.title, settings, guess, ownConfig, live: live && { sha: live.sha, address: live.address, at: live.at, buildId: live.buildId }, preview,
-      counting: countingView(slug, found, siteSettingsFor(opts.stateDir, slug), settings?.address ?? guess.address), sending: sending.size > 0, ...(pieces ? { pieces } : {}), ...(lab ? { lab } : {})
+      counting: countingView(slug, found, siteSettingsFor(opts.stateDir, slug), settings?.address ?? guess.address), sending: sending.has(slug), ...(pieces ? { pieces } : {}), ...(lab ? { lab } : {})
     };
   }
 
@@ -719,14 +726,18 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
     const choice = choiceOf(found);
     const details = settings.counting ?? {};
     if (!found.repoPath || !existsSync(found.repoPath)) throw fail("The project's checkout isn't on this host, so its site can't be built.");
-    const sha = await mergedMain(found.repoPath, slug);
+    const sha = await mergedMain(found.repoPath, slug).catch((error: unknown) => {
+      headProblems.set(slug, "Arcadia couldn't fetch the newest merge just now, so it isn't built yet. It keeps trying.");
+      throw error;
+    });
+    headProblems.delete(slug);
     const asked = wanted(slug, shown(slug, found));
-    mkdirSync(buildsOf(slug), { recursive: true, mode: 0o700 });
     const id = randomBytes(6).toString("hex");
     const dir = join(buildsOf(slug), id);
     const copy = join(dir, "copy");
-    mkdirSync(copy, { recursive: true, mode: 0o700 });
+    // Everything past the fetch is in here, so whatever stops a build is kept as its reason.
     try {
+      mkdirSync(copy, { recursive: true, mode: 0o700 });
       // A clean copy: merged main's files only, nothing from the working folder, no history.
       const env = buildEnv(opts.env);
       const archived = await exec("/bin/sh", ["-c", 'git -C "$1" archive --format=tar "$2" | tar -x -f - -C "$3"', "sh", found.repoPath, sha, copy], { cwd: dir, env, timeoutMs: 300_000 });
@@ -951,7 +962,15 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
       if (watching && now().getTime() - (lookedAt.get(slug) ?? 0) > OPEN_LOOK_MS) void look(slug, true);
       return full(slug);
     },
-    waiting: () => (watching ? Object.keys(readSiteSettings(opts.stateDir)).flatMap((slug) => waitingFor(slug) ?? []) : []),
+    waiting: () => (watching ? Object.keys(readSiteSettings(opts.stateDir)).flatMap((slug) => {
+      try {
+        return waitingFor(slug) ?? [];
+      } catch (error) {
+        // One site whose records can't be read never hides the others.
+        log(`Reading ${slug}'s site failed: ${error instanceof Error ? error.message : String(error)}`);
+        return [];
+      }
+    }) : []),
     look: (slug) => look(slug),
     watch(everyMs) {
       watching = true;

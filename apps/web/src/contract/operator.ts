@@ -1613,6 +1613,8 @@ export interface OperatorSource {
   endFocus?(since: string, id?: string): Promise<import("../../../../src/loop/focusFirewall.ts").FocusRecap>;
   workPriority?(): Promise<import("../../../../src/loop/workStatus.ts").HostWorkPriority | null>;
   setFocusChoice?(id: string | null): Promise<import("../../../../src/loop/focusCommitment.ts").FocusChoice | null>;
+  /** Project sites with a newer version to look at and publish (./projectSite.ts). Absent on a source with no sites. */
+  sitesWaiting?(): Promise<import("./projectSite.ts").SiteWaiting[]>;
   /** Every open thing with its verdict, and what Arcadia handled by itself since `since` (the last day when absent; src/loop/triage.ts). Null while triage is off. */
   triage?(since?: string): Promise<import("../../../../src/loop/triage.ts").TriageView | null>;
   /** Host-only coordinator context. These functions have no HTTP route. */

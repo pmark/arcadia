@@ -1,6 +1,6 @@
 // Any Project's site from Operator (projectSite.ts). Nothing here publishes: Wrangler and Cloudflare are
 // stand-ins, and each project is a real git repository in a temp folder, built by a real shell command.
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +16,7 @@ import { readSitePublish, readSiteSettings, recordSitePublish } from "../../../.
 import { BEACON_SRC, loadsBeacon, tagFor } from "../../../../src/loop/siteCounting.ts";
 import type { CountingChoice, UsageSource } from "../../../../src/loop/productUsage.ts";
 import type { FetchOptions } from "../publicFetch.ts";
-import { createProjectSites, guessSite, type ProjectSitesOptions, runGroup } from "./projectSite.ts";
+import { createProjectSites, guessSite, type ProjectSitesOptions, type Run, runGroup } from "./projectSite.ts";
 import type { Wrangler } from "./site.ts";
 import { setExperimentsOn } from "../experimentsOn.ts";
 import { LAB_SITE_PUBLISH_PATH } from "../../src/contract/labSite.ts";
@@ -908,12 +908,14 @@ describe("the newest merge, built by itself", () => {
     serve(`<title>Rover</title><!-- arcadia-site-commit:${other} -->`);
     at += 10 * 60_000;
     await made.look("rover");
+    await made.look("rover");
     let view = await made.open("rover");
     expect(view.latest).toMatchObject({ state: "ready", liveElsewhere: true, liveSha: other, liveBehind: 1 });
     expect(view.preview!.changes.commits).toHaveLength(1);
     // With no mark at all it says that it can't tell, never an old number.
     serve("<title>Rover</title>");
     at += 10 * 60_000;
+    await made.look("rover");
     await made.look("rover");
     view = await made.open("rover");
     expect(view.live!.sha).toBe(first);
@@ -997,6 +999,35 @@ describe("the newest merge, built by itself", () => {
     const from = Date.now();
     expect((await runGroup("/bin/sh", ["-c", "setsid sleep 4 & echo built; wait"], { cwd: tmpdir(), env: { PATH: process.env.PATH }, timeoutMs: 500 })).ok).toBe(false);
     expect(Date.now() - from).toBeLessThan(3000);
+  });
+
+  it("doesn't take one old page from a cache for another publish", async () => {
+    let at = Date.now();
+    const fake = cloud();
+    const { sites: made } = await watched(project(), fake, { now: () => new Date(at) });
+    await publishNow(made);
+    fake.network.get.mockImplementationOnce(async () => ({ status: 200, type: "text/html", location: null, close: () => {}, body: (async function* () { yield Buffer.from("<title>Old</title>"); })() }));
+    at += 10 * 60_000;
+    await made.look("rover");
+    expect((await made.open("rover")).latest).toMatchObject({ state: "live", liveElsewhere: false });
+    await made.look("rover");
+    expect((await made.open("rover")).latest).toMatchObject({ state: "live", liveElsewhere: false });
+  });
+
+  it("says it can't get the newest merge when the fetch fails, and builds it once it can", async () => {
+    let down = false;
+    const repo = project();
+    const real: Run = (file, args, opts) => new Promise((resolve) => execFile(file, args, { cwd: opts.cwd, env: opts.env }, (error, out, err) => resolve({ ok: !error, out: `${out}${err}`.trim() })));
+    const flaky: Run = (file, args, opts) => (down && args.includes("rev-parse") ? Promise.resolve({ ok: false, out: "" }) : real(file, args, opts));
+    const { sites: made } = await watched(repo, cloud(), { run: flaky });
+    await publishNow(made);
+    commit(repo, "src/site.css", "body{color:red}", "Make it red");
+    down = true;
+    await made.look("rover");
+    expect((await made.open("rover")).latest!.problem).toMatch(/keeps trying/);
+    down = false;
+    await made.look("rover");
+    expect((await made.open("rover")).latest).toMatchObject({ state: "ready", problem: null });
   });
 
   it("builds nothing by itself until it is told to watch", async () => {
