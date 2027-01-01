@@ -251,7 +251,7 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
             ) : place.name === "activity" ? (
               <ActivityPage />
             ) : place.name === "sessions" ? (
-              <SessionsPage tab={place.tab} />
+              <SessionsPage tab={place.tab} open={place.open} />
             ) : place.name === "vision" ? (
               <Vision place={place} />
             ) : place.name === "brief" ? (
@@ -401,6 +401,7 @@ function ChromeTools({ labs, one = false, onOffDuty }: { labs: boolean; one?: bo
       {phone ? <UpdateStatus update={update} /> : <UpdateButton update={update} />}
       {!phone && <Weather />}
       {!phone && <a className="btn btn-quiet" href={href({ name: "diary" })}>Operator diary</a>}
+      {!phone && <a className="btn btn-quiet" href={href({ name: "sessions", tab: "overview" })}>Sessions</a>}
       {!phone && <a className="btn btn-quiet" href={href({ name: "health" })}>Health &amp; Status</a>}
       {!phone && labOn && (
         <a className="btn btn-quiet" href={href({ name: "lab" })} aria-label="Lab" title="Lab: quick experiments">
@@ -522,6 +523,9 @@ function MoreMenu({ labs, update, places = false, pairPhone = false, onOffDuty }
           <UpdateButton update={update} menu />
           {onOffDuty && <button type="button" className="btn btn-quiet menu-item" onClick={onOffDuty}>Off duty</button>}
           {pairPhone && <PairChip phone={false} unpairedOnly />}
+          <a className="btn btn-quiet menu-item" href={href({ name: "sessions", tab: "overview" })} onClick={() => close(false)}>
+            <span className="grow">Sessions</span>
+          </a>
           {places && (
             <>
               <a className="btn btn-quiet menu-item" href={href({ name: "portfolio" })} onClick={() => close(false)}>

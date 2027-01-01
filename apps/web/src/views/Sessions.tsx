@@ -36,7 +36,7 @@ const LIST_FIRST = 50;
 interface Ctx { view: SessionsView; now: number; projects: ProjectSummary[]; titleOf: (slug: string) => string; nameOf: (persona: string) => string }
 interface Need { key: string; project: string; title: string; ask: string; since: string | null; href: string; outside?: boolean }
 
-export function SessionsPage({ tab }: { tab: SessionsTab }) {
+export function SessionsPage({ tab, open }: { tab: SessionsTab; open?: string }) {
   const [hours, setHours] = useState<SessionsHours>(24);
   const [project, setProject] = useState("");
   const clock = useClock();
@@ -77,7 +77,7 @@ export function SessionsPage({ tab }: { tab: SessionsTab }) {
       ) : (
         <>
           <Stale read={read} />
-          {tab === "overview" ? <Overview {...ctx} needs={knowsNeeds ? needs : null} /> : tab === "list" ? <List {...ctx} /> : ctx.view.sessions.length ? <SessionMapView {...ctx} /> : <div className="panel"><p className="muted">No session in this time.</p></div>}
+          {tab === "overview" ? <Overview {...ctx} needs={knowsNeeds ? needs : null} /> : tab === "list" ? <List key={open} {...ctx} start={open} /> : ctx.view.sessions.length ? <SessionMapView {...ctx} /> : <div className="panel"><p className="muted">No session in this time.</p></div>}
           <Coverage view={ctx.view} />
         </>
       )}
@@ -264,14 +264,21 @@ function Fold({ title, empty = false, children }: { title: string; empty?: boole
   );
 }
 
-function List(ctx: Ctx) {
+function List({ start, ...ctx }: Ctx & { /** The session a link asked for. */ start?: string }) {
   const { view, now, titleOf } = ctx;
   const [words, setWords] = useState("");
   const [kind, setKind] = useState("");
   const [group, setGroup] = useState<SessionGroup>("");
   const [sort, setSort] = useState<{ by: SessionSort; down: boolean }>({ by: "active", down: true });
   const [limit, setLimit] = useState(LIST_FIRST);
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(start ?? null);
+  const table = useRef<HTMLTableElement>(null);
+  useEffect(() => {
+    if (!start) return;
+    const at = table.current?.querySelector<HTMLElement>('.sessions-open[aria-expanded="true"]');
+    at?.scrollIntoView({ block: "center" });
+    at?.focus({ preventScroll: true });
+  }, [start]);
   const query = useDeferredValue(words);
   const from = viewFrom(view);
   const rows = sortRows(view.sessions.filter((s) => (!kind || s.kind === kind) && matches(s, query)), sort.by, sort.down, { from, now, titleOf });
@@ -292,7 +299,7 @@ function List(ctx: Ctx) {
         <div className="phone-only"><Choice label="Sort by" value={sort.by} onChange={(v) => setSort({ by: v as SessionSort, down: !["title", "project", "state"].includes(v) })} options={columns.map(([by, label]): [string, string] => [by, label])} /></div>
       </div>
       {rows.length === 0 ? <p className="muted">No session matches.</p> : (
-        <table className="sessions-table sessions-list">
+        <table ref={table} className="sessions-table sessions-list">
           <thead>
             <tr>{columns.map(([by, label, cls]) => (
               <th key={by} scope="col" className={cls} aria-sort={sort.by === by ? (sort.down ? "descending" : "ascending") : undefined}>

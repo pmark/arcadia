@@ -1,0 +1,48 @@
+/* ---------- Agents now (components/AgentsNow.tsx): who is at work and what stopped last, on Zen and in the rover world's list ---------- */
+.agents-now {
+  gap: var(--space-gap-related);
+}
+.agents-now :is(h2, h3) {
+  margin: 0;
+}
+.agents-sub,
+.agents-where {
+  color: var(--color-ink-secondary);
+}
+.agents-rows {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.agents-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  min-height: var(--size-target-min);
+  padding-block: var(--space-gap-tight);
+  color: inherit;
+  text-decoration: none;
+}
+.agents-words {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.agents-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agents-row:hover .agents-title {
+  text-decoration: underline;
+}
+.agents-where {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+}
+.agents-more {
+  justify-self: start;
+  align-self: start;
+}

@@ -226,6 +226,7 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
     movePlan: (slug, id, to, past) => call("movePlan", { slug, id }, {}, { to, past: past ?? null }),
     pausePlan: (slug, id) => call("pausePlan", { slug, id }),
     designs: (slug) => call("designs", { slug }),
+    sessionsNow: () => call("sessionsNow", {}),
     allSessions: (hours) => call("allSessions", {}, { hours }),
     directSessions: () => call("directSessions"),
     watchSessions: (agent, on) => call("watchSessions", {}, {}, { agent, on }),

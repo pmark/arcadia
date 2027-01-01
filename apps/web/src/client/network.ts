@@ -24,12 +24,18 @@ function sameOrigin(input: Parameters<typeof fetch>[0]): boolean {
   }
 }
 
+/** Zen's look at who is at work, every few seconds (client/sessionsNow.ts): in the background, so the home mark doesn't ping for it. */
+function background(input: Parameters<typeof fetch>[0]): boolean {
+  return typeof input === "string" && input.endsWith(`${OPERATOR_API_PREFIX}/sessions/now`);
+}
+
 export function trackNetwork(target: { fetch: typeof fetch } = window): void {
   const original = target.fetch;
   if ((original as { arcadiaTracked?: boolean }).arcadiaTracked) return;
   const tracked = ((...args: Parameters<typeof fetch>) => {
-    inFlight++;
-    emit();
+    const counts = background(args[0]) ? 0 : 1;
+    inFlight += counts;
+    if (counts) emit();
     return original
       .apply(target, args)
       .then(
@@ -45,8 +51,8 @@ export function trackNetwork(target: { fetch: typeof fetch } = window): void {
         }
       )
       .finally(() => {
-        inFlight--;
-        emit();
+        inFlight -= counts;
+        if (counts) emit();
       });
   }) as typeof fetch & { arcadiaTracked?: boolean };
   tracked.arcadiaTracked = true;

@@ -28,7 +28,9 @@ up when you need it.
   end stays ended while the agent saves its final reply. A new report can
   reopen it immediately, or a file change can reopen it after 15 minutes.
   See [session tracking and privacy](docs/loop.md#sessions-opened-directly-in-coding-agents).
-- **Seeing every agent session.** In Activity, open **Sessions**. The Overview
+- **Seeing every agent session.** Zen shows who is at work right now and what
+  stopped last; tap one for its details, or **All sessions**. Everywhere else,
+  **Sessions** is in the menu or the header, and in Activity. Its Overview
   says what needs you, what is stuck, what got done, where the time and tokens
   went, and which sessions took over from which. The List finds, sorts and
   groups sessions; the Map draws them by the work they share. There is nothing
