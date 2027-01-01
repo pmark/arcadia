@@ -10,6 +10,7 @@ import { ROUTES } from "../src/contract/routes.ts";
 import { createCoordinatorChat } from "./coordinator.ts";
 import { ConversationStore, createLoopSource } from "./loopSource.ts";
 import { endedAttempts } from "./taskReports.ts";
+import { threadsFile } from "./threads.ts";
 
 it("shows actual results in the conversation and brief, keeping empty runs out of both", async () => {
   const dir = mkdtempSync(join(tmpdir(), "arcadia-results-"));
@@ -143,7 +144,7 @@ it("saves a reminder said inside a longer message through the same path, and Row
     const api = new LoopApi(dir, { ARCADIA_LOOP: "1" }, now);
     api.registerProject({ slug: "shop", title: "Shop", repoPath: dir });
     const conversationsDir = join(dir, "conversations");
-    const source = createLoopSource(api, { conversationsDir });
+    const source = createLoopSource(api, { conversationsDir, threadsFile: threadsFile(dir) });
     const log = new ConversationStore(conversationsDir);
     const modelTurns: { text: string; context: string[]; scheduled?: string[] }[] = [];
     const chat = createCoordinatorChat({
@@ -151,9 +152,10 @@ it("saves a reminder said inside a longer message through the same path, and Row
       actions: (turn) => [{ name: "probe", description: "", params: {}, run: async () => JSON.stringify(turn.scheduled ?? []) }],
       runtime: {
         async *turn(input) {
-          const scheduled = JSON.parse(await input.actions![0].run({})) as string[];
+          const probe = input.actions?.[0];
+          const scheduled = probe ? JSON.parse(await probe.run({})) as string[] : undefined;
           modelTurns.push({ text: input.text, context: [...input.context], scheduled });
-          yield { kind: "done", text: "Started the --shout flag task. greet.test.js has 12 lines." };
+          yield { kind: "done", text: probe ? "Started the --shout flag task. greet.test.js has 12 lines." : "Here's my reply." };
         }
       }
     });
@@ -196,8 +198,22 @@ it("saves a reminder said inside a longer message through the same path, and Row
     expect(modelTurns).toHaveLength(4);
     expect(await turn("Tomorrow at 9am, remind me to review the drafts.")).toContain("Saved a reminder for");
     expect(api.scheduledWork()).toContainEqual(expect.objectContaining({ title: "review the drafts", reminder: true, nextAt: "2026-12-29T17:00:00.000Z" }));
-    expect(await turn("Tomorrow at 3pm, remind me.")).toContain(REMINDER_SUBJECT_QUESTION);
     expect(modelTurns).toHaveLength(4);
+
+    for (const [idea, reminder] of [
+      ["Someday maybe add dark mode", "call Bob"],
+      ["A quieter layout", "send the mockup"]
+    ]) {
+      await turn(`${idea}. Also remind me Friday at 4pm to ${reminder}.`);
+      expect(api.scheduledWork()).toContainEqual(expect.objectContaining({ title: reminder, reminder: true, nextAt: "2027-01-02T00:00:00.000Z" }));
+      expect(modelTurns.at(-1)?.scheduled).toBeUndefined();
+      const mixedReply = (await source.conversation("shop")).at(-1)!;
+      expect(mixedReply.parts[0]).toMatchObject({ text: expect.stringContaining(`Saved a reminder for “${reminder}”`) });
+      expect(mixedReply.parts.some((part) => part.kind === "start-idea")).toBe(true);
+    }
+    expect(api.getProject("shop")).toMatchObject({ tasks: [], plans: [] });
+    expect(await turn("Tomorrow at 3pm, remind me.")).toContain(REMINDER_SUBJECT_QUESTION);
+    expect(modelTurns).toHaveLength(6);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

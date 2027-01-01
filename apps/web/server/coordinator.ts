@@ -672,7 +672,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         const schedule = opts.source.captureSchedule && readSchedule(text, now(), zone);
         // A reminder or repeating job inside a longer message ("1) fix X 3) remind me Friday at 3 pm to Y"):
         // saved through the same captureSchedule, while Rowan still takes the message's other asks.
-        const inside = (intent === "request" || intent === "question") && opts.source.captureSchedule && !schedule && !skin ? scheduleAsks(text, now(), zone) : [];
+        const inside = opts.source.captureSchedule && !schedule && !skin ? scheduleAsks(text, now(), zone) : [];
         const currentThread = about ?? { kind: "topic" as const, id: GENERAL_TOPIC };
         const prior = thread.filter((message) => threadKey(message.about ?? { kind: "topic", id: GENERAL_TOPIC }) === threadKey(currentThread) && message.from.kind !== "system").slice(-2);
         const [original, question] = prior;
@@ -775,7 +775,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           skin,
           snapshot,
           memory: memory.lines.length ? memory.lines : undefined,
-          about: relay ? [...(aboutRead?.lines ?? []), ...relayLines(relay)] : aboutRead?.lines.length ? aboutRead.lines : contextual
+          about: relay ? [...(aboutRead?.lines ?? []), ...relayLines(relay, actions?.some((action) => action.name === "tell_worker") ?? false)] : aboutRead?.lines.length ? aboutRead.lines : contextual
             ? [`This follows up on the latest exchange in “${thread.find((m) => m.thread?.key === threadKey(turnThread))?.thread?.title ?? threadKey(turnThread)}”. Answer in that context.`]
             : undefined,
           pictures: pictures.length ? pictures.map(({ type, data, ref }) => ({ type, data, ref })) : undefined,
@@ -834,7 +834,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         const said_ = answered ? { ...cited, text: nameIds(cited.text, await readNames(opts.source, slug)) } : cited;
         const allMarks = [...marks, ...said_.marks];
         const replyText = keepIdea
-          ? [said_.text, "Saved here. Press Start or ask me to start it when you’re ready."].filter(Boolean).join("\n\n")
+          ? [said_.text, previousOffer ? "Added to the existing idea in this thread." : "Saved here. Press Start or ask me to start it when you’re ready."].filter(Boolean).join("\n\n")
           : answered ? said_.text : `The coordinator couldn't answer: ${failed ?? "no reply"}. Try again.`;
         const reply: ConversationMessage = {
           id: replyId,
@@ -940,10 +940,10 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
 }
 
 /** A follow-up in a running task's thread can reach that worker. */
-export function relayLines(relay: { taskId: string; title: string }): string[] {
+export function relayLines(relay: { taskId: string; title: string }, canTellWorker: boolean): string[] {
   return [
     `This message follows up on the latest exchange about “${relay.title}” (task ${relay.taskId}).`,
-    "If the operator asks for a change to this work, pass the words to this running worker with tell_worker, then say in one line what happened. If they ask a question, answer it yourself. Anything else they ask for takes your other verbs as usual."
+    ...(canTellWorker ? ["If the operator asks for a change to this work, pass the words to this running worker with tell_worker, then say in one line what happened. If they ask a question, answer it yourself. Anything else they ask for takes your other verbs as usual."] : [])
   ];
 }
 
