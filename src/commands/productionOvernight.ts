@@ -516,7 +516,7 @@ export async function runOvernightTimerStep(
     try {
       const data = await (deps.buildReport ?? ((workspace, n) => collectOvernightReport(workspace, { night: n }, { now: () => now })))(workspacePath, night);
       const message = overnightPingMessage(data);
-      const queued = queue({ workspace: workspacePath, message, kind: "fyi", link, agent: OVERNIGHT_PING_AGENT, episodeKey: overnightEpisodeKey(night), now: new Date(now) });
+      const queued = queue({ workspace: workspacePath, message, kind: "fyi", report: true, link, agent: OVERNIGHT_PING_AGENT, episodeKey: overnightEpisodeKey(night), now: new Date(now) });
       morning = { night, outcome: queued.deduplicated ? "already_sent" : "queued", pingId: queued.id, message: queued.deduplicated ? null : message };
       next = { ...next, deliveredNight: night };
     } catch (error) {

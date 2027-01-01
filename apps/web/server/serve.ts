@@ -54,6 +54,7 @@ import { ghPullRequests, projectOfRepo, projectRepos } from "./coordinatorAction
 import type { FlowPing, OpenPr, PrFile } from "../../../src/loop/prFlow.ts";
 import type { FixPrReader } from "../../../src/loop/prCustody.ts";
 import type { CardBatch, DecisionCard } from "../../../src/loop/types.ts";
+import type { PingChoices } from "../../../src/loop/pingKinds.ts";
 import type { ReturnPing } from "../../../src/loop/returns.ts";
 import type { WayStatus } from "../../../src/projects/wayDrift.ts";
 import { runGit, syncDefaultBranch, type SyncResult } from "../../../src/loop/syncMain.ts";
@@ -157,6 +158,8 @@ export interface PrFlowDeps {
   ping?: (ping: FlowPing) => void | Promise<void>;
   /** Whether its pings are held now (src/loop/quietNights.ts); absent means never. */
   quietNow?: (now: Date) => boolean;
+  /** Which news pings, as Settings has it now (src/loop/pingKinds.ts); absent means all of it. */
+  pings?: () => PingChoices;
   appUrl?: string | null;
   /** Start Ellis on a pull request that can't merge without waiting for a press. */
   autoFix?: boolean;
@@ -492,6 +495,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
           launch: opts.launch,
           ping: opts.prFlow.ping,
           quietNow: opts.prFlow.quietNow,
+          mergePings: opts.prFlow.pings,
           appUrl: opts.prFlow.appUrl,
           autoFix: opts.prFlow.autoFix,
           autoMerge: opts.prFlow.autoMerge,
@@ -548,10 +552,11 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
       const steps = readBoard(opts.stateDir)?.steps ?? [];
       return deployed.filter((code) => steps.some((step) => step.code === code && step.project === slug));
     } : undefined,
-    // The newest version is built and waits for a look: one ping with its Site page. Held for the night, it says so and is asked again on a later look.
+    // The newest version is built and waits for a look: one ping with its Site page. Held for the night, or kept in the app by the operator's choice, it says so and is asked again on a later look.
     onReady: async (site) => {
       if (opts.prFlow?.quietNow?.(new Date())) return false;
       if (!opts.prFlow?.ping) return;
+      if (opts.prFlow.pings?.().questions === false) return false;
       const base = opts.prFlow.appUrl?.trim().replace(/\/+$/, "");
       await opts.prFlow.ping({ message: site.title, link: base ? `${base}/#/p/${encodeURIComponent(site.project)}/site` : null, kind: "attention", rung: 1 });
     },

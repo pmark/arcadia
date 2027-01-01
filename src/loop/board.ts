@@ -94,6 +94,8 @@ export interface BoardStep {
   completedProject?: string;
   /** Explicit time of a known consequence for delaying this step. */
   consequenceAt?: string;
+  /** The consequenceAt the operator was pinged about (returns.ts), so each date pings once. */
+  duePinged?: string;
   /** Recorded time this work is expected to reach its intended outcome. */
   impactAt?: string;
   /** Recorded harm already reaching customers while the linked decision waits. */
@@ -523,6 +525,7 @@ export function mergeBoard(existing: BoardFile | null, incoming: BoardFile): { b
     if (old.parkedTimes) kept.parkedTimes = old.parkedTimes;
     if (old.cameBack) kept.cameBack = structuredClone(old.cameBack);
     if (old.letGo) kept.letGo = old.letGo;
+    if (old.duePinged) kept.duePinged = old.duePinged;
     // A deploy step's changes and its words are written by the loop, not the board file: an import never rolls them back.
     if (old.deploys?.length && !step.deploys) Object.assign(kept, { deploys: old.deploys, title: old.title, detail: old.detail, acceptance: old.acceptance });
     // A tick stands only while the words it answered do (instructions.ts ticksAfterRewrite).

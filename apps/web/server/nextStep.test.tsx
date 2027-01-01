@@ -87,6 +87,8 @@ it("says a sitting is finished in the list too, before offering more", async () 
   sessionStorage.setItem("arcadia.next-step", JSON.stringify({ skipped: [], run: { ids: ["gone"], minutes: 5 }, at: Date.now() }));
   const { el, press } = await open(<World />);
   expect(el.querySelector(".world-next h2")?.textContent).toContain("That's your 5 minutes.");
+  // The operator is home already: no way back to where they are.
+  expect([...el.querySelectorAll(".world-next .zen-panel a, .world-next .zen-panel button")].map(({ textContent }) => textContent)).toEqual(["Keep going"]);
   await press("Keep going");
   expect(el.querySelector(".world-next #next-title")?.textContent).toBe("Choose the home page copy");
 });

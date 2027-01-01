@@ -157,8 +157,8 @@ export function Finished({ minutes, more, under = false, onMore }: { minutes: nu
     <div className="panel zen-panel stack">
       <Heading className="t-title row zen-sentence"><StatusGlyph status="done" size="lg" /><span>That's your {minutes} minutes.</span></Heading>
       <p className="zen-line">Nothing you picked is left to do.{more ? " The rest can wait." : ""}</p>
-      <a className="btn btn-primary btn-large" href={href({ name: "board", step: null, home: "zen" })}>Back to calm</a>
-      {more && <button type="button" className="btn btn-quiet" onClick={onMore}>Keep going</button>}
+      {!under && <a className="btn btn-primary btn-large" href={href({ name: "board", step: null, home: "zen" })}>Back to calm</a>}
+      {(more || under) && <button type="button" className={under ? "btn btn-primary btn-large" : "btn btn-quiet"} onClick={onMore}>{more ? "Keep going" : "OK"}</button>}
     </div>
   );
 }

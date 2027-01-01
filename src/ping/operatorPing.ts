@@ -41,6 +41,8 @@ export interface OperatorPingInput {
   /** Rows at or before this time belong to an earlier, closed episode. */
   episodeAfter?: string | null;
   now?: Date;
+  /** The operator keeps this kind of news off their phone (src/loop/pingKinds.ts): recorded, never delivered. */
+  kept?: boolean;
 }
 
 export interface OperatorPing {
@@ -63,7 +65,12 @@ export interface QueuedOperatorPing {
   warnings?: string[];
   /** True when an identical recent ping already existed and was reused rather than queued again. */
   deduplicated: boolean;
+  /** True when the operator's settings keep this kind of ping off their phone: recorded, and the bot never sends it. */
+  kept?: boolean;
 }
+
+/** Stands where a delivered ping has its Discord message id: nobody was pinged. */
+export const KEPT_PING = "kept-in-app";
 
 export function ensureOperatorPingTable(db: Database.Database): void {
   db.exec(`CREATE TABLE IF NOT EXISTS operator_pings (
@@ -95,17 +102,20 @@ export function queueOperatorPing(db: Database.Database, input: OperatorPingInpu
         WHERE agent = ? AND instr(message, ?) > 0 AND created_at > ?
         ORDER BY created_at DESC LIMIT 1`)
         .get(fields.agent, input.episodeKey, input.episodeAfter ?? "");
-      if (episode) return { ping: toPing(episode as PingRow), deduplicated: true, warnings: linkWarnings(fields) };
+      const kept = (episode as { discord_message_id?: string | null } | undefined)?.discord_message_id === KEPT_PING;
+      if (episode && (input.kept || !kept)) return { ping: toPing(episode as PingRow), deduplicated: true, ...(kept ? { kept: true } : {}), warnings: linkWarnings(fields) };
     }
     const duplicate = db.prepare(`SELECT * FROM operator_pings
       WHERE message = ? AND COALESCE(channel, '') = ? AND COALESCE(todo_key, '') = ? AND created_at >= ?
       ORDER BY created_at DESC LIMIT 1`)
       .get(fields.message, fields.channel ?? "", fields.todoKey ?? "", new Date(now.getTime() - OPERATOR_PING_DEDUP_WINDOW_MS).toISOString());
-    if (duplicate) return { ping: toPing(duplicate as PingRow), deduplicated: true, warnings: linkWarnings(fields) };
+    // One kept off the phone never stands in for one that should reach it.
+    const keptBefore = (duplicate as { discord_message_id?: string | null } | undefined)?.discord_message_id === KEPT_PING;
+    if (duplicate && (input.kept || !keptBefore)) return { ping: toPing(duplicate as PingRow), deduplicated: true, ...(keptBefore ? { kept: true } : {}), warnings: linkWarnings(fields) };
 
-    const recent = db.prepare("SELECT COUNT(*) AS n FROM operator_pings WHERE created_at >= ?")
-      .get(new Date(now.getTime() - 60 * 60 * 1000).toISOString()) as { n: number };
-    if (recent.n >= OPERATOR_PING_HOURLY_CAP) {
+    const recent = db.prepare("SELECT COUNT(*) AS n FROM operator_pings WHERE created_at >= ? AND COALESCE(discord_message_id, '') <> ?")
+      .get(new Date(now.getTime() - 60 * 60 * 1000).toISOString(), KEPT_PING) as { n: number };
+    if (!input.kept && recent.n >= OPERATOR_PING_HOURLY_CAP) {
       throw validationError(
         `Ping not sent: ${OPERATOR_PING_HOURLY_CAP} pings already queued in the last hour. Batch what you have into one message, or record it in the PR handoff.`,
         { hourlyCap: OPERATOR_PING_HOURLY_CAP }
@@ -113,12 +123,13 @@ export function queueOperatorPing(db: Database.Database, input: OperatorPingInpu
     }
 
     const id = `ping_${randomUUID().replaceAll("-", "").slice(0, 18)}`;
-    db.prepare(`INSERT INTO operator_pings (id, message, kind, channel, link, todo_key, agent, status, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)`)
-      .run(id, fields.message, fields.kind, fields.channel, fields.link, fields.todoKey, fields.agent, createdAt);
+    db.prepare(`INSERT INTO operator_pings (id, message, kind, channel, link, todo_key, agent, status, discord_message_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, fields.message, fields.kind, fields.channel, fields.link, fields.todoKey, fields.agent, input.kept ? "sent" : "pending", input.kept ? KEPT_PING : null, createdAt);
     return {
-      ping: { id, ...fields, status: "pending", discordMessageId: null, createdAt, sentAt: null },
+      ping: { id, ...fields, status: input.kept ? "sent" : "pending", discordMessageId: input.kept ? KEPT_PING : null, createdAt, sentAt: null },
       deduplicated: false,
+      ...(input.kept ? { kept: true } : {}),
       warnings: linkWarnings(fields)
     };
   });

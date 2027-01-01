@@ -104,6 +104,7 @@ describe("the live focus firewall", () => {
 
   it("keeps decisions available after the daily goal while the worker watch finishes agent work", async () => {
     const { api, add, restart, advance } = setup();
+    api.updatePortfolioSettings({ pings: { questions: true } });
     const task = add("midi");
     patchTask(api, task.id, { status: "running", attempts: [{
       id: "att_WORK", persona: "ellis", workerId: "worker", startedAt: time.toISOString(),

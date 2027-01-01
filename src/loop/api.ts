@@ -118,6 +118,7 @@ import { bringBackPlan, parkPlan } from "./planBurner.js";
 import { planLink } from "./returns.js";
 import { savePlan, savePlanReply, type SavePlanInput, type SavePlanResult } from "./savePlan.js";
 import { bringBack, letGo, park, planPark, planWaiting, wakeParked, type ParkWaiting, type ParkWake } from "./backBurner.js";
+import { PING_KINDS, pingChoices } from "./pingKinds.js";
 import { checkPersonaNames, DEFAULT_INDEX, namedPersonas, setPersonaNameSource, type Persona } from "./personas.js";
 import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js";
 import { mayStartIn, notePass, passedLately, pressReason, selfStartOn, startedByItself } from "./selfStart.js";
@@ -1974,6 +1975,7 @@ export class LoopApi {
       quietNights: config.quietNights !== false,
       triage: config.triage !== false,
       startSteps: config.startSteps !== false,
+      pings: pingChoices(config),
       appUrl: config.appUrl,
       push: {
         ntfy: { enabled: config.push.ntfy.enabled, server: config.push.ntfy.server, topic: config.push.ntfy.topic, keySet: Boolean(keys.ntfy.token) },
@@ -2011,6 +2013,12 @@ export class LoopApi {
     if (patch.startSteps !== undefined) {
       if (typeof patch.startSteps !== "boolean") throw new Error("Starting agents' steps must be on or off.");
       next.startSteps = patch.startSteps;
+    }
+    if (patch.pings !== undefined) {
+      for (const [kind, on] of Object.entries(patch.pings)) {
+        if (!(PING_KINDS as readonly string[]).includes(kind) || typeof on !== "boolean") throw new Error("Each kind of ping must be on or off.");
+      }
+      next.pings = { ...config.pings, ...patch.pings };
     }
     if (patch.appUrl !== undefined) next.appUrl = patch.appUrl === null || !String(patch.appUrl).trim() ? null : assertHttpUrl(String(patch.appUrl).trim(), "The app address");
     if (patch.ntfy) {

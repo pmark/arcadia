@@ -17,7 +17,9 @@ const titleSize = (title: string) => (title.length > LONG_TITLE ? "t-title" : "t
  * is rarely needed, a row each. The facts are the ones Focus shows
  * (components/SharedNext.tsx): same read, same order, same cause.
  */
-export function ProjectNext({ view, data, stale, now, control, rows, children }: {
+export function ProjectNext({ project, view, data, stale, now, control, rows, children }: {
+  /** The Project this page shows, whatever the read says about it. */
+  project: string;
   view: SharedView;
   data: WorkPriority;
   /** The last read failed: nothing here can be acted on but a fresh one. */
@@ -58,14 +60,14 @@ export function ProjectNext({ view, data, stale, now, control, rows, children }:
         </div>
         <div className="project-moving">
           <p className="sr-only">Moving</p>
-          {view.moving.length ? view.moving.map((m) => <p key={m.taskId} className="row"><StatusGlyph status="working" size="md" /><a className="grow" href={href({ name: "project", slug: status!.project, tab: "map", sheet: { kind: "task", id: m.taskId } })}>{withoutCode(m.title)}</a></p>) : <p>Nothing is running here.</p>}
+          {view.moving.length ? view.moving.map((m) => <p key={m.taskId} className="row"><StatusGlyph status="working" size="md" /><a className="grow" href={href({ name: "project", slug: project, tab: "map", sheet: { kind: "task", id: m.taskId } })}>{withoutCode(m.title)}</a></p>) : <p>Nothing is running here.</p>}
         </div>
       </div>
       {children}
       <nav className="panel tap-rows" aria-label="Also here">
         {rows}
-        {status && <TapRow to={href({ name: "project", slug: status.project, tab: "history", sheet: null })}>Conversation so far</TapRow>}
-        <TapRow to={href(status ? { name: "vision", project: status.project } : { name: "vision" })}>Vision</TapRow>
+        <TapRow to={href({ name: "project", slug: project, tab: "history", sheet: null })}>Conversation so far</TapRow>
+        <TapRow to={href({ name: "vision", project })}>Vision</TapRow>
       </nav>
     </section>
   );

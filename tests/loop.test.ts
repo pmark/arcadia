@@ -56,6 +56,8 @@ function setup(env: NodeJS.ProcessEnv = ON) {
   const repo = tempDir();
   let now = new Date("2026-12-10T12:00:00Z");
   const api = new LoopApi(state, env, () => now);
+  // Every kind of news pings here; which do by default is in loop-ping-kinds.test.ts.
+  api.store.writeConfig({ ...api.store.readConfig(), pings: { questions: true, done: true } });
   api.registerProject({ slug: "ppn", title: "Private Practice Now", repoPath: repo, settings: { maxStartsPerDay: 10 } });
   api.setEnabled(true);
   const launcher = new FakeLauncher();

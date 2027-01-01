@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { DraftAuthor, FlowLedger, FlowPing, OpenPr, PrFile } from "../../../src/loop/prFlow.ts";
+import type { DraftAuthor, FlowLedger, FlowPing, MergePings, OpenPr, PrFile } from "../../../src/loop/prFlow.ts";
 import type { PullState } from "./coordinatorActions.ts";
 import type { SyncResult } from "../../../src/loop/syncMain.ts";
 import { createPrFlow, type PrFlowApiLike, type PrFlowOptions } from "./prFlow.ts";
@@ -30,7 +30,7 @@ function open(over: Partial<OpenPr> = {}): OpenPr {
   };
 }
 
-function harness(opts: { prs?: OpenPr[]; repos?: string[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error; base?: Record<string, string> | Error; sync?: SyncResult[]; way?: { slug: string | null; line: string }[]; project?: string | null; fixing?: boolean; author?: DraftAuthor; gaps?: string[]; refuseFix?: boolean; refuseReady?: number; quietNow?: () => boolean; holdFocusNotices?: PrFlowApiLike["holdFocusNotices"]; list?: (repo: string) => "ok" | "down"; during?: () => Promise<void> } = {}) {
+function harness(opts: { prs?: OpenPr[]; repos?: string[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error; base?: Record<string, string> | Error; sync?: SyncResult[]; way?: { slug: string | null; line: string }[]; project?: string | null; fixing?: boolean; author?: DraftAuthor; gaps?: string[]; refuseFix?: boolean; refuseReady?: number; quietNow?: () => boolean; mergePings?: () => MergePings; holdFocusNotices?: PrFlowApiLike["holdFocusNotices"]; list?: (repo: string) => "ok" | "down"; during?: () => Promise<void> } = {}) {
   const verdicts = opts.verdicts ?? { abc1234: "pass" };
   const started: ReviewRequest[] = [];
   const republished: string[] = [];
@@ -79,6 +79,7 @@ function harness(opts: { prs?: OpenPr[]; repos?: string[]; verdicts?: Record<str
   const dir = mkdtempSync(join(tmpdir(), "pr-flow-"));
   let clock = NOW;
   let badReads = 0;
+  let failPings = 0;
   const make = () => createPrFlow({
     api,
     list: async (repo) => {
@@ -129,16 +130,18 @@ function harness(opts: { prs?: OpenPr[]; repos?: string[]; verdicts?: Record<str
     settleMs: 1,
     resweepMs: 60 * 60_000,
     ping: (p) => {
+      if (failPings-- > 0) throw new Error("no channel answered");
       pings.push(p);
     },
     quietNow: opts.quietNow,
+    mergePings: opts.mergePings,
     appUrl: "http://mac.local:3031",
     logFile: join(dir, "log.jsonl"),
     log: { read: () => [], append: async (message: unknown) => void notes.push(JSON.stringify(message)) } as unknown as PrFlowOptions["log"],
     now: () => clock
   });
   const flow = make();
-  return { flow, restart: make, failReads: (n: number) => void (badReads = n), pull, notes, calls, started, queued, republished, pings, fixes, logFile: join(dir, "log.jsonl"), setClock: (d: Date) => (clock = d), getLedger: () => ledger };
+  return { flow, restart: make, failReads: (n: number) => void (badReads = n), failPings: (n: number) => void (failPings = n), pull, notes, calls, started, queued, republished, pings, fixes, logFile: join(dir, "log.jsonl"), setClock: (d: Date) => (clock = d), getLedger: () => ledger };
 }
 
 describe("PR flow sweep", () => {
@@ -193,6 +196,33 @@ describe("PR flow sweep", () => {
     expect(h.pings[0].link).toBe("http://mac.local:3031/#/merge");
     h.setClock(new Date(NOW.getTime() + 25 * 60_000));
     await h.flow.sweep();
+    expect(h.pings).toHaveLength(1);
+  });
+
+  it("says it at the next sweep when the one mention reached nobody", async () => {
+    const h = harness({ mergePings: () => ({ merge: true, reminders: false }) });
+    const after = async (minutes: number) => { h.setClock(new Date(NOW.getTime() + minutes * 60_000)); await h.flow.sweep(); };
+    await h.flow.sweep();
+    h.failPings(1);
+    await after(20);
+    expect(h.pings).toEqual([]);
+    await after(25);
+    await after(400);
+    expect(h.pings).toHaveLength(1);
+  });
+
+  it("mentions a ready pull request once when reminders are off, and never when merges are", async () => {
+    let choice = { merge: true, reminders: false };
+    const h = harness({ mergePings: () => choice });
+    const after = async (minutes: number) => { h.setClock(new Date(NOW.getTime() + minutes * 60_000)); await h.flow.sweep(); };
+    await h.flow.sweep();
+    await after(20);
+    expect(h.pings.map((p) => p.message)).toEqual([expect.stringMatching(/^Ready for you to merge: /)]);
+    await after(400);
+    await after(1500);
+    expect(h.pings).toHaveLength(1);
+    choice = { merge: false, reminders: true };
+    await after(3000);
     expect(h.pings).toHaveLength(1);
   });
 

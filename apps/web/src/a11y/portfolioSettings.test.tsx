@@ -188,6 +188,18 @@ describe("the portfolio's Settings view", () => {
     expect((await source.portfolioSettings!()).startSteps).toBe(false);
   });
 
+  it("chooses which news pings, one kind at a time", async () => {
+    const source = createFixtureSource();
+    await draw(source, portfolioSettingsHref("pings"));
+    expect(line("pings").textContent).toContain("Only what needs me");
+    const boxes = [...row("pings").querySelectorAll<HTMLInputElement>("input[type=checkbox]")];
+    expect(boxes.map((box) => box.checked)).toEqual([true, true, true, true, true, false, false, false, false, false]);
+    click(boxes[8]);
+    expect(await saveRow("pings")).toEqual(["Work that finished: off → on"]);
+    expect((await source.portfolioSettings!()).pings).toMatchObject({ merge: true, done: true, agents: false });
+    expect(line("pings").textContent).toContain("6 of 10 kinds of news");
+  });
+
   it("shows accepted standing rules and removes one from Settings", async () => {
     const rule = { id: "allow_test", label: "Deny · tail -n <files or words in its copy>", createdAt: "2026-12-27T00:00:00Z", project: null };
     let rules = [rule];
