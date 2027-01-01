@@ -46,8 +46,9 @@ export function HomeStep({ next: all, projects, live }: { next: NextSteps; proje
     <div className="next-step world-next">
       {left && <Left did={left} live={live} onUndone={() => setLeft(null)} />}
       {visit.run && going.length === 0 ? <Finished under minutes={visit.run.minutes} more={next.order.length > 0} onMore={() => setVisit({ run: null, skipped: [] })} /> : step && <Best key={step.id} under hear={!arrived.current} step={step} lead={index === 0 ? "Your next best step" : "You could also do this"} only={list.length === 1} project={projectOf(step.project)} board={board.data ?? null} live={live} quiet={false} onPass={pass} onLeft={setLeft} />}
-      {(clear || more || last) && (
+      {(step || clear || more || last) && (
         <nav className="panel tap-rows" aria-label="More ways to go on">
+          <a className="tap-row" href={href({ name: "todo" })}><span className="grow">My to-do list</span><Chevron open={false} /></a>
           {clear && <a className="tap-row" href={href({ name: "next" })}><span className="grow">{clearTitle(next, old)}</span><Chevron open={false} /></a>}
           {more && <a className="tap-row" href={href({ name: "next" })}><span className="grow">Fit steps to the time I have</span><Chevron open={false} /></a>}
           {last && (

@@ -79,6 +79,8 @@ export function placeName(place: Place, titleOf: (slug: string) => string | unde
       return "Talk with Arcadia";
     case "next":
       return "Next step";
+    case "todo":
+      return "To-do list";
     case "diary":
       return "Operator diary";
     case "brief":

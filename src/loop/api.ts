@@ -865,6 +865,7 @@ export class LoopApi {
     return nextSteps({ ranked, steps, done: codes((step) => this.boardStepDone(step)), held: codes((step) => !!this.boardTaskOf(step)?.onHold),
       starts: starting,
       started: codes((step) => step.kind !== "you" && startedByItself(this.boardTaskOf(step), now)),
+      moving: new Set([...projects.values()].filter(({ tasks }) => tasks.some(({ status }) => status === "running")).map(({ slug }) => slug)),
       projects: [...projects.values()], since: this.waitingSince(), answers, choice: this.focusChoice()?.id, now });
   }
 

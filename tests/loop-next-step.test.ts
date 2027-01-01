@@ -4,8 +4,9 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { calculatePriority } from "../apps/web/server/priority.ts";
 import { timeBox } from "../apps/web/src/design/timeBox.ts";
-import { LONG_WAIT_DAYS, nextSteps, type NextInput, type NextStep } from "../src/loop/nextStep.js";
+import { comesBack, LONG_WAIT_DAYS, nextSteps, type NextInput, type NextStep } from "../src/loop/nextStep.js";
 import { operatorSince, type TriageEntry } from "../src/loop/triage.js";
+import type { RankedWork } from "../src/loop/workPriority.js";
 import { nextStepState } from "./e2e/fixtures/nextStep.ts";
 
 const dirs: string[] = [];
@@ -94,6 +95,25 @@ describe("the next best step", () => {
     expect(ids(sort([{ code: "BEGUN", step: { ...bare, instructions: parts.slice(0, 2), checked: [0] } }]).order)).toEqual(["BEGUN"]);
     const urgent = sort([{ code: "BARE", step: bare, work: { outage: "It's down." } }]);
     expect([urgent.prepare, ids(urgent.order)]).toEqual([[], ["BARE"]]);
+  });
+
+  it("brings back what is put off sooner the more it matters, and later each time nothing waits for it", () => {
+    const due = (n: number) => now.getTime() + n * 86_400_000;
+    const back = (more: Partial<Parameters<typeof comesBack>[0]>) => comesBack({ reason: "ready", now, ...more }).days;
+    expect([back({ reason: "harm" }), back({ reason: "due" }), back({ due: due(1.5) })]).toEqual([1, 1, 1]);
+    expect([back({ reason: "unblocks" }), back({ reason: "waited", opens: 1 }), back({ reason: "chosen" })]).toEqual([2, 2, 2]);
+    expect([back({ moving: true }), back({ moving: true, times: 1 })]).toEqual([3, 14]);
+    expect([0, 1, 2, 3, 9].map((times) => back({ times }))).toEqual([7, 14, 28, 28, 28]);
+    // Never on or after the day it starts to cost.
+    expect([back({ due: due(2) }), back({ due: due(5), times: 2 }), back({ due: due(60) })]).toEqual([1, 4, 7]);
+    expect(comesBack({ reason: "ready", due: due(5), now }).why).toBe("That's ahead of its date.");
+  });
+
+  it("names that day on each step of the operator's, and none on a question", () => {
+    const { order, prepare } = sort([{ code: "A", step: { parkedTimes: 1 } }, { code: "BARE", step: { minutes: undefined } }], { moving: new Set(["p"]) });
+    expect([order[0].back?.days, prepare[0].back?.days]).toEqual([14, 3]);
+    const card = { id: "card:1", project: "p", title: "Which name?", target: { kind: "card", id: "1" } } as unknown as RankedWork;
+    expect(nextSteps({ ranked: [card], steps: [], projects: [], since: new Map(), now }).order[0]).not.toHaveProperty("back");
   });
 
   it("asks \"still yours?\" only of old hand-written groups nobody touched, and never again about the same steps", () => {
