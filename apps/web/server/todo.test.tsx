@@ -152,3 +152,22 @@ it("keeps only for the day, and names days as a person would", () => {
   expect([1, 2, 7].map((days) => dayWords(days, new Date(2026, 11, 28)))).toEqual(["tomorrow", "on Wednesday", "on January 4"]);
   expect(todosOf({ order: [], prepare: [{ code: "X", project: "p", title: "Bare" }] })[0]).toMatchObject({ id: "step:p:X", back: null });
 });
+
+it("still puts a step off when the page is left while its card is on the way out", async () => {
+  const { el, parked } = await open();
+  const gone = [...el.querySelectorAll("button")].find(({ textContent }) => textContent === "Not now")!;
+  await act(async () => gone.click());
+  expect(parked("GP-1")).toBeUndefined();
+  cleanups.pop()!();
+  await settle();
+  expect(parked("GP-1")).toBeTruthy();
+});
+
+it("keeps what is being typed when the last card is sorted", async () => {
+  const { el, press, title } = await open(<TodoView todos={[todo("One")]} projects={[{ slug: "p", title: "Shop" } as never]} live />);
+  await press("Add something to my list");
+  const field = el.querySelector<HTMLInputElement>(".todo-add input")!;
+  await press("Keep for today");
+  expect(title()).toBe("One thing for today.");
+  expect(el.querySelector(".todo-add input")).toBe(field);
+});
