@@ -75,7 +75,7 @@ test("REQ-08 phone home, deliberate routes and saved offline shell", async ({ br
       await show.click();
       await zen.getByRole("link", { name: "Do this now", exact: true }).click();
       await expect(page.getByRole("dialog").getByRole("heading", { name: LISTEN })).toBeVisible();
-      await expect.poll(() => host.api.resumeStep()).toEqual({ code: host.step.code, title: LISTEN });
+      await expect.poll(() => host.api.resumeStep()).toMatchObject({ code: host.step.code, title: LISTEN });
       await page.reload();
       await expect(page.getByRole("dialog").getByRole("heading", { name: LISTEN })).toBeVisible();
 

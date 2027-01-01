@@ -279,7 +279,8 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
     if (sheet || first) return;
     const news = launchedStops(world, seen.current);
     landedKeys.split("\n").forEach((key) => seen.current!.add(key));
-    if (!news.length) return;
+    // The list flies nowhere: it reports only what was merged from here.
+    if (!news.length || (flat && !launches.length)) return;
     setClose(null);
     setCheer((left) => [...left, ...news]);
     // `world` is made anew on every render; what landed is what counts.
@@ -343,6 +344,13 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
     setPart(to);
     setPlaying(play);
     setBotsOnly(among);
+  };
+  /** The list in the scene's place, or the scene back. */
+  const swap = () => {
+    write(LIST_KEY, chose ? "0" : "1");
+    setChose(!chose);
+    setClose(null);
+    setElsewhere(false);
   };
   const bots = world ? sessionCount(world.rovers, world.guests) : 0;
   /** Where the view is, whoever took it there. */
@@ -431,7 +439,7 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   };
   const shipped = releases && (releases.weeks[0]?.count || !releases.unread.length) ? releases.weeks[0]?.count ?? 0 : null;
   // A launch, or a merge that stayed down, already says what it is about.
-  const cover = launching || grounded || lost || elsewhere || alone ? null : coverOf(flow, projects);
+  const cover = launching || grounded || lost || elsewhere || alone || flat ? null : coverOf(flow, projects);
   const bare = !lost && !!world && world.rovers.length === 0 && !world.home && !world.unchecked;
   /** The glass was tapped, and says what is going on. */
   const [glass, setGlass] = useState<string | null>(null);
@@ -459,14 +467,14 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   const opened = more !== null && more === spotKey;
 
   return (
-    <div className="world" data-alone={alone ? "" : undefined} data-lost={lost ? "" : undefined} data-flat={flat ? "" : undefined}>
+    <div className="world" data-alone={alone ? "" : undefined} data-lost={lost ? "" : undefined} data-flat={flat ? "" : undefined} data-says={launching || grounded || refused !== null || lost ? "" : undefined}>
       {!flat && started.current && world && <Scene world={{ ...world, rovers: drawn }} live={!lost && !sheet} still={paused} close={visiting} look={look} part={lookPart} quick={launching} launch={launched ? (above ? `${cheer.length}${cheer.at(-1)!.key}\n*` : `${launched.key}\n${launched.look}`) : cheer.length || next ? "hold" : null} shown={shown} onPick={(slug, bot) => (slug === null ? zoomOut() : bot ? goTo(slug, bot, { play: false }) : goTo(slug))} onTouch={() => setHeld((n) => n + 1)} onPlain={toggle} onFail={() => setUndrawn(true)} />}
       {alone && <button type="button" className="btn world-show" onClick={() => { toggle(); words.current?.focus(); }}>Show the controls</button>}
       {alone && hint && <p className="t-small world-hint" onAnimationEnd={() => setHint(false)}>Tap open ground to bring everything back.</p>}
-      <h1 ref={words} className={lost || flat || world?.unchecked || world?.rovers.length === 0 ? "t-heading world-words" : "sr-only"} tabIndex={-1}>
+      <h1 ref={words} className={lost || (flat && !priority.data?.next) || (world?.unchecked && !flat) || world?.rovers.length === 0 ? "t-heading world-words" : "sr-only"} tabIndex={-1}>
         <span role="status">{bare ? "No projects yet." : sentence}</span>
       </h1>
-      {flat && world && <WorldList world={world} asked={asked} released={shipped} maybeMore={!!releases?.unread.length} handled={handledLine(handled, new Date())} onOpen={open} onLater={(key) => keepLater(new Set([...later, key]))} />}
+      {flat && world && <WorldList world={world} asked={asked} next={priority.data?.next ?? null} projects={projects} live={!lost} released={shipped} maybeMore={!!releases?.unread.length} handled={handledLine(handled, new Date())} onRovers={undrawn ? null : swap} onOpen={open} onLater={(key) => keepLater(new Set([...later, key]))} />}
       <div className="world-foot">
       {!flat && !lost && !bare && <button type="button" className="btn world-zoom" onClick={above ? () => setAbove(false) : zoomOut}>{above ? "Go back down" : "Zoom out"}</button>}
       {sound.can && !flat && !lost && !bare && (
@@ -478,7 +486,7 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
         </button>
       )}
       {/* `#/merge`, the link in a message, opens the merge sheet here too. */}
-      <MergeDock button={!launching && !lost && !elsewhere && !alone && readyToLaunch} projects={projects} onSheet={setSheet} onMerge={reviewOld || (oldChanges && !readyToLaunch) ? undefined : (prs) => { setClose(null); void startLaunches(prs, act, bump); }} />
+      <MergeDock button={!flat && !launching && !lost && !elsewhere && !alone && readyToLaunch} projects={projects} onSheet={setSheet} onMerge={reviewOld || (oldChanges && !readyToLaunch) ? undefined : (prs) => { setClose(null); void startLaunches(prs, act, bump); }} />
       {cover && !bare && <MergeGlass cover={cover} aloud={aloud} onOpen={setGlass} onFix={(pr) => void sendFixes([pr])} />}
       {navigable && !elsewhere && <WorldNav steps={!!world?.rovers.length} rover={navRover} part={spot?.part ?? null} count={bots} onStep={step} onPart={(to) => spot && goTo(spot.slug, to, { play: false })} onList={() => setRoster(true)} />}
       {launching ? (
@@ -526,12 +534,7 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
           <a className="btn" href={href({ name: "zen-talk" })}>Talk with Arcadia</a>
           <a className="btn" href={href({ name: "diary" })}>Operator diary</a>
           {!undrawn && (
-            <button type="button" className="btn" onClick={() => {
-                write(LIST_KEY, chose ? "0" : "1");
-                setChose(!chose);
-                setClose(null);
-                setElsewhere(false);
-              }}>
+            <button type="button" className="btn" onClick={swap}>
               {chose ? "Back to the rovers" : "Everything in a list"}
             </button>
           )}

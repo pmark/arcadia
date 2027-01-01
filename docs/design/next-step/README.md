@@ -8,6 +8,10 @@ Operator's job here is to keep the list small and honest, then make starting eas
 
 **My next best step** leads Zen's home. It opens `#/zen/next`. The home names the same step the screen opens on. With nothing of the operator's own ready, it reads **Shorten my list**. From the rovers it is under **Something else**, and the one calm screen has the same link.
 
+## Where Operator opens
+
+pmark, 2027-01-01, on the list Operator opened on: "Not great. We can do better. Where is the new stuff?" So that list (the rovers' **Everything in a list**) now leads with the same step, with **Do this now** and **Show me another**, and a row each for what can leave the list, a sitting that fits the time there is, and the step they had open last (`views/HomeStep.tsx`). Both screens keep one place in the order, so a step passed over on one is passed over on the other.
+
 ## The screen, top to bottom
 
 1. **What can leave the list first.** One line says what it is, and nothing changes until it is opened and pressed:

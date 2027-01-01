@@ -123,7 +123,7 @@ test("REQ-14 MIDI Opener walk-away journey", async ({ browser }, testInfo) => {
     await phone.getByRole("link", { name: "Do this now", exact: true }).click();
     const firstSetup = await checklist(phone, SETUP.prepared.slice(0, 1));
     await expect(part(phone, SETUP.prepared[1])).toBeVisible();
-    await expect.poll(() => host.api.resumeStep()).toEqual({ code: host.step.code, title: LISTEN });
+    await expect.poll(() => host.api.resumeStep()).toMatchObject({ code: host.step.code, title: LISTEN });
     const firstSetupMs = performance.now() - setupStart;
     await phoneContext.setOffline(true);
     await expect(phone.getByText(/No connection to Arcadia/)).toBeVisible();

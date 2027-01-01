@@ -1599,7 +1599,7 @@ export interface OperatorSource {
   captureSchedule?(slug: string, requestId: string, words: string, clarification?: string): string | null;
   protectedFocus?(): Promise<import("../../../../src/loop/focusFirewall.ts").FocusView | null>;
   changeFocusInterruption?(change: import("../../../../src/loop/focusFirewall.ts").FocusInterruptionChange): Promise<import("../../../../src/loop/focusFirewall.ts").FocusView | null>;
-  resumeStep?(): Promise<{ code: string; title: string } | null>;
+  resumeStep?(): Promise<{ code: string; title: string; /** Absent from an older host. */ project?: string } | null>;
   rememberStep?(code: string, project: string): Promise<{ code: string }>;
   /** What the operator last saw of a step or focus, on any device (src/loop/lastLook.ts). */
   lastLook?(focus: Pick<import("../../../../src/loop/focusFirewall.ts").FocusSubject, "kind" | "id" | "project">): Promise<import("../../../../src/loop/lastLook.ts").LastLook | null>;

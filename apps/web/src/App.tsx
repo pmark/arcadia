@@ -207,7 +207,7 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
         <Scope kind="project" brand={brand} className="main">
           <main key={place.name === "project" ? place.slug : place.name === "lab" && place.experiment ? `lab/${place.experiment}` : place.name}data-labs={labs ? "" : undefined}>
             <OfflineBar />
-            {place.name === "board" && !place.step && !place.focus && !holding && <ResumeStep />}
+            {place.name === "board" && !place.step && !place.focus && !holding && !(one && world) && <ResumeStep />}
             {asRemote && !diary && place.name !== "remote" && place.name !== "pair" && <ShowOnBigScreenBar />}
             {place.name === "zen-talk" ? (
               <ZenTalk />
