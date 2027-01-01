@@ -130,7 +130,7 @@ export function NextStepView({ next, projects, board, live, requests = [] }: { n
 }
 
 /** What matters less, one row until it's wanted (DESIGN.md §5a, Folds). */
-function Fold({ title, children }: { title: string; children: ReactNode }) {
+export function Fold({ title, children }: { title: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
     <details className="next-fold" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
@@ -165,15 +165,16 @@ function Finished({ minutes, more, onMore }: { minutes: number; more: boolean; o
 const hrefOf = (step: NextStep) => priorityHref({ target: step.target, project: step.project } as Parameters<typeof priorityHref>[0]);
 
 /** One step, and three honest ways around it: another one, not this week, or not at all. */
-function Best({ step, lead, only, project, board, live, quiet, onPass, onLeft, children }: { step: NextStep; lead: string | null; only: boolean; project: ProjectSummary | null; board: Board | null; live: boolean; quiet: boolean; onPass: () => void; onLeft: (did: Undo) => void; children?: ReactNode }) {
+export function Best({ step, lead, only, project, board, live, quiet, under = false, hear = true, onPass, onLeft, children }: { step: NextStep; lead: string | null; /** The page has a heading of its own. */ under?: boolean; /** False where the page itself says where the operator arrived. */ hear?: boolean; only: boolean; project: ProjectSummary | null; board: Board | null; live: boolean; quiet: boolean; onPass: () => void; onLeft: (did: Undo) => void; children?: ReactNode }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const first = useRef(true);
   const overHttp = useOverHttp();
   useEffect(() => {
     // Another step took this one's place by a press or by being finished: it is heard. Arriving here is not a change.
-    if (first.current && document.activeElement === document.body) heading.current?.focus();
+    if (hear && first.current && document.activeElement === document.body) heading.current?.focus();
     first.current = false;
   }, []);
+  const Title = under ? "h2" : "h1";
   return (
     <Scope kind="project" brand={project?.brand ?? null}>
       <div className="panel zen-panel stack" aria-labelledby="next-title" role="group">
@@ -181,7 +182,7 @@ function Best({ step, lead, only, project, board, live, quiet, onPass, onLeft, c
         {lead && <p className="sr-only">{lead}</p>}
         <ProjectName project={project} size="lg" />
         <div className="stack next-what">
-          <h1 id="next-title" className={`${plainTitle(step.title).length > LONG_TITLE ? "t-title" : "t-display"} zen-sentence`} ref={heading} tabIndex={-1}>{plainTitle(step.title)}</h1>
+          <Title id="next-title" className={`${plainTitle(step.title).length > LONG_TITLE ? "t-title" : "t-display"} zen-sentence`} ref={heading} tabIndex={-1}>{plainTitle(step.title)}</Title>
           <p className="zen-line">{step.why}</p>
         </div>
         {(step.minutes !== null || step.desk) && (
@@ -238,7 +239,7 @@ function Failed({ error }: { error: Error | null }) {
   return error && <p className="t-small" role="alert"><StatusGlyph status="failed" size="sm" /> {error.message}</p>;
 }
 
-function Left({ did, live, onUndone }: { did: Undo; live: boolean; onUndone: () => void }) {
+export function Left({ did, live, onUndone }: { did: Undo; live: boolean; onUndone: () => void }) {
   const { run, busy, error } = useWrite();
   return (
     <div className="panel next-left">
@@ -307,7 +308,7 @@ function useAsked(): [Record<string, string>, (code: string, revision: string) =
   })];
 }
 
-type Undo = { line: string; undo: ((source: OperatorSource) => Promise<unknown>) | null };
+export type Undo = { line: string; undo: ((source: OperatorSource) => Promise<unknown>) | null };
 
 /** What can leave the list before the operator does anything themselves. Each part says what its press does. */
 function Shorter({ next, old, projectOf, board, live, open, onOpen }: { next: NextSteps; old: DecisionCard[]; projectOf: (slug: string) => ProjectSummary | null; board: Board | null; live: boolean; open: boolean; onOpen: (open: boolean) => void }) {

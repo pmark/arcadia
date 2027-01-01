@@ -411,10 +411,18 @@ place, and that choice is kept on the device; **Back to the rovers** goes back. 
 - Every fact has its name, what it looks like in the scene, and what the record
   says (`worldRows.ts`). A new thing in the scene that stands for something
   needs its row there first.
-- It names every request at a project, each with **Open it** and **Not now**.
-  The scene draws them as one.
-- A table from 1,200 pixels wide. Narrower, one block for each project, with
-  the goal and what waits to merge in view and the rest one tap away.
+- It opens with the operator's next best step
+  ([next-step](../next-step/README.md), "Where Operator opens"): pmark,
+  2027-01-01, "We can do better. Where is the new stuff?"
+- It names every request at a project. The scene draws them as one.
+- A table from 1,200 pixels wide, with **Open it** and **Not now** on each
+  request. Narrower, a card for each project that needs the operator, under its
+  logo and name: two requests, then "3 more", each a row that opens it, where it
+  is answered or put off. **How it's going** holds the rest. Projects that need
+  nothing share one card for each group, a row each.
+- Nothing lies over it except what the operator just set going, or what went
+  wrong with it. What merged meanwhile is a line in its last card, **Everything
+  else**, with the counts, and **Back to the rovers**.
 
 Panels over the scene let it show through, at a strength that keeps their words
 readable; a device set to less transparency gets solid ones.
@@ -429,7 +437,8 @@ the sites spread deeper than wide.
 
 ## What it never does
 
-- It never picks one next move for the operator, and never ranks. If better
+- The scene never picks one next move for the operator, and never ranks; only
+  the list names one, as an offer with another a tap away. If better
   triage arrives, it feeds the same request list, and this view needs no change.
 - It never looks calm when something couldn't be read: it says so in words.
 - It guesses no answer. Where Arcadia recommends nothing it says **Show me**,
@@ -446,9 +455,8 @@ the sites spread deeper than wide.
 ## Without the scene
 
 The list stands in for the scene where there is no WebGL, where the library
-doesn't load or where drawing fails. Each request in it has **Open it**, where it is
-answered. At its top
-are three counts: what needs the operator (each request once, each finished
+doesn't load or where drawing fails. Each request in it opens where it is
+answered. Its last card counts what needs the operator (each request once, each finished
 change once), agents working, and releases that reached customers this week. The
 page's heading holds the whole scene in one sentence for a screen reader, and
 the canvas is hidden from it. With reduced motion or the rovers kept still, the

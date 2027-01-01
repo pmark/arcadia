@@ -71,7 +71,8 @@ const button = (words: string) => [...document.querySelectorAll<HTMLButtonElemen
 const press = (words: string) => act(async () => { button(words)!.click(); await settle(); });
 /** One project's own block in the list. */
 const block = (name: string) => document.querySelector(`.world-block[aria-label="${name}"]`)!;
-const pressIn = (name: string, words: string) => act(async () => { [...block(name).querySelectorAll("button")].find((el) => el.textContent === words)!.click(); await settle(); });
+/** Opens the first request at one project. */
+const openIn = (name: string) => act(async () => { block(name).querySelector<HTMLButtonElement>(".world-requests .world-row")!.click(); await settle(); });
 /** What stands over the scene, by its buttons. */
 const choices = () => [...document.querySelectorAll(".world-foot .world-three button")].map((el) => el.textContent);
 const question = () => document.querySelector(".world-ask h2")?.textContent;
@@ -147,7 +148,7 @@ describe("the rover world", () => {
 
   it("opens the one calm screen on what was tapped, and Back returns to the world", async () => {
     await draw();
-    await pressIn("MIDI Opener", "Open it");
+    await openIn("MIDI Opener");
     expect(document.querySelector(".one-front h1")?.textContent).toContain("Screenshot upload failed twice");
     await press("Back to the rovers");
     expect(document.querySelector(".world")).not.toBeNull();
@@ -157,7 +158,7 @@ describe("the rover world", () => {
     const source = sample([3, 6]);
     const sent: string[] = [];
     await draw({ ...source, answerCard: async (id, input) => { sent.push(id); return source.answerCard(id, input); } });
-    await pressIn("Beacon Workshop 6", "Open it");
+    await openIn("Beacon Workshop 6");
     expect(document.querySelector(".one-front h1")?.textContent).toBe("Renew the web address for another year?");
     await press("Don't renew");
     expect(button("Undo")).toBeDefined();
@@ -169,14 +170,14 @@ describe("the rover world", () => {
     expect(button("Undo")).toBeUndefined();
     expect(sent).toEqual([]);
     // Undone, it is asked again, there in its project's block.
-    expect([...block("Beacon Workshop 6").querySelectorAll("button")].map((el) => el.textContent)).toEqual(["Open it", "Not now"]);
+    expect([...block("Beacon Workshop 6").querySelectorAll("button")].map((el) => el.textContent)).toEqual(["Renew the web address for another year?"]);
   });
 
   it("sends an answer given inside once its wait is over, after the operator went back to the rovers", async () => {
     const source = sample([3, 6]);
     const sent: string[] = [];
     await draw({ ...source, answerCard: async (id, input) => { sent.push(id); return source.answerCard(id, input); } });
-    await pressIn("Beacon Workshop 6", "Open it");
+    await openIn("Beacon Workshop 6");
     await press("Don't renew");
     await press("Back to the rovers");
     expect(choices()).toEqual(["Undo"]);
@@ -194,7 +195,7 @@ describe("the rover world", () => {
       cards: async () => [],
       workPriority: async () => ({ revision: "r", rotationAvailable: false, ranked: [step] })
     });
-    await pressIn("Private Practice Now", "Open it");
+    await openIn("Private Practice Now");
     expect(document.querySelector(".one-front h1")?.textContent).toBe(step.title);
     await press("Open it");
     expect(document.querySelector<HTMLTextAreaElement>(".one-front textarea")?.value).toBeTruthy();
@@ -204,9 +205,10 @@ describe("the rover world", () => {
 
   it("puts one thing off without hiding it", async () => {
     await draw();
-    await pressIn("MIDI Opener", "Not now");
-    expect(block("MIDI Opener").textContent).toContain("You put it off");
-    expect(block("MIDI Opener").querySelector("button")?.textContent).toBe("Open it");
+    await openIn("MIDI Opener");
+    await press("Not now");
+    await press("Back to the rovers");
+    expect(block("MIDI Opener").querySelector(".world-requests")!.textContent).toContain("You put it off");
   });
 
   it("never looks calm when something couldn't be read", async () => {
@@ -421,7 +423,7 @@ describe("the rover world", () => {
     const source = createFixtureSource({ latencyMs: 0 });
     const say = vi.fn(source.say.bind(source));
     await draw({ ...source, say });
-    await pressIn("MIDI Opener", "Open it");
+    await openIn("MIDI Opener");
     const field = document.querySelector<HTMLTextAreaElement>(".one-dock textarea")!;
     await typeMessage(field, "Add a dark mode to the NumberTrek score screen.");
     await act(async () => { document.querySelector<HTMLButtonElement>('.one-dock button[type="submit"]')!.click(); await settle(); });
@@ -430,7 +432,7 @@ describe("the rover world", () => {
 
   it("says what the opening-screen setting changes without giving a time to hear back", async () => {
     await draw();
-    await pressIn("Arcadia", "Open it");
+    await openIn("Arcadia");
     expect(document.querySelector(".one-front h1")?.textContent).toBe("Where should the app open?");
     await press("All projects");
     expect(document.querySelector('.one-front h1 [role="status"]')?.textContent).toBe("Done. Opens on all your projects, with the ones that need you first.");
@@ -440,10 +442,8 @@ describe("the rover world", () => {
 
   it("sums up what counts now over every project's own steps, in the list", async () => {
     await draw(withAmbientFixture(createFixtureSource({ latencyMs: 0 }), { count: 4, seed: 2612, urgentAt: 0, sharedAt: [1, 2] }));
-    const panel = document.querySelector(".world-counts")!;
-    expect([...panel.querySelectorAll("dt")].map((el) => el.textContent)).toEqual(["needs you", expect.stringMatching(/^agents? working$/), "reached customers this week"]);
-    expect(Number(panel.querySelector("dd")?.textContent)).toBeGreaterThan(0);
-    const row = [...document.querySelectorAll(".world-block")].find((el) => el.querySelector(".world-bar-steps"))!;
+    expect(document.querySelector("[aria-labelledby=world-today] p")?.textContent).toMatch(/^[1-9]\d* things? needs? you\. [1-9]\d* agents? (is|are) working\. [1-9]\d* releases? reached customers this week\.$/);
+    const row = [...document.querySelectorAll(".world-facts")].find((el) => el.querySelector(".world-bar-steps"))!;
     const [, done, total] = row.textContent.match(/(\d+) of (\d+)/)!.map(Number);
     expect([row.querySelectorAll("[data-done]").length, row.querySelectorAll(".world-bar-steps > *").length]).toEqual([done, total]);
   });
@@ -498,6 +498,7 @@ describe("the rover world", () => {
     const old = { ...finished(1, "midi"), stage: "stale" as const, owner: "operator" as const, move: "archive" as const, archive: { safe: true, why: "Safe to archive: main already has everything in it." } };
     flow.view = anotherIsReady ? ready(old, finished(2, "midi")) : ready(old);
     merging.mockResolvedValue({ ok: true, line: "Closed and saved.", view: ready() });
+    drawn.on = true;
     await draw();
     expect(!!document.querySelector(".merge-fab")).toBe(anotherIsReady);
     await press("See old changes");
@@ -602,6 +603,7 @@ describe("the rover world", () => {
     const title = "Run CI for pull request #42";
     const coming = { ...finished(1, null), title, stage: "reviewing" as const, owner: "sage" as const, move: "wait" as const, forOperator: true };
     flow.view = { ...PR_FLOW_OFF, on: true, prs: [coming] };
+    drawn.on = true;
     await draw(sample());
     const glass = () => document.querySelector<HTMLButtonElement>(".merge-glass-pane");
     expect(document.querySelector(".merge-fab")).toBeNull();
@@ -641,6 +643,7 @@ describe("the rover world", () => {
   it("lists only what is ready, in plain words, and keeps the whole list behind Details", async () => {
     const [one] = [finished(1, "midi")];
     flow.view = ready(one, { ...fixturePrs()[4], project: null });
+    drawn.on = true;
     await draw(sample());
     await press("1 to launch");
     const list = () => document.querySelector("[role=dialog]")!;
@@ -750,11 +753,12 @@ describe("the rover world", () => {
     expect((updates().at(-1)![1] as World).rovers[1]).toMatchObject({ state: "drive", you: false });
   });
 
-  it("reports a merge confirmed after the sheet was closed, and also where the scene can't be drawn", async () => {
+  it("names what merged meanwhile in the list, and lays nothing over it", async () => {
     flow.view = ready(finished(1, null));
     await draw();
     await answer({ ...ready(), landed: [{ repo: "acme/storefront", number: 1, title: "Finished change 1", project: null, at: new Date().toISOString() }] }, "ready");
-    expect(document.querySelector(".world-caption")?.textContent).toContain("Merged: “Finished change 1”.");
+    expect(document.querySelector(".world-caption")).toBeNull();
+    expect(text()).toContain("Merged since you last looked: Finished change 1.");
   });
 
   it("puts the list in the scene's place, keeps that choice, and shows the same facts in a table where there is room", async () => {
@@ -765,7 +769,7 @@ describe("the rover world", () => {
     await press("Everything in a list");
     expect(drawn.calls.at(-1)![0]).toBe("dispose");
     expect(document.querySelector(".world-caption")).toBeNull();
-    expect(document.querySelectorAll(".world-block")).toHaveLength(4);
+    expect(document.querySelectorAll(".world-facts")).toHaveLength(4);
     expect(text()).toContain("Rover in a crevasse, a gold beam, a gold road");
     await away();
     const real = window.matchMedia.bind(window);
@@ -820,7 +824,7 @@ describe("the rover world", () => {
 
   it("puts focus where the operator went, both ways", async () => {
     await draw();
-    await pressIn("MIDI Opener", "Open it");
+    await openIn("MIDI Opener");
     expect(document.activeElement).toBe(document.querySelector(".one-front h1"));
     await press("Back to the rovers");
     expect(document.activeElement).toBe(document.querySelector(".world h1"));

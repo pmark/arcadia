@@ -376,7 +376,7 @@ export class LoopApi {
     const saved = this.store.readCards().resumeStep;
     if (!saved) return null;
     const step = this.resumableStep(saved.code, saved.project);
-    return step ? { code: step.code, title: step.title } : null;
+    return step ? { code: step.code, title: step.title, project: saved.project } : null;
   }
 
   rememberStep(code: string, project: string) {
