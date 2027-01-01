@@ -7,6 +7,7 @@
  * src/loop and builds before #3399 merges. The adapter adds no authority:
  * every write is one LoopApi call, and anything the loop refuses is refused.
  */
+import type { OwnStepInput } from "../../../src/loop/ownStep.ts";
 import { sessionsNow } from "../../../src/loop/sessionsNow.ts";
 import { activeTasks, recentTasks, triesOf } from "../src/design/activeTasks.ts";
 import { cardSelectionRevision } from "../../../src/loop/cards.ts";
@@ -190,6 +191,7 @@ export interface LoopApiLike {
   board?(): Omit<Board, "launch" | "refresh" | "refreshedAt" | "refreshError"> & { refreshedAt?: string | null; refreshError?: string | null };
   boardSteps?(): Omit<BoardStep, never>[];
   markBoardStep?(code: string, patch: StepPatch): unknown;
+  addOwnStep?(input: OwnStepInput): { code: string };
   /** Setting aside a group of the operator's steps (src/loop/setAside.ts). Optional, so an older loop still serves the rest. */
   setAsideSteps?(input: { project: string; scope: AsideScope; reason: AsideReason; why?: string }): AsideReceipt;
   bringBackSteps?(key: string): AsideReceipt;
@@ -1102,6 +1104,12 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         if (!api.markBoardStep) throw new OperatorError("unavailable", "This loop has no Focus Board.");
         guard(() => api.markBoardStep!(code, patch));
         return stepOf(code);
+      }),
+
+    addOwnStep: (input) =>
+      Promise.resolve().then(() => {
+        if (!api.addOwnStep) throw new OperatorError("unavailable", "This loop can't add a step; update the Arcadia checkout.");
+        return stepOf(guard(() => api.addOwnStep!(input)).code);
       }),
 
     setAsideSteps: (input) =>

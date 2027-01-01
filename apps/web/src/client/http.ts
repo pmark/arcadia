@@ -266,6 +266,7 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
     launchStep: (code, expectedRevision, requestKey) =>
       call("launchStep", { code }, {}, expectedRevision || requestKey ? { ...(expectedRevision ? { expectedRevision } : {}), ...(requestKey ? { requestKey } : {}) } : undefined),
     markStep: (code, patch) => call("markStep", { code }, {}, patch),
+    addOwnStep: (input) => call("addOwnStep", {}, {}, input),
     setAsideSteps: (input) => call("setAsideSteps", {}, {}, input),
     bringBackSteps: (key) => call("bringBackSteps", {}, {}, { key }),
     answerAsideAsk: (key, answer) => call("answerAsideAsk", {}, {}, { key, answer }),

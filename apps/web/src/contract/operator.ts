@@ -787,6 +787,8 @@ export interface BoardStep {
   wait?: Pick<import("../../../../src/loop/waitClock.ts").WaitTiming, "elapsedMs" | "eligibleMs">;
   /** Help over time while this step waits (REQ-06): completed work, proposals and what is still the operator's. Read-only. */
   help?: HelpProjection;
+  /** The operator added it themselves (src/loop/ownStep.ts). */
+  own?: true;
   doneAt?: string | null;
   checked?: number[];
   /** When the host last changed `checked` (absent from older hosts). */
@@ -1779,6 +1781,8 @@ export interface OperatorSource {
   setUpProject(slug: string, folder?: string | null): Promise<ProjectSetUp>;
   /** Ticks a "you" step's instructions, or marks any step done or not done. */
   markStep(code: string, patch: StepPatch): Promise<BoardStep>;
+  /** Puts one thing the operator wrote themselves on their list. The same `id` again adds nothing. Absent from older hosts. */
+  addOwnStep?(input: import("../../../../src/loop/ownStep.ts").OwnStepInput): Promise<BoardStep>;
   /**
    * Sets aside the operator's waiting steps of a plan, launch or project together: kept, never done
    * or deleted, and nothing after them starts. Absent from older hosts.

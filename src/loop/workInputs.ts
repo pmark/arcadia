@@ -69,6 +69,7 @@ function boardStep(step: unknown): boolean {
     optional(step.parked, (value) => parked(value, "step")) && optional(step.cameBack, (back) => record(back) && replyWait(back.waitingOn)) && optional(step.instructions, instructions) &&
     optional(step.checked, (checks) => rows(checks, Number.isInteger)) &&
     optional(step.taskId, string) && optional(step.planTask, string) && optional(step.doneAt, string) &&
+    optional(step.own, (own) => own === true) &&
     optional(step.live, (live) => record(live) && rows(live.prs, (pr) => record(pr) && string(pr.url) && optional(pr.title, string))) &&
     optional(step.deploys, (deploys) => rows(deploys, (deploy) => record(deploy) && string(deploy.taskId) &&
       string(deploy.title) && string(deploy.ship) && rows(deploy.prs, string))) &&

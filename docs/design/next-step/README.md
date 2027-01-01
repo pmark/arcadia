@@ -33,6 +33,34 @@ pmark, 2027-01-01: "more white space, better font size/weight variation and typo
 - **Each kind of thing has its own card** (`views/NextPart.tsx`): a title, one plain line, its projects, then its press. Space separates, not rules.
 - What is rarely needed sits behind one quiet row with a chevron.
 
+## The to-do list
+
+pmark, 2027-01-01: "starting with a Tinder style card swipe, where I can easily reduce the list. The first step, I think, is to get rid of stuff that I don't want to do right now. And since nothing is lost, the system will schedule it appropriately."
+
+`#/todo` (`views/Todo.tsx`), one press away in the header of every screen:
+
+1. **What can wait?** One card at a time, best first, then the steps still to be prepared. Swipe left or press **Not now** to put it off; swipe right or press **Keep for today**. The card says beforehand which day "Not now" means and why. **Undo** takes back the last one. The arrow keys work too, and nothing needs a swipe.
+2. **Today.** Only what was kept, each project once as a card, with one press to start with the first. Finished changes that wait for the operator's OK have one row, because they can't be put off here. A question from an agent is always on today's list for the same reason.
+
+What is kept lasts until the day ends, on that device. Putting off is the back burner's own "on a date" (`src/loop/backBurner.ts`), so the step returns by itself and the shelf shows it meanwhile.
+
+`comesBack` in `src/loop/nextStep.ts` picks the day, the first row that holds:
+
+| Comes back | When |
+| --- | --- |
+| Tomorrow | Customers or money are affected, or its time is nearly up |
+| In 2 days | The operator had put it first, or other work waits for it |
+| In 3 days | Its project has an agent at work, the first time it is put off |
+| In a week, then 2, then 4 | Nothing waits for it |
+
+A date on record always wins: the step returns at least a day ahead of it.
+
+### Adding something
+
+pmark, the same morning: "There also should be a process for adding more things to my list." **Add something to my list**, under both halves, opens three questions: what, which project and roughly how long. Arcadia remembers the last project on that device and never guesses one. It goes straight to today's list, and **Undo** lets it go.
+
+It is an ordinary step of the operator's on the Focus Board (`src/loop/ownStep.ts`), under "Your own list" and marked `own`. These steps hold nothing back from each other, are never sent to an agent to prepare, and an import keeps them.
+
 ## The order
 
 `src/loop/nextStep.ts` sorts the shared order (`GET /work-priority`, which carries the result as `next`). It is pure and is worked out on every read.

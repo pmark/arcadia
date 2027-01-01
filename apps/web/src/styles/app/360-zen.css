@@ -307,6 +307,100 @@
   }
 }
 
+/* The to-do list (views/Todo.tsx): one card to swipe, the edge of the next one under it, and both choices as buttons. */
+.todo-head {
+  gap: var(--space-gap-related);
+}
+.todo-head > .btn {
+  margin-block-start: var(--space-inset-control);
+}
+.todo-sort {
+  display: grid;
+  gap: var(--space-gap-group);
+}
+.todo-deck {
+  position: relative;
+  display: grid;
+}
+.todo-deck[data-more] {
+  padding-block-end: var(--space-gap-related);
+}
+.todo-deck[data-more]::after {
+  content: "";
+  position: absolute;
+  inset: var(--space-gap-group) var(--space-gap-group) 0;
+  border: 1px solid var(--color-line-subtle);
+  border-radius: var(--radius-card);
+  background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
+}
+.swipe-card {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-group);
+  min-height: calc(6 * var(--size-target-min));
+  background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
+  touch-action: pan-y;
+  user-select: none;
+  cursor: grab;
+  transition: transform var(--motion-duration-quick) ease-out, opacity var(--motion-duration-quick) ease-out;
+}
+.swipe-card[data-held] {
+  cursor: grabbing;
+}
+.swipe-card[data-held]:not([data-leaving]) {
+  transition: none;
+}
+.swipe-card[data-leaving] {
+  opacity: 0;
+}
+.swipe-card[data-leaving="left"] {
+  transform: translateX(-100%) rotate(-8deg);
+}
+.swipe-card[data-leaving="right"] {
+  transform: translateX(100%) rotate(8deg);
+}
+.swipe-says {
+  position: absolute;
+  inset-block-start: var(--space-inset-control);
+  inset-inline-end: var(--space-inset-control);
+  padding: var(--space-gap-tight) var(--space-inset-control);
+  border: 1px solid var(--color-ink-primary);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-canvas);
+  color: var(--color-ink-primary);
+}
+.swipe-card[data-side="right"] > .swipe-says {
+  inset-inline: var(--space-inset-control) auto;
+}
+.todo-back {
+  margin-block-start: auto !important;
+}
+.todo-add {
+  gap: var(--space-gap-group);
+}
+.todo-field {
+  gap: var(--space-gap-related);
+}
+.todo-field > .field {
+  font: inherit;
+  inline-size: 100%;
+}
+.todo-sides {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-inset-control);
+}
+@media (prefers-reduced-motion: reduce) {
+  .swipe-card {
+    transition: none;
+  }
+  .swipe-card[data-leaving] {
+    transform: none;
+  }
+}
+
 /* The plan queue: up and down on Up next's rows (Reorder) and on the plan sheet, each a full target. */
 .plan-moves {
   flex: none;
