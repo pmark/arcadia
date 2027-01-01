@@ -341,6 +341,15 @@ describe("the CLI choke point", () => {
     expectRefused(await runCli(["production", "activate", "--workspace", experiment, "--request-id", "r1", "--granted-by", "agent"]), "production activate");
   });
 
+  it("refuses a startup sample in an experiment even with explicit loop state", async () => {
+    vi.stubEnv("ARCADIA_WORKSPACE", experiment);
+    expectRefused(await runCli([
+      "loop", "startup-sample", "fixture-task", "build-1-current-1",
+      "--state", path.join(experiment, "loop"), "--harness", "codex",
+      "--model", "fixture-model", "--effort", "low", "--request", "Synthetic fixture"
+    ]), "loop startup-sample");
+  });
+
   it("runs the same guarded command unchanged in an ordinary workspace", async () => {
     expectNotRefused(await runCli(["production", "activate", "--workspace", live, "--request-id", "r1", "--granted-by", "agent"]));
   });
