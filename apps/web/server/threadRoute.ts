@@ -139,8 +139,8 @@ export function readThreadPlainly(text: string, ctx: RouteContext): RoutedMessag
   const last = ctx.messages.filter((m) => m.from.kind === "operator" || (m.from.kind === "persona" && m.from.persona === "rowan" && wordsOf(m))).at(-1);
   const about = last ? parseThreadKey(last.thread?.key ?? (last.about ? threadKey(last.about) : GENERAL_KEY)) : null;
   const continuation = (target: About, by: "follow-up" | "reply"): RoutedMessage => {
-    const task = followUpTask(target, ctx.tasks);
-    return { ...sure(target, by), ...(task ? { relay: { taskId: task.id, title: task.title } } : {}) };
+    const relay = workerRelay(target, ctx.tasks);
+    return { ...sure(target, by), ...(relay ? { relay } : {}) };
   };
   if (pointsBack) {
     const tasks = last?.parts.flatMap((p) => p.kind === "started" ? p.tasks : []) ?? [];
@@ -156,9 +156,10 @@ export function readThreadPlainly(text: string, ctx: RouteContext): RoutedMessag
   return null;
 }
 
-/** Only a running task in the chosen thread can receive an implicit worker note. */
-function followUpTask(about: About, tasks: LoopTask[]): LoopTask | undefined {
-  return about.kind === "task" ? tasks.find((t) => t.id === about.id && t.status === "running" && !t.withdrawn) : undefined;
+/** Only a running task in the chosen thread can receive a follow-up worker note. */
+export function workerRelay(about: About, tasks: LoopTask[]): RoutedMessage["relay"] {
+  const task = about.kind === "task" ? tasks.find((t) => t.id === about.id && t.status === "running" && !t.withdrawn) : undefined;
+  return task ? { taskId: task.id, title: task.title } : undefined;
 }
 
 /** The threads a classifier picks from, including General and the most relevant open threads. */

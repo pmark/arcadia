@@ -333,7 +333,8 @@ describe("8. follow-ups use the latest exchange", () => {
   it.each([
     { text: "make it bigger", reply: "I started Ellis on a Back button.", by: "follow-up" },
     { text: "Bigger, please", reply: "I started Ellis on a Back button.", by: "follow-up" },
-    { text: "The settings page", reply: "Which page should the button go on?", by: "reply" }
+    { text: "The settings page", reply: "Which page should the button go on?", by: "reply" },
+    { text: "The settings page", reply: "I started Ellis on a Back button.", by: null }
   ])("passes '$text' to the running worker in its thread", async ({ text, reply, by }) => {
     const pulls: PullRequests = { read: async () => ({ state: "open", merged: false, draft: false, mergeableState: "clean", headSha: "a", title: "x" }), markReady: async () => {}, merge: async () => {} };
     const reviews: ReviewGate = { status: () => ({ state: "none" }) as never, start: () => ({ state: "running", startedAt: "t0" }), republish: async () => true };
@@ -365,16 +366,44 @@ describe("8. follow-ups use the latest exchange", () => {
     const started = (await source.project(SLUG)).tasks.find((t) => t.title === BACK_TITLE)!;
     expect(started.status).toBe("running");
 
-    await stream(coordinator, { text });
+    const about = { kind: "task", id: started.id } as const;
+    await stream(coordinator, by ? { text } : { text, about });
     const all = await source.conversation(SLUG);
     const follow = all.filter((m) => m.from.kind === "operator").at(-1)!;
-    expect(follow.about).toEqual({ kind: "task", id: started.id });
+    expect(follow.about).toEqual(about);
     expect(follow.thread?.title).toBe(BACK_TITLE);
-    expect(follow.route).toEqual({ sure: true, by });
+    expect(follow.route).toEqual(by ? { sure: true, by } : undefined);
     expect(inputs[1].about!.join(" ")).toMatch(/tell_worker/);
     expect(told[0]).toMatch(/Told Ellis/);
-    expect(all.at(-1)).toMatchObject({ from: { kind: "persona" }, about: { kind: "task", id: started.id } });
+    expect(all.at(-1)).toMatchObject({ from: { kind: "persona" }, about });
     expect(all.at(-1)?.parts.some((part) => part.kind === "start-idea")).toBe(false);
+  });
+
+  it.each<About>([{ kind: "card", id: "card-ppn-email" }, { kind: "step", code: "PPN-2" }])("keeps replies and Start offers in a selected $kind thread", async (about) => {
+    let append: (message: ConversationMessage) => void = () => {};
+    const source = createFixtureSource({ exposeLog: (fn) => (append = fn) });
+    const turns: CoordinatorTurnInput[] = [];
+    const coordinator = createCoordinatorChat({
+      source, log: { append: (message) => append(message) },
+      actions: () => [{ name: "start_task", description: "Start work", params: {}, run: async () => "Started" }],
+      runtime: { async *turn(input) { turns.push(input); yield { kind: "done", text: "Here's my reply." }; } }
+    });
+    await stream(coordinator, { text: "The settings page", about });
+    const answer = (await source.conversation(SLUG)).at(-1)!;
+    expect(answer.about).toEqual(about);
+    expect(turns[0].actions?.map((action) => action.name)).toEqual(["start_task"]);
+    expect(answer.parts.some((part) => part.kind === "start-idea")).toBe(false);
+
+    const before = (await source.project(SLUG)).tasks.length;
+    await stream(coordinator, { text: "Maybe add a link to settings", about });
+    expect(turns[1].actions).toBeUndefined();
+    const idea = (await source.conversation(SLUG)).at(-1)!;
+    expect(idea.about).toEqual(about);
+    const offer = idea.parts.find((part) => part.kind === "start-idea");
+    expect(offer).toBeDefined();
+    expect((await source.project(SLUG)).tasks).toHaveLength(before);
+    await coordinator.startIdea!(SLUG, offer!.messageId);
+    expect((await source.project(SLUG)).tasks).toHaveLength(before + 1);
   });
 
   it.each([

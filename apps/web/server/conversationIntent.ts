@@ -6,7 +6,9 @@ export function conversationIntent(text: string): "request" | "question" | "idea
   const information = /^(?:how|why|what|when|where|who|which|is|are|does|do (?:we|you)|did|has|have|should|explain|can i|could i|would (?:it|we)|(?:tell|show|remind) me (?:how|why|what|when|where|who|which|about))\b/i;
   const imperative = /^(?:add|answer|apply|approve|assign|build|capture|change|check|clean|close|commit|compare|correct|create|cut|delete|deploy|design|disable|do|draft|enable|export|file|find|fix|give|implement|investigate|keep|launch|look into|make|merge|move|open|pause|pick|plan|prepare|promote|publish|put|queue|record|redo|refactor|release|remember|remind|remove|rename|replace|restart|resume|retry|review|roll|run|save|schedule|send|set|ship|shorten|simplify|skip|start|stop|switch|take|tell|test|try|turn|undo|update|use|verify|write)\b:?\s+\S/i;
   const politeFollowUp = /[.!?]\s+(?:please|can you|can we|could you|would you)\s+([^.!?]+)[.!?]?$/i.exec(words)?.[1];
-  if (politeFollowUp && imperative.test(politeFollowUp) && !information.test(politeFollowUp)) return "request";
+  const afterQuestion = information.test(command) ? /\?\s+([^.!?]+)[.!?]?$/i.exec(words)?.[1] : undefined;
+  const followUp = politeFollowUp ?? afterQuestion;
+  if (followUp && imperative.test(followUp) && !information.test(followUp)) return "request";
   if (information.test(command)) return "question";
   if (imperative.test(command)) return "request";
   if (/^(?:every\s+\w+|daily|weekly|monthly|weekdays)[, ]/i.test(words)) return "request";

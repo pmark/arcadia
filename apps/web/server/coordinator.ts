@@ -28,7 +28,7 @@ import { GENERAL_KEY, GENERAL_TOPIC, threadKey } from "../src/contract/threads.t
 import { mdLink, nameIds, readNames, threadHref } from "../src/contract/names.ts";
 import { recordedAssignment } from "../src/design/replyAssignments.ts";
 import { readSchedule, scheduleAsks, scheduleFollowUp, SCHEDULE_QUESTIONS } from "../../../src/loop/recurringTime.ts";
-import type { RoutedMessage, ThreadRouter } from "./threadRoute.ts";
+import { workerRelay, type RoutedMessage, type ThreadRouter } from "./threadRoute.ts";
 import { acceptedWorkOffer, confirmsIdea, conversationIntent, ideaTitle } from "./conversationIntent.ts";
 import type { OutputLedger } from "./library.ts";
 import { approvalLines, type ApprovalsRead } from "./approvalLines.ts";
@@ -560,7 +560,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
     const messages = await opts.source.conversation(slug);
     const original = messages.find((message) => message.id === messageId && message.project === slug && message.from.kind === "operator");
     const about = original?.about;
-    if (!original || about?.kind !== "topic" || about.id === GENERAL_TOPIC) throw new OperatorError("not_found", "This saved idea is no longer in its thread.");
+    if (!original || !about || threadKey(about) === GENERAL_KEY) throw new OperatorError("not_found", "This saved idea is no longer in its thread.");
     const key = threadKey(about);
     const inThread = messages.filter((message) => message.project === slug && (message.thread?.key ?? (message.about && threadKey(message.about))) === key);
     if (!inThread.includes(original) || !inThread.some((message) => message.from.kind === "persona" && message.parts.some((part) => part.kind === "start-idea" && part.messageId === messageId))) {
@@ -684,17 +684,19 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         const followsSchedule = !!followUp;
         const routed = about || skin || schedule || followsSchedule ? null : await routeTurn(slug, text);
         const contextual = routed?.route.by === "follow-up" || routed?.route.by === "reply";
+        const selectedWork = about && about.kind !== "topic";
+        const relay = about ? workerRelay(about, project.tasks) : routed?.relay;
         let turnThread: About = about ?? routed?.about ?? { kind: "topic", id: GENERAL_TOPIC };
         const offerInThread = (threadAbout: About) => [...thread].reverse().find((message) =>
           (message.thread?.key ?? (message.about && threadKey(message.about))) === threadKey(threadAbout) && message.parts.some((part) => part.kind === "start-idea")
         )?.parts.find((part) => part.kind === "start-idea");
         const earlierOffer = opts.actions && !routed?.route.question ? offerInThread(turnThread) : undefined;
-        const inTopic = turnThread.kind === "topic" && turnThread.id !== GENERAL_TOPIC;
-        const previousOffer = earlierOffer && (confirmation || (inTopic && !project.tasks.some((task) => task.conversationIdea?.messageId === earlierOffer.messageId))) ? earlierOffer : undefined;
-        const continuesWork = intent === "unclear" && contextual && threadKey(turnThread) !== GENERAL_KEY && !previousOffer;
+        const hasThread = threadKey(turnThread) !== GENERAL_KEY;
+        const previousOffer = earlierOffer && (confirmation || (hasThread && !project.tasks.some((task) => task.conversationIdea?.messageId === earlierOffer.messageId))) ? earlierOffer : undefined;
+        const continuesWork = intent === "unclear" && hasThread && (contextual || selectedWork) && !previousOffer;
         const isIdea = intent === "idea" || (intent === "unclear" && !continuesWork);
         const keepIdea = !!opts.actions && !!opts.source.addThread && isIdea && !skin && !schedule && !followsSchedule && !routed?.route.question && !confirmation;
-        if (keepIdea && !inTopic) {
+        if (keepIdea && !hasThread) {
           turnThread = (await opts.source.addThread!(slug, { title: ideaTitle(text) })).about;
         }
         /** The tasks verbs started this turn, in order: one takes the turn over; several each get a thread of their own under the reply. */
@@ -758,7 +760,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         const accepted = !previousOffer && latest?.from.kind === "persona" && latest.from.persona === persona
           ? acceptedWorkOffer(text, latest.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n")) : null;
         if (accepted) extras.push(`The operator accepted your latest offer in this thread: “${accepted}”. Use their answer as the quote when starting this work.`);
-        const verbs = !skin && (intent === "request" || continuesWork || accepted) ? opts.actions?.({ slug, operatorWords: text, messageId: said.id, stepCode: aboutRead?.stepCode, about: turnThread, scheduled: savedInside, onLearned: (mark) => void marks.push(mark), onStarted: (taskId) => void (began.includes(taskId) || began.push(taskId)), followUpTaskId: routed?.relay?.taskId }) : undefined;
+        const verbs = !skin && (intent === "request" || continuesWork || accepted) ? opts.actions?.({ slug, operatorWords: text, messageId: said.id, stepCode: aboutRead?.stepCode, about: turnThread, scheduled: savedInside, onLearned: (mark) => void marks.push(mark), onStarted: (taskId) => void (began.includes(taskId) || began.push(taskId)), followUpTaskId: relay?.taskId }) : undefined;
         const actions = accepted ? verbs?.filter((verb) => verb.name === "start_task") : verbs;
         const turn: CoordinatorTurnInput = {
           slug,
@@ -773,7 +775,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           skin,
           snapshot,
           memory: memory.lines.length ? memory.lines : undefined,
-          about: aboutRead?.lines.length ? aboutRead.lines : routed?.relay ? relayLines(routed.relay) : contextual
+          about: relay ? [...(aboutRead?.lines ?? []), ...relayLines(relay)] : aboutRead?.lines.length ? aboutRead.lines : contextual
             ? [`This follows up on the latest exchange in “${thread.find((m) => m.thread?.key === threadKey(turnThread))?.thread?.title ?? threadKey(turnThread)}”. Answer in that context.`]
             : undefined,
           pictures: pictures.length ? pictures.map(({ type, data, ref }) => ({ type, data, ref })) : undefined,
