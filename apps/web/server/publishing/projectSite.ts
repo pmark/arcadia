@@ -1,12 +1,15 @@
 /**
- * Any Project's site, from Operator: Preview builds merged main in a clean copy and serves that exact build
- * with what changed since the live one; Publish sends that build with core publishing (site.ts), only on the
- * operator's own press on it, then records the release and lets the board close the waiting deploy step.
+ * Any Project's site, from Operator: a preview is merged main built in a clean copy, served as that exact build
+ * with what changed since the live one. Once `watch` is on, a merge (or saved settings) builds the next preview
+ * by itself, so the newest version is always the one to look at. Publish sends that build with core publishing
+ * (site.ts), only on the operator's own press on it, then records the release and lets the board close the
+ * waiting deploy step.
  *
  * The settings live in the host's settings (src/loop/sitePublish.ts). A site with its own Wrangler config at
- * the top of its repository keeps it: it is used as it is and nothing is written over it. Nothing here runs
- * on a merge, a plan or an agent's word: the handler calls preview and publish only for the verified
- * operator, and publish needs the one-use press this module gave for that build.
+ * the top of its repository keeps it: it is used as it is and nothing is written over it. Building a preview
+ * sends nothing anywhere. Nothing is ever published on a merge, a plan or an agent's word: the handler calls
+ * save, preview and publish only for the verified operator, and publish needs the one-use press this module
+ * gave for that build.
  */
 import { experimentsOnFor } from "../experimentsOn.ts";
 import { execFile } from "node:child_process";
@@ -18,22 +21,24 @@ import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
 import {
   firstSent, readSitePublish, readSitePublishes, recordFirstSent, recordSitePublish, recordSiteRelease, saveSiteSettings, siteSettingsFor, siteSettingsProblem,
-  readSiteSettings, type SiteSettings
+  readSiteSettings, siteShips, type SiteSettings
 } from "../../../../src/loop/sitePublish.ts";
 import { countingProblem, type CountingChoice, type UsageSource } from "../../../../src/loop/productUsage.ts";
 import {
   ADDED_TAG, builtDuplicateTags, countDetailsProblem, dailyJobs, prepareCounting, reportEntryState, sharedTag, splitCounting, syncReportEntry, tagStep,
   type SiteCountDetails, type SiteCounting
 } from "../../../../src/loop/siteCounting.ts";
+import { readBoard } from "../../../../src/loop/board.ts";
+import { isDeployStep, stepDeploys } from "../../../../src/loop/deployStep.ts";
 import { OperatorError } from "../../src/contract/operator.ts";
-import { SITE_PREVIEW_PREFIX, shortSha, type ProjectPiecesView, type ProjectSiteChanges, type ProjectSiteCountingView, type ProjectSiteGuess, type ProjectSitePreview, type ProjectSitePublished, type ProjectSiteSettings, type ProjectSiteView } from "../../src/contract/projectSite.ts";
+import { SITE_PREVIEW_PREFIX, shortSha, siteWaitingTitle, type ProjectSiteLatest, type ProjectSiteState, type SiteWaiting, type ProjectPiecesView, type ProjectSiteChanges, type ProjectSiteCountingView, type ProjectSiteGuess, type ProjectSitePreview, type ProjectSitePublished, type ProjectSiteSettings, type ProjectSiteView } from "../../src/contract/projectSite.ts";
 import type { SiteChange, SiteChangeReport } from "../../src/contract/labSite.ts";
 import { isLabFolder } from "../lab.ts";
 import { jsonc, labSiteOn, writeDoc, type Doc } from "../labSite.ts";
 import { buildSitePieces, labWorker, parsePlayCounts, OUT } from "../labSitePublish.ts";
 import { fetchPublic, type FetchOptions } from "../publicFetch.ts";
 import { changePieces, hasPieceManifest, pieceDocument, pieceRevision, pieceView, readPieceCover, type PieceDraft } from "./projectPieces.ts";
-import { sendSite, siteAddress, versionMarker, type Wrangler } from "./site.ts";
+import { commitMarker, readMarkers, sendSite, siteAddress, versionMarker, type Wrangler } from "./site.ts";
 
 const fail = (message: string) => new OperatorError("conflict", message);
 const OWN_CONFIGS = ["wrangler.jsonc", "wrangler.json", "wrangler.toml"];
@@ -41,6 +46,14 @@ const BUILDS = "site-builds";
 const ID = /^[0-9a-f]{12}$/;
 const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const BUILD_MINUTES = 20;
+/** How long the live site's own answer stands before it is read again, and how soon an open Site page may ask again. */
+const LIVE_READ_MS = 5 * 60_000;
+const LIVE_READ_OPEN_MS = 30_000;
+const OPEN_LOOK_MS = 10_000;
+/** Merges in a row ring once: the ping's link always opens the newest build. */
+const READY_PING_MS = 15 * 60_000;
+/** Changes that never reach a visitor, whatever the site's Worker does. */
+const NOT_SERVED = [":(exclude,icase)*.md", ":(exclude).github"];
 const PIECE_WORKER = "arcadia-piece-worker.mjs";
 const PIECE_TEMPLATE = fileURLToPath(new URL("../../../../templates/lab/", import.meta.url));
 
@@ -71,6 +84,9 @@ export interface ProjectSitesOptions {
   fetch?: FetchOptions;
   now?: () => Date;
   labDestination?: () => Promise<{ address: string | null; worker?: string } | null>;
+  /** A merge's build is ready to look at; told once for merges that come close together. */
+  onReady?: (site: SiteWaiting) => void | Promise<void>;
+  log?: (line: string) => void;
 }
 
 export interface ProjectSites {
@@ -84,6 +100,12 @@ export interface ProjectSites {
   publish(slug: string, input: { build: string; press: string }): Promise<ProjectSitePublished>;
   /** Serves a preview under SITE_PREVIEW_PREFIX; false when the path isn't one. */
   serve(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean>;
+  /** The sites with a version the operator can look at and publish now, or one that didn't build. */
+  waiting(): SiteWaiting[];
+  /** Looks for new merges now and every `everyMs`, and builds each one's preview. Publishes nothing. Returns its stop. */
+  watch(everyMs: number): () => void;
+  /** One look at one site: its newest merge and what its address serves. Resolves once any build it started has ended. */
+  look(slug: string): Promise<void>;
   /** A save, preview or publish is under way; the app's own restart would cut it off, so it waits. */
   active(): boolean;
 }
@@ -108,7 +130,18 @@ interface BuildRecord {
   pieceDraft?: string | null;
   pieces?: Doc;
   pieceWorker?: string;
+  /** Which live version `changes` was compared with (liveKey). */
+  basis?: string;
+  /** Nothing a visitor gets differs from the live version. */
+  quiet?: boolean;
 }
+
+/** What is known about merged main, read on each look. */
+interface Head { sha: string; at: string; checkedAt: string }
+/** What the site's address itself served when last read: the version recorded here, or another way's. */
+interface LiveSeen { at: number; buildId: string; same: boolean; sha: string | null }
+/** A build that failed by itself is tried once more before the operator hears of it: a network hiccup isn't theirs. */
+interface Failed { sha: string; wanted: string; why: string; again: boolean }
 
 const readText = (file: string) => {
   try {
@@ -228,17 +261,31 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
   })();
   const tokenFor = (slug: string, id: string) => createHmac("sha256", secret).update(`${slug}/${id}`).digest("base64url");
   const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
-  let sending = false;
+  const sending = new Set<string>();
   /** Saves, previews and publishes running or waiting their turn. */
   let pending = 0;
-  let queue: Promise<unknown> = Promise.resolve();
-  /** One preview or publish at a time on this host. */
-  const serial = <T,>(work: () => Promise<T>): Promise<T> => {
-    pending += 1;
-    const next = queue.then(work, work).finally(() => { pending -= 1; });
-    queue = next.catch(() => undefined);
+  const queues = new Map<string, Promise<unknown>>();
+  const inTurn = <T,>(key: string, work: () => Promise<T>): Promise<T> => {
+    const before = queues.get(key) ?? Promise.resolve();
+    const next = before.then(work, work);
+    queues.set(key, next.catch(() => undefined));
     return next;
   };
+  /** One save, preview or publish at a time for a site; another site's long build never holds a press up. */
+  const serial = <T,>(slug: string, work: () => Promise<T>): Promise<T> => {
+    pending += 1;
+    return inTurn(`site ${slug}`, work).finally(() => { pending -= 1; });
+  };
+  const heads = new Map<string, Head>();
+  const headProblems = new Map<string, string>();
+  const seen = new Map<string, LiveSeen>();
+  const failures = new Map<string, Failed>();
+  const building = new Set<string>();
+  const looking = new Map<string, Promise<void>>();
+  const lookedAt = new Map<string, number>();
+  const pinged = new Map<string, number>();
+  let watching = false;
+  const log = opts.log ?? (() => undefined);
 
   const project = (slug: string) => {
     if (!SLUG.test(slug)) throw new OperatorError("invalid", "That isn't a project's name.");
@@ -292,18 +339,33 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
     if (other) throw fail(`This address or Worker belongs to ${other[0]}. Open that project's Site to publish it.`);
   }
   const buildsOf = (slug: string) => join(root, slug);
-  const readBuild = (slug: string): { record: BuildRecord; dir: string } | null => {
+  /** Records already read, by file: a build lists every file's hash, and the home screen asks often. */
+  const read = new Map<string, { stamp: string; record: BuildRecord }>();
+  /** A site's builds, newest first: the one to publish, and the one before it, still served to a page left open on it. */
+  const readBuilds = (slug: string): { record: BuildRecord; dir: string }[] => {
+    let ids: string[] = [];
     try {
-      for (const id of readdirSync(buildsOf(slug))) {
-        if (!ID.test(id)) continue;
-        const text = readText(join(buildsOf(slug), id, "build.json"));
-        if (text) return { record: JSON.parse(text) as BuildRecord, dir: join(buildsOf(slug), id) };
-      }
+      ids = readdirSync(buildsOf(slug)).filter((id) => ID.test(id));
     } catch {
       // No build yet.
     }
-    return null;
+    return ids.flatMap((id) => {
+      const dir = join(buildsOf(slug), id);
+      const file = join(dir, "build.json");
+      try {
+        const { mtimeMs, size, ino } = statSync(file);
+        const stamp = `${mtimeMs} ${size} ${ino}`;
+        const kept = read.get(file);
+        if (kept?.stamp === stamp) return [{ record: kept.record, dir }];
+        const record = JSON.parse(readFileSync(file, "utf8")) as BuildRecord;
+        read.set(file, { stamp, record });
+        return [{ record, dir }];
+      } catch {
+        return [];
+      }
+    }).sort((a, b) => b.record.builtAt.localeCompare(a.record.builtAt));
   };
+  const readBuild = (slug: string, id?: string) => readBuilds(slug).find(({ record }) => !id || record.id === id) ?? null;
   const keep = (dir: string, record: BuildRecord) => writeWhole(join(dir, "build.json"), `${JSON.stringify(record, null, 2)}\n`);
   const previewOf = (record: BuildRecord): ProjectSitePreview => ({
     id: record.id, sha: record.sha, builtAt: record.builtAt, files: record.files.length, changes: record.changes, missing: record.missing,
@@ -360,20 +422,196 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
     };
   }
 
+  /** What a build must have been made with to be publishable: the settings as shown (counting too) and the piece draft. */
+  const wanted = (slug: string, settings: ProjectSiteSettings | null) => {
+    const draft = draftFor(slug);
+    return JSON.stringify([settings, draft ? pieceRevision(draft.doc) : null]);
+  };
+  /** The newest build, unless the settings or the pieces changed since: it would publish something they don't say. */
+  function currentBuild(slug: string, settings: ProjectSiteSettings | null): BuildRecord | null {
+    const kept = readBuild(slug)?.record;
+    return kept && settings && JSON.stringify([JSON.parse(kept.settings), kept.pieceDraft ?? null]) === wanted(slug, settings) ? kept : null;
+  }
+
+  /** What is live: the address's own answer when it was read, this host's record otherwise. `sha` is null when a version published another way doesn't say. */
+  function liveOf(slug: string): { sha: string | null; elsewhere: boolean } | null {
+    const record = readSitePublish(opts.stateDir, slug);
+    if (!record) return null;
+    const answer = seen.get(slug);
+    return answer && answer.buildId === record.buildId && !answer.same ? { sha: answer.sha, elsewhere: true } : { sha: record.sha, elsewhere: false };
+  }
+  /** Names the live version a build's changes were compared with. */
+  const liveKey = (slug: string) => {
+    const live = liveOf(slug);
+    return live ? `${live.elsewhere ? "elsewhere" : readSitePublish(opts.stateDir, slug)!.buildId} ${live.sha}` : "none";
+  };
+
+  function stateOf(slug: string, settings: ProjectSiteSettings): ProjectSiteState {
+    if (building.has(slug)) return "building";
+    const head = heads.get(slug);
+    if (!head) return "checking";
+    const failed = failures.get(slug);
+    if (failed && !failed.again && failed.sha === head.sha && failed.wanted === wanted(slug, settings)) return "failed";
+    const kept = currentBuild(slug, settings);
+    const live = liveOf(slug);
+    const record = readSitePublish(opts.stateDir, slug);
+    if (kept?.sha === head.sha) {
+      if (!live?.elsewhere && record?.buildId === kept.id) return "live";
+      if (kept.missing.length || kept.refused?.length) return "refused";
+      // Another way already put the newest merge up.
+      if (live?.elsewhere && live.sha === head.sha) return "live";
+      if (!kept.press && !sending.has(slug)) return "behind";
+      return kept.quiet && kept.basis === liveKey(slug) ? "same" : "ready";
+    }
+    // Nothing to build when the newest merge is already live and nothing about the site was changed since.
+    return live?.sha === head.sha && (kept || !readBuild(slug)) ? "live" : "behind";
+  }
+
+  /** How many merged commits `sha` lacks; null when that can't be told. */
+  async function behind(repo: string, sha: string, head: string): Promise<number | null> {
+    if (sha === head) return 0;
+    const count = await exec("git", ["-C", repo, "rev-list", "--count", `${sha}..${head}`, "--"], { cwd: repo, env: buildEnv(opts.env), timeoutMs: 15_000 });
+    return count.ok && /^\d+$/.test(count.out) ? Number(count.out) : null;
+  }
+
+  async function latestOf(slug: string): Promise<ProjectSiteLatest | null> {
+    const found = project(slug);
+    const settings = shown(slug, found);
+    if (!watching || !settings || !found.repoPath || isLabFolder(found.repoPath)) return null;
+    const head = heads.get(slug);
+    const kept = currentBuild(slug, settings);
+    const live = liveOf(slug);
+    const [liveBehind, previewBehind] = head ? await Promise.all([
+      live?.sha ? behind(found.repoPath, live.sha, head.sha) : null,
+      kept ? behind(found.repoPath, kept.sha, head.sha) : null
+    ]) : [null, null];
+    const state = stateOf(slug, settings);
+    return {
+      state, sha: head?.sha ?? null, at: head?.at ?? null, checkedAt: head?.checkedAt ?? null, liveSha: live?.sha ?? null, liveElsewhere: !!live?.elsewhere, liveBehind, previewBehind,
+      why: state === "failed" ? failures.get(slug)!.why : null, problem: headProblems.get(slug) ?? null
+    };
+  }
+  const full = async (slug: string): Promise<ProjectSiteView> => ({ ...view(slug), latest: await latestOf(slug) });
+
+  function waitingFor(slug: string): SiteWaiting | null {
+    const found = opts.project(slug);
+    if (!found?.repoPath || isLabFolder(found.repoPath)) return null;
+    const settings = shown(slug, found);
+    const head = heads.get(slug);
+    if (!settings || !head) return null;
+    const state = stateOf(slug, settings);
+    if (state !== "ready" && state !== "refused" && state !== "failed") return null;
+    const kept = state === "failed" ? null : currentBuild(slug, settings);
+    const changes = kept && kept.basis === liveKey(slug) ? kept.changes : null;
+    const steps = (readBoard(opts.stateDir)?.steps ?? []).filter((step) => step.project === slug && isDeployStep(step) && !step.taskId && !step.doneAt && !step.keepOpen && stepDeploys(step).every((deploy) => siteShips(deploy.ship, settings.address)));
+    const one = { project: slug, state, sha: head.sha, changes: changes && !changes.first && !changes.unknown ? changes.commits.length + changes.more : null, steps: steps.map((step) => step.code) };
+    return { ...one, title: siteWaitingTitle(found.title, one) };
+  }
+
+  /** Reads what the address serves now: this host's last publish, or a version published another way. */
+  async function readLive(slug: string, every: number): Promise<void> {
+    const record = readSitePublish(opts.stateDir, slug);
+    if (!record) return void seen.delete(slug);
+    const last = seen.get(slug);
+    const at = now().getTime();
+    if (last && last.buildId === record.buildId && at - last.at < every) return;
+    try {
+      const url = new URL(record.address);
+      url.searchParams.set("build", randomBytes(6).toString("hex"));
+      const answer = await fetchPublic(url.href, { timeoutMs: 8000, ...opts.fetch, maxRedirects: 0, maxBytes: 10_000_000 });
+      // A publish may have finished while this was on its way: then this answer is about the version before it.
+      if (answer.type !== "text/html" || readSitePublish(opts.stateDir, slug)?.buildId !== record.buildId) return;
+      const marks = readMarkers(answer.body.toString("utf8"));
+      const same = marks.build === record.buildId;
+      seen.set(slug, { at, buildId: record.buildId, same, sha: same ? record.sha : marks.commit });
+    } catch {
+      // The address didn't answer: what was last known stands.
+    }
+  }
+
+  /** The newest merge, asked for cheaply; its commit is fetched only when it moved. */
+  async function readHead(slug: string, repo: string): Promise<void> {
+    const env = buildEnv(opts.env);
+    try {
+      const known = heads.get(slug);
+      if (known && await hasOrigin(repo)) {
+        const asked = await exec("git", ["-C", repo, "ls-remote", "origin", "refs/heads/main"], { cwd: repo, env, timeoutMs: 30_000 });
+        if (!asked.ok) throw fail("The project's remote didn't answer.");
+        if (new RegExp(`^${known.sha}\\s`, "m").test(asked.out)) heads.set(slug, { ...known, checkedAt: now().toISOString() });
+        else await mergedMain(repo, slug);
+      } else await mergedMain(repo, slug);
+      headProblems.delete(slug);
+    } catch {
+      headProblems.set(slug, "Arcadia couldn't check for newer merges just now. It keeps trying.");
+    }
+  }
+
+  /** Compares a build again when another version went live after it was made, so what changed is never against an old one. */
+  async function compareAgain(slug: string, repo: string): Promise<void> {
+    const key = liveKey(slug);
+    const kept = readBuild(slug);
+    if (!kept || kept.record.basis === key || kept.record.id === readSitePublish(opts.stateDir, slug)?.buildId) return;
+    await serial(slug, async () => {
+      const at = readBuild(slug);
+      if (!at || at.record.id !== kept.record.id) return;
+      const compared = await changesSince(slug, repo, at.record);
+      keep(at.dir, { ...at.record, ...compared, basis: key });
+    });
+  }
+
+  const look = (slug: string, fresh = false): Promise<void> => {
+    const running = looking.get(slug);
+    if (running) return running;
+    const next = (async () => {
+      const found = opts.project(slug);
+      const settings = found && shown(slug, found);
+      if (!found?.repoPath || !settings || !existsSync(found.repoPath) || isLabFolder(found.repoPath)) return;
+      lookedAt.set(slug, now().getTime());
+      await Promise.all([readHead(slug, found.repoPath), readLive(slug, fresh ? LIVE_READ_OPEN_MS : LIVE_READ_MS)]);
+      await compareAgain(slug, found.repoPath);
+      if (stateOf(slug, settings) !== "behind") return;
+      // One build by itself at a time on this host.
+      await inTurn("builds", async () => {
+        const before = readBuild(slug)?.record.id;
+        await build(slug, true);
+        if (readBuild(slug)?.record.id === before) return;
+        const ready = waitingFor(slug);
+        const last = pinged.get(slug);
+        if (ready?.state !== "ready" || (last !== undefined && now().getTime() - last < READY_PING_MS)) return;
+        pinged.set(slug, now().getTime());
+        await opts.onReady?.(ready);
+      });
+    })().catch((error: unknown) => log(`Preparing ${slug}'s site preview failed: ${error instanceof Error ? error.message : String(error)}`))
+      .finally(() => looking.delete(slug));
+    looking.set(slug, next);
+    return next;
+  };
+
+  /** Builds the newest merge's preview in this site's turn. By itself, only when it is still due by then. */
+  const build = (slug: string, byItself = false): Promise<ProjectSiteView> => serial(slug, async () => {
+    const settings = shown(slug, project(slug));
+    if (byItself && (!settings || stateOf(slug, settings) !== "behind")) return full(slug);
+    building.add(slug);
+    try {
+      await makePreview(slug, byItself);
+    } finally {
+      building.delete(slug);
+    }
+    return full(slug);
+  });
+
   function view(slug: string): ProjectSiteView {
     const found = project(slug);
     const settings = shown(slug, found);
     const { guess, ownConfig } = guessSite(found.repoPath, slug);
     const live = readSitePublish(opts.stateDir, slug);
-    const kept = readBuild(slug)?.record;
-    // A preview made with other settings than these (counting too) would publish something they don't say.
     const lab = !!found.repoPath && isLabFolder(found.repoPath);
     const pieces = !lab && labSiteOn(opts.env) && !!found.repoPath && hasPieceManifest(found.repoPath);
-    const draft = kept?.pieces || pieces ? draftFor(slug) : null;
-    const preview = !lab && kept && settings && kept.settings === JSON.stringify(settings) && (kept.pieceDraft ?? null) === (draft ? pieceRevision(draft.doc) : null) ? previewOf(kept) : null;
+    const kept = lab ? null : currentBuild(slug, settings);
+    const preview = kept ? previewOf(kept) : null;
     return {
       project: slug, title: found.title, settings, guess, ownConfig, live: live && { sha: live.sha, address: live.address, at: live.at, buildId: live.buildId }, preview,
-      counting: countingView(slug, found, siteSettingsFor(opts.stateDir, slug), settings?.address ?? guess.address), sending, ...(pieces ? { pieces } : {}), ...(lab ? { lab } : {})
+      counting: countingView(slug, found, siteSettingsFor(opts.stateDir, slug), settings?.address ?? guess.address), sending: sending.size > 0, ...(pieces ? { pieces } : {}), ...(lab ? { lab } : {})
     };
   }
 
@@ -383,7 +621,7 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
   }
 
   /** Merged main's commit: GitHub's, fetched now, when the project has a remote; its own main otherwise. */
-  async function mergedMain(repo: string): Promise<string> {
+  async function mergedMain(repo: string, slug: string): Promise<string> {
     const env = buildEnv(opts.env);
     let ref = "refs/heads/main";
     if (await hasOrigin(repo)) {
@@ -393,28 +631,39 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
     }
     const sha = await exec("git", ["-C", repo, "rev-parse", "--verify", `${ref}^{commit}`], { cwd: repo, env, timeoutMs: 10_000 });
     if (!sha.ok || !/^[0-9a-f]{40}$/.test(sha.out)) throw fail("The project has no main branch to build.");
+    const when = await exec("git", ["-C", repo, "show", "-s", "--format=%cI", sha.out], { cwd: repo, env, timeoutMs: 10_000 });
+    heads.set(slug, { sha: sha.out, at: when.ok ? when.out : now().toISOString(), checkedAt: now().toISOString() });
     return sha.out;
   }
 
-  async function changesSince(repo: string, sha: string, live: ReturnType<typeof readSitePublish>, hashes: Record<string, string>): Promise<ProjectSiteChanges> {
-    if (!live) return { first: true, commits: [], more: 0, added: Object.keys(hashes), changed: [], removed: [] };
+  /** What a build changes against the live version, and whether a visitor would get anything different. */
+  async function changesSince(slug: string, repo: string, build: Pick<BuildRecord, "sha" | "hashes" | "ownConfig" | "worker" | "settings">): Promise<{ changes: ProjectSiteChanges; quiet: boolean }> {
+    const live = liveOf(slug);
+    const record = readSitePublish(opts.stateDir, slug);
+    const none = { commits: [], more: 0, added: [], changed: [], removed: [] };
+    if (!live || !record) return { changes: { ...none, first: true, added: Object.keys(build.hashes) }, quiet: false };
+    if (!live.sha) return { changes: { ...none, first: false, unknown: true }, quiet: false };
     const env = buildEnv(opts.env);
-    const range = `${live.sha}..${sha}`;
+    const range = `${live.sha}..${build.sha}`;
     const log = await exec("git", ["-C", repo, "log", "--format=%h %s", "--max-count=20", range], { cwd: repo, env, timeoutMs: 15_000 });
     const count = await exec("git", ["-C", repo, "rev-list", "--count", range], { cwd: repo, env, timeoutMs: 15_000 });
-    const commits = log.ok && log.out ? log.out.split("\n").map((line) => line.slice(0, 160)) : [];
-    const before = live.hashes ?? {};
-    return {
-      first: false,
-      commits,
-      more: count.ok ? Math.max(0, Number(count.out) - commits.length) : 0,
-      added: Object.keys(hashes).filter((file) => !(file in before)),
-      changed: Object.keys(hashes).filter((file) => file in before && before[file] !== hashes[file]),
-      removed: Object.keys(before).filter((file) => !(file in hashes))
-    };
+    if (!log.ok || !count.ok) return { changes: { ...none, first: false, unknown: true }, quiet: false };
+    const commits = log.out ? log.out.split("\n").map((line) => line.slice(0, 160)) : [];
+    const changes: ProjectSiteChanges = { ...none, first: false, commits, more: Math.max(0, Number(count.out) - commits.length) };
+    // The files are known only for a version this host sent.
+    if (live.elsewhere) return { changes, quiet: false };
+    const before = record.hashes ?? {};
+    changes.added = Object.keys(build.hashes).filter((file) => !(file in before));
+    changes.changed = Object.keys(build.hashes).filter((file) => file in before && before[file] !== build.hashes[file]);
+    changes.removed = Object.keys(before).filter((file) => !(file in build.hashes));
+    const settings = JSON.parse(build.settings) as SiteSettings;
+    let quiet = !changes.added.length && !changes.changed.length && !changes.removed.length && record.worker === build.worker && record.address === siteAddress(settings.address).href;
+    // A site's own Worker can change what visitors get without changing a file of the site.
+    if (quiet && build.ownConfig) quiet = (await exec("git", ["-C", repo, "diff", "--quiet", live.sha, build.sha, "--", ".", ...NOT_SERVED], { cwd: repo, env, timeoutMs: 15_000 })).ok;
+    return { changes, quiet };
   }
 
-  async function makePreview(slug: string): Promise<ProjectSiteView> {
+  async function makePreview(slug: string, byItself: boolean): Promise<void> {
     const found = project(slug);
     projectRepo(slug);
     const settings = siteSettingsFor(opts.stateDir, slug);
@@ -422,7 +671,8 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
     const choice = choiceOf(found);
     const details = settings.counting ?? {};
     if (!found.repoPath || !existsSync(found.repoPath)) throw fail("The project's checkout isn't on this host, so its site can't be built.");
-    const sha = await mergedMain(found.repoPath);
+    const sha = await mergedMain(found.repoPath, slug);
+    const asked = wanted(slug, shown(slug, found));
     mkdirSync(buildsOf(slug), { recursive: true, mode: 0o700 });
     const id = randomBytes(6).toString("hex");
     const dir = join(buildsOf(slug), id);
@@ -464,26 +714,34 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
       const { tag, refused } = prepareCounting(outDir, files, choice, details, settings.address);
       const hashes = Object.fromEntries(files.map((file) => [file, sha256(readFileSync(join(outDir, file)))]));
       const missing = missingFrom(outDir, settings);
-      const changes = await changesSince(found.repoPath, sha, readSitePublish(opts.stateDir, slug), hashes);
-      // Publish confirms this build at the address by finding this mark in its front page.
-      appendFileSync(join(outDir, "index.html"), versionMarker(id));
+      // Publish confirms this build at the address by finding the first mark in its front page; the second says later which commit is live.
+      appendFileSync(join(outDir, "index.html"), versionMarker(id) + commitMarker(sha));
       const worker = settings.worker ?? configName(ownConfig ? readText(join(copy, ownConfig)) : null) ?? slug;
       const pieceWorker = pieces && !ownConfig ? readFileSync(join(PIECE_TEMPLATE, "worker/index.js"), "utf8") : null;
       if (pieceWorker) writeWhole(join(copy, PIECE_WORKER), pieceWorker);
+      const settingsShown = JSON.stringify(shown(slug, found));
+      const basis = liveKey(slug);
+      const { changes, quiet } = await changesSince(slug, found.repoPath, { sha, hashes, ownConfig, worker, settings: settingsShown });
       const record: BuildRecord = {
-        id, slug, sha, builtAt: now().toISOString(), settings: JSON.stringify(shown(slug, found)), ownConfig, worker, files, hashes,
-        digest: digestOf(outDir, files, ownConfig ? join(copy, ownConfig) : null), changes, missing, refused, tag,
+        id, slug, sha, builtAt: now().toISOString(), settings: settingsShown, ownConfig, worker, files, hashes,
+        digest: digestOf(outDir, files, ownConfig ? join(copy, ownConfig) : null), changes, quiet, basis, missing, refused, tag,
         press: missing.length || refused.length ? null : randomBytes(18).toString("base64url"),
         ...(pieces ? { pieces, pieceDraft: draft ? pieceRevision(draft.doc) : null } : {}),
         ...(pieceWorker ? { pieceWorker: sha256(pieceWorker) } : {})
       };
       keep(dir, record);
-      for (const other of readdirSync(buildsOf(slug))) if (other !== id) rmSync(join(buildsOf(slug), other), { recursive: true, force: true });
-      return view(slug);
+      // The build before this one is still served, so a page open on it keeps working; only the newest can be published.
+      const before = readBuilds(slug).find((other) => other.record.id !== id);
+      for (const other of readdirSync(buildsOf(slug))) if (other !== id && other !== before?.record.id) rmSync(join(buildsOf(slug), other), { recursive: true, force: true });
+      failures.delete(slug);
+      if (before) rmSync(join(before.dir, "copy/node_modules"), { recursive: true, force: true });
+      for (const file of read.keys()) if (!existsSync(file)) read.delete(file);
     } catch (error) {
       rmSync(dir, { recursive: true, force: true });
-      if (error instanceof OperatorError) throw error;
-      throw fail(`Couldn't build the site: ${error instanceof Error ? error.message : String(error)}`);
+      const why = error instanceof OperatorError ? error : fail(`Couldn't build the site: ${error instanceof Error ? error.message : String(error)}`);
+      const last = failures.get(slug);
+      failures.set(slug, { sha, wanted: asked, why: why.message, again: byItself && !(last?.sha === sha && last.wanted === asked) });
+      throw why;
     }
   }
 
@@ -516,10 +774,11 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
     const first = firstSent(opts.stateDir, slug);
     const worker = record.pieceWorker ? labWorker(playKey(slug, address.href), { main: PIECE_WORKER, out: settings.out, site: address.hostname })
       : { assets: { directory: settings.out === "." ? "." : `./${settings.out}` } };
-    sending = true;
+    sending.add(slug);
     try {
       try {
-        await sendSite({
+        // One site is sent at a time on this host.
+        await inTurn("send", () => sendSite({
           dir: copy, id: record.id, name: record.worker, address,
           published: Boolean(live && live.worker === record.worker),
           // Naming the Worker in the site's settings is the operator saying this Worker is this site's own.
@@ -528,15 +787,17 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
           ...(record.ownConfig ? { config: record.ownConfig } : { worker }),
           onFirst: () => recordFirstSent(opts.stateDir, slug, record.worker, address.href),
           env: opts.env, network: opts.fetch, wrangler: opts.wrangler
-        });
+        }));
       } catch (error) {
-        // A failed send leaves the build: a new press on it may try again.
+        // A failed send leaves the build: a new press on it may try again. What is live is read afresh.
+        seen.delete(slug);
         keep(dir, { ...record, press: randomBytes(18).toString("base64url") });
         throw error;
       }
       const at = now();
       recordSitePublish(opts.stateDir, slug, { sha: record.sha, buildId: record.id, address: address.href, worker: record.worker, at: at.toISOString(), hashes: record.hashes,
         ...(record.pieces ? { pieces: record.pieces, piecePlays: !!record.pieceWorker } : {}) });
+      seen.set(slug, { at: at.getTime(), buildId: record.id, same: true, sha: record.sha });
       const said = [`The new version (${shortSha(record.sha)}) answers at ${address.href}.`];
       const changes = record.changes.commits.length ? record.changes.commits.slice(0, 5).join("; ") : record.changes.first ? "First publish from Operator" : null;
       const entry = recordSiteRelease(opts.stateDir, { project: slug, product: found.title, address: address.href, sha: record.sha, buildId: record.id, changes, now: at, pieceRevision: record.pieceDraft ?? undefined });
@@ -544,9 +805,9 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
       const closed = await opts.afterPublish?.(slug).catch(() => null);
       if (closed && closed.length) said.push(`The waiting deploy step closed by itself (${closed.length === 1 ? "1 step" : `${closed.length} steps`}).`);
       else if (opts.afterPublish) said.push("No waiting deploy step had a site change this version holds yet; one closes once the board reads its pull requests.");
-      return { view: view(slug), said };
+      return { view: await full(slug), said };
     } finally {
-      sending = false;
+      sending.delete(slug);
     }
   }
 
@@ -608,8 +869,8 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
     const [slug, seg, ...rest] = parts;
     const m = /^([0-9a-f]{12})\.([A-Za-z0-9_-]{43})$/.exec(seg ?? "");
     if (!slug || !SLUG.test(slug) || !m || !same(m[2], tokenFor(slug, m[1]))) return send(404, "There's no such preview. Open a fresh one from the project's Site.");
-    const kept = readBuild(slug);
-    if (!kept || kept.record.id !== m[1]) return send(404, "This preview was replaced by a newer one. Open it again from the project's Site.");
+    const kept = readBuild(slug, m[1]);
+    if (!kept) return send(404, "This preview was replaced by a newer one. Open it again from the project's Site.");
     const settings = JSON.parse(kept.record.settings) as SiteSettings;
     const outDir = realpathSync(settings.out === "." ? join(kept.dir, "copy") : join(kept.dir, "copy", settings.out));
     const base = `${SITE_PREVIEW_PREFIX}${slug}/${seg}/`;
@@ -637,9 +898,26 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
   }
 
   return {
-    open: async (slug) => view(slug),
+    async open(slug) {
+      // Opening the page looks for a newer merge at once; the page reads again for what it found.
+      if (watching && now().getTime() - (lookedAt.get(slug) ?? 0) > OPEN_LOOK_MS) void look(slug, true);
+      return full(slug);
+    },
+    waiting: () => (watching ? Object.keys(readSiteSettings(opts.stateDir)).flatMap((slug) => waitingFor(slug) ?? []) : []),
+    look: (slug) => look(slug),
+    watch(everyMs) {
+      watching = true;
+      const all = () => { for (const slug of Object.keys(readSiteSettings(opts.stateDir))) void look(slug); };
+      all();
+      const timer = setInterval(all, everyMs);
+      timer.unref();
+      return () => {
+        watching = false;
+        clearInterval(timer);
+      };
+    },
     openPieces,
-    changePieces: (slug, change) => serial(async () => {
+    changePieces: (slug, change) => serial(slug, async () => {
       const repo = pieceRepo(slug);
       const base = pieceDocument(repo);
       const prior = draftFor(slug);
@@ -652,7 +930,7 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
       else writeWhole(draftFile(slug), JSON.stringify({ base: baseRevision, doc } satisfies PieceDraft));
       return { ...report, view: await openPieces(slug, false) };
     }),
-    resetPieces: (slug) => serial(async () => {
+    resetPieces: (slug) => serial(slug, async () => {
       pieceRepo(slug);
       rmSync(draftFile(slug), { force: true });
       return openPieces(slug, false);
@@ -681,7 +959,7 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
       }
       if (choice.choice === "counted" && !details.hosts?.length) throw new OperatorError("invalid", "A counted site needs its address filter: the hosts whose visits are its own.");
       if (!opts.setCounting) throw new OperatorError("unavailable", "This host can't save a counting choice, so the site's settings weren't saved.");
-      return serial(async () => {
+      return serial(slug, async () => {
         const key = details.key ?? slug;
         // A counted site the daily report can read gets its daily source, so Customers and Releases check it.
         const job = details.config ? jobs().find((one) => one.config === details.config) : undefined;
@@ -693,13 +971,14 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
         const said = details.config
           ? syncReportEntry(details.config, { key, counted: choice.choice === "counted", name: found.title, url: address.href, siteTag: details.siteTag, hosts: details.hosts ?? [] })
           : null;
-        const next = view(slug);
+        if (watching) void look(slug);
+        const next = await full(slug);
         // What happened to the daily report's config this time (a refusal or removal isn't visible from the config alone).
         return said && said.state !== "absent" ? { ...next, counting: { ...next.counting, report: said } } : next;
       });
     },
-    preview: (slug) => serial(() => makePreview(slug)),
-    publish: (slug, input) => serial(() => publish(slug, input)),
+    preview: (slug) => build(slug),
+    publish: (slug, input) => serial(slug, () => publish(slug, input)),
     serve,
     active: () => pending > 0
   };

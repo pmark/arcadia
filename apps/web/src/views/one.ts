@@ -7,6 +7,7 @@
 import { withoutCode } from "../design/titles.ts";
 import type { About, DecisionCard, Portfolio, ProjectSummary, ProjectWorkStatus, RankedWork, Status, Trouble, WorkPriority } from "../contract/operator.ts";
 import type { PrFlowView } from "../contract/prFlow.ts";
+import type { SiteWaiting } from "../contract/projectSite.ts";
 import { groupByCause, type Cause } from "../design/causes.ts";
 import { ZEN_UNCHECKED, zenAsks, zenWords } from "./zen.ts";
 import { hearBackWhileRunning } from "./hearBack.ts";
@@ -18,7 +19,9 @@ export type Front =
   | { kind: "work"; key: string; work: RankedWork; /** It stopped and nobody is on it. */ stopped?: Trouble }
   /** A broken setup, with its own card for putting it right. */
   | { kind: "fix"; key: string; card: DecisionCard }
-  | { kind: "merge"; key: string; count: number };
+  | { kind: "merge"; key: string; count: number }
+  /** A project's site has a newer version, already built: look at it, then publish it. */
+  | { kind: "site"; key: string; site: SiteWaiting };
 
 /** Strip the loop's own labels and generated deploy codes. Other codes may be part of a title. */
 export function plainTitle(title: string): string {
@@ -67,6 +70,18 @@ export function frontsOf(open: readonly DecisionCard[], priority: WorkPriority |
   return { fronts, held: rest.filter((card) => !placed.has(`card:${card.id}`)) };
 }
 
+/**
+ * The requests, with each site that has something new. A version ready to
+ * publish comes first: it is what the last merge was for, and takes a look and
+ * a press. A deploy step that publishing covers isn't asked as well.
+ */
+export function withSites(fronts: readonly Front[], sites: readonly SiteWaiting[]): Front[] {
+  const covered = new Set(sites.flatMap((site) => site.steps));
+  const of = (ready: boolean) => sites.filter((site) => (site.state === "ready") === ready)
+    .map((site): Front => ({ kind: "site", key: `site:${site.project}:${site.state}:${site.sha.slice(0, 7)}`, site }));
+  return [...of(true), ...fronts.filter((front) => !(front.kind === "work" && front.work.target.kind === "step" && covered.has(front.work.target.id))), ...of(false)];
+}
+
 /** Stopped work in a project and who has it. An older host names only what failed, never who is on it, so then nobody is known to be. */
 export function troublesIn(project: ProjectSummary, status: ProjectWorkStatus | undefined): Trouble[] {
   if (project.troubles) return project.troubles;
@@ -109,8 +124,12 @@ export function pickFront<F extends Front>(fronts: readonly F[], showing: string
 export function frontProject(front: Front): string | null {
   if (front.kind === "ask" || front.kind === "fix") return front.card.project;
   if (front.kind === "work") return front.work.project;
+  if (front.kind === "site") return front.site.project;
   return null;
 }
+
+/** A site's request when its own words are too technical to show. */
+export const SITE_WORDS = "A site has something new for you.";
 
 /** What the screen says when nothing stands in front. Never calm about a project, or a record behind the order (`unchecked`), it can't read. */
 export function restWords(portfolio: Portfolio, putOff: number, held: number, unchecked = false): string {
@@ -138,6 +157,7 @@ export function frontTitle(front: Front): string {
   if (front.kind === "cause") return front.cause.title;
   if (front.kind === "ask" || front.kind === "fix") return plainTitle(front.card.plain?.request ? front.card.plain.sentence : front.card.title);
   if (front.kind === "work") return plainTitle(front.work.title);
+  if (front.kind === "site") return front.site.title;
   return mergeWords(front.count);
 }
 
@@ -267,7 +287,7 @@ export function urgentWork(work: Pick<RankedWork, "level" | "consequenceAt">, no
 
 /** Whether a request on the calm screen is urgent, from the host's order (none without one). */
 export function frontUrgent(front: Front, priority: Pick<WorkPriority, "ranked"> | null, now: number): boolean {
-  if (front.kind === "merge" || !priority) return false;
+  if (front.kind === "merge" || front.kind === "site" || !priority) return false;
   if (front.kind === "work") return urgentWork(front.work, now);
   const cards = new Set(front.kind === "cause" ? front.cause.members.map(({ card }) => card.id) : [front.card.id]);
   return priority.ranked.some((work) => work.target.kind === "card" && cards.has(work.target.id) && urgentWork(work, now));

@@ -39,6 +39,7 @@ export const CHECKS = Object.freeze({
   scheduled: { file: "check-scheduled.ts", default: false },
   "lab-site": { file: "check-lab-site.mjs", default: false },
   "site-counting": { file: "check-site-counting.ts", default: false },
+  "site-latest": { file: "check-site-latest.ts", default: false },
   "walk-away": { file: "check-walk-away.mjs", default: true },
   "focus-period": { file: "check-focus-period.mjs", default: true },
   "focus-priority": { file: "check-focus-priority.mjs", default: false },

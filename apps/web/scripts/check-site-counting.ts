@@ -7,7 +7,7 @@
  * published: the Wrangler stand-in refuses every call, and the Publish button is never pressed.
  * ARCADIA_PROOF_DIR keeps the pictures (default test-results/browser-check/site-counting).
  */
-import { expect } from "@playwright/test";
+import { expect, type Locator } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -86,6 +86,19 @@ try {
   await sites.save("doubled", { out: ".", build: "", address: "https://doubled.example.com/", must: [],
     counting: { choice: "counted", token: TOKEN, hosts: ["doubled.example.com"] } });
 
+  /** Builds the newest version: the card's own button the first time, the one among the folded settings after that. */
+  const preview = async (site: Locator) => {
+    await expect(site.locator(".site-now")).toBeVisible({ timeout: 30_000 });
+    const first = site.getByRole("button", { name: "Build the newest version" });
+    if (await first.count()) return first.click();
+    await unfold(site);
+    await site.getByRole("button", { name: "Build the preview again" }).click();
+  };
+  const unfold = async (site: Locator) => {
+    await expect(site.locator(".site-setup-kept")).toBeVisible({ timeout: 30_000 });
+    if (await site.locator(".site-setup-kept:not([open])").count()) await site.getByText("Site settings", { exact: true }).click();
+  };
+
   for (const width of [390, 1440]) {
     const context = await browser.newContext({ viewport: { width, height: 900 }, isMobile: width === 390, hasTouch: width === 390 });
     try {
@@ -141,16 +154,18 @@ try {
         await setup.getByRole("button", { name: "Save" }).click();
       }
       // The site's page says visits are counted, and that the daily report's config has it.
+      await unfold(site);
       const counting = site.locator(".site-counting");
       await expect(counting.getByText("Visits are counted.")).toBeVisible({ timeout: 30_000 });
       await expect(counting.getByText("meadow is in the daily report's config, so the next daily report counts it.")).toBeVisible();
       const written = JSON.parse(readFileSync(config, "utf8"));
       expect(written.sites.map((one: { key: string }) => one.key)).toEqual(["by-hand", "meadow"]);
       expect({ ...written, sites: written.sites.slice(0, 1) }).toEqual(kept);
-      await site.getByRole("button", { name: /^Preview/ }).click();
+      await preview(site);
+      await site.getByText("Details", { exact: true }).click({ timeout: 60_000 });
       await expect(site.getByText("Cloudflare's counting tag was added to 1 page", { exact: false })).toBeVisible({ timeout: 60_000 });
       await expect(site.getByText("Left out: games.", { exact: false })).toBeVisible();
-      await expect(site.getByRole("button", { name: /^Publish / })).toBeEnabled();
+      await expect(site.getByRole("button", { name: "Publish", exact: true })).toBeEnabled();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       await site.screenshot({ path: join(proof, `counted-${width}.png`) });
 
@@ -165,18 +180,19 @@ try {
         await form.getByLabel("Why not").fill("It promises no tracking");
         await form.getByRole("button", { name: "Save" }).click();
       }
+      await unfold(other);
       await expect(other.getByText("Not counted.")).toBeVisible({ timeout: 30_000 });
-      await other.getByRole("button", { name: /^Preview/ }).click();
-      const refused = other.locator('.site-preview [role="alert"]');
+      await preview(other);
+      const refused = other.locator('.site-now [role="alert"]');
       await expect(refused.getByText("This site is marked not counted, but Cloudflare's counting tag is in index.html", { exact: false })).toBeVisible({ timeout: 60_000 });
-      await expect(other.getByRole("button", { name: /^Publish / })).toBeDisabled();
+      await expect(other.getByRole("button", { name: "Publish", exact: true })).toHaveCount(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       await other.screenshot({ path: join(proof, `refused-${width}.png`) });
 
       await page.goto(`${SAMPLE_ORIGIN}/#/p/doubled/site`);
-      await site.getByRole("button", { name: /^Preview/ }).click();
+      await preview(site);
       await expect(site.getByText("index.html loads Cloudflare's counting tag more than once", { exact: false })).toBeVisible();
-      await expect(site.getByRole("button", { name: /^Publish / })).toBeDisabled();
+      await expect(site.getByRole("button", { name: "Publish", exact: true })).toHaveCount(0);
 
       await page.goto(`${SAMPLE_ORIGIN}/#/releases`);
       const list = page.locator("section.usage", { has: page.getByRole("heading", { name: "Counting" }) });

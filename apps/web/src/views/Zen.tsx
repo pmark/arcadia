@@ -7,6 +7,9 @@ import { lastLooked, lastProject, setLastProject } from "../client/zen.ts";
 import { HandledByItself, useHandled } from "../components/HandledByItself.tsx";
 import { handledLine } from "../design/handled.ts";
 import { homeReadGeneration, homeReadsLive, useHomeReadRetry, useHomeReadsLive, useHostReachable } from "../client/network.ts";
+import { useSitesWaiting } from "../client/siteWaiting.ts";
+import type { SiteWaiting } from "../contract/projectSite.ts";
+import { SiteCard } from "./ProjectSite.tsx";
 import { askForPlan } from "../client/zenPlan.ts";
 import { Mark } from "../components/Mark.tsx";
 import { Scope } from "../components/Scope.tsx";
@@ -61,6 +64,7 @@ export function Zen() {
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   const priority = useWorkPriority();
+  const { sites } = useSitesWaiting();
   const overHttp = useOverHttp();
   const connected = useHostReachable();
   const fresh = useHomeReadsLive();
@@ -102,7 +106,10 @@ export function Zen() {
       </section>
     );
   }
-  const currentPriority = priority.data ?? null;
+  // A deploy step that publishing a waiting site covers isn't asked as well.
+  const covered = new Set(sites.flatMap(({ steps }) => steps));
+  const uncovered = ({ target }: RankedWork) => !(target.kind === "step" && covered.has(target.id));
+  const currentPriority = priority.data ? { ...priority.data, ranked: priority.data.ranked.filter(uncovered) } : null;
   const recommendation = currentPriority?.ranked[0];
   const { eligible, held } = priorityRequests(cards.data, currentPriority);
   const state = zenState(p, cards.data, currentPriority ? eligible : undefined, currentPriority?.unread, currentPriority?.ranked);
@@ -153,11 +160,12 @@ export function Zen() {
   return (
     <ZenHome
       sentence={!live ? connected ? "Checking for current work." : "Arcadia can't be reached right now."
-        : recommendation && recommendation.target.kind !== "card" && counted === 0 ? "There’s a next step." : awaiting ? heldLine : state.sentence}
+        : recommendation && recommendation.target.kind !== "card" && counted === 0 ? "There’s a next step." : awaiting ? heldLine : sites.length > 0 && state.sentence === "All calm." ? sites.length === 1 ? "A site is ready for you." : "Some sites are ready for you." : state.sentence}
       // What was calm when it was last read says nothing about now.
-      line={!live && !recommendation && state.asks.length === 0 ? "" : recommendation && recommendation.target.kind !== "card" ? zenWords(recommendation.title, p.projects) ?? "There’s work ready to review." : awaiting ? "" : state.line}
+      line={!live && !recommendation && state.asks.length === 0 ? "" : recommendation && recommendation.target.kind !== "card" ? zenWords(recommendation.title, p.projects) ?? "There’s work ready to review." : awaiting || (sites.length > 0 && state.sentence === "All calm.") ? "" : state.line}
       heldLine={awaiting && !recommendation ? "" : heldLine}
       priorityNotice={priority.state === "error" && currentPriority ? PRIORITY_STALE : currentPriority ? "" : PRIORITY_UNAVAILABLE}
+      sites={live ? sites : []}
       asks={state.asks}
       amber={counted > 0}
       projects={p.projects}
@@ -181,6 +189,7 @@ export function Zen() {
 function ZenHome({
   sentence,
   line,
+  sites,
   asks,
   amber,
   projects,
@@ -197,6 +206,8 @@ function ZenHome({
 }: {
   sentence: string;
   line: string;
+  /** Sites with a newer version, already built: each opens on its preview and Publish. */
+  sites: SiteWaiting[];
   asks: DecisionCard[];
   amber: boolean;
   projects: ProjectSummary[];
@@ -212,6 +223,9 @@ function ZenHome({
   rotationAvailable?: boolean;
 }) {
   const overHttp = useOverHttp();
+  // A site just published here stays with its "live" words while the home is open, instead of vanishing under the press.
+  const [published, setPublished] = useState<string[]>([]);
+  const siteSlugs = [...new Set([...sites.map(({ project }) => project), ...published])];
   const [open, setOpen] = useState<string | null>(null);
   const [said, setSaid] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
@@ -263,7 +277,7 @@ function ZenHome({
               Show me
             </button>
           ))}
-          <a className={`btn btn-large zen-start${amber || recommendation ? "" : " btn-primary"}`} href={href({ name: "board", step: null, home: "start" })}>
+          <a className={`btn btn-large zen-start${amber || recommendation || sites.length > 0 ? "" : " btn-primary"}`} href={href({ name: "board", step: null, home: "start" })}>
             {hasKeptDraft(START_DRAFT) ? "Resume draft" : "Start something"}
           </a>
           <a className="btn btn-quiet" href={href({ name: "zen-talk" })}>Talk with Arcadia</a>
@@ -277,6 +291,10 @@ function ZenHome({
           }}>{zenWords(item.title, projects) ?? "Review this step"}</a></li>)}</ul>
         </details>}
       </div>
+      {siteSlugs.map((slug) => (
+        <SiteCard key={slug} slug={slug} name={zenProjectName(projects.find((project) => project.slug === slug), projects)}
+          onPublished={() => setPublished((was) => (was.includes(slug) ? was : [...was, slug]))} />
+      ))}
       {projects.length > 0 && (
         <div className="panel zen-panel">
           <ul className="zen-marks" aria-label="Projects">

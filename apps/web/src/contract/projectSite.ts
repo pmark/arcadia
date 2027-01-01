@@ -1,6 +1,6 @@
 /**
  * A Project's own site in Operator (server/publishing/projectSite.ts, src/loop/sitePublish.ts): its settings,
- * the Preview of merged main built in a clean copy, and Publish, which only the operator's press on that exact
+ * the preview of merged main, built by itself in a clean copy after each merge, and Publish, which only the operator's press on that exact
  * preview starts. Shown in the Project's Site view and linked from its deploy step.
  */
 
@@ -8,6 +8,8 @@ import type { LabSiteView } from "./labSite.ts";
 
 /** Project site settings, pieces, preview and publish. Mutations need the verified operator. */
 export const PROJECT_SITE_PATH = "/project-site";
+/** GET: the sites with a newer version to look at and publish (SiteWaiting[]). */
+export const PROJECT_SITES_WAITING_PATH = "/project-site/waiting";
 /** Where a preview is served, outside the API: /site-preview/<project>/<build>.<token>/ */
 export const SITE_PREVIEW_PREFIX = "/site-preview/";
 
@@ -96,6 +98,56 @@ export interface ProjectSiteChanges {
   added: string[];
   changed: string[];
   removed: string[];
+  /** A version published another way is live and doesn't say which commit it is, so what changed can't be told. */
+  unknown?: boolean;
+}
+
+/**
+ * Where a site stands against its newest merge:
+ * - "checking": not read yet; "building": its preview is being built; "behind": a build is due (the host starts it);
+ * - "ready": look at it and publish it; "refused": built, but something stops Publish; "failed": it didn't build;
+ * - "same": nothing a visitor gets has changed since the live version; "live": the newest merge is live.
+ */
+export type ProjectSiteState = "checking" | "building" | "behind" | "ready" | "refused" | "failed" | "same" | "live";
+
+export interface ProjectSiteLatest {
+  state: ProjectSiteState;
+  /** Merged main's newest commit, when it was merged and when the host last looked. */
+  sha: string | null;
+  at: string | null;
+  checkedAt: string | null;
+  /** The live version's commit, as its address says; null when it can't be told or nothing is live from here. */
+  liveSha: string | null;
+  /** The address serves a version Operator didn't publish. */
+  liveElsewhere: boolean;
+  /** Merged commits the live version lacks; null when that can't be told. */
+  liveBehind: number | null;
+  /** Merged commits the preview lacks; null without one. */
+  previewBehind: number | null;
+  /** Why the newest merge didn't build. */
+  why: string | null;
+  /** The last look didn't get through; what is shown is from the one before. */
+  problem: string | null;
+}
+
+/** A site with something for the operator, for the home screens: one tap opens its Site page. */
+export interface SiteWaiting {
+  project: string;
+  state: "ready" | "refused" | "failed";
+  title: string;
+  /** The newest merge it is about. */
+  sha: string;
+  /** Merged changes the live site lacks; null for a first publish or when it can't be told. */
+  changes: number | null;
+  /** Waiting deploy steps publishing this site covers, so they aren't asked twice. */
+  steps: string[];
+}
+
+export function siteWaitingTitle(name: string, site: Pick<SiteWaiting, "state" | "changes">): string {
+  if (site.state === "failed") return `${name}'s newest version didn't build.`;
+  if (site.state === "refused") return `${name}'s newest version can't be published yet.`;
+  if (!site.changes) return `${name}'s newest version is ready to look at and publish.`;
+  return site.changes === 1 ? `${name} has 1 new change ready to look at and publish.` : `${name} has ${site.changes} new changes ready to look at and publish.`;
 }
 
 export interface ProjectSitePreview {
@@ -134,6 +186,8 @@ export interface ProjectSiteView {
   live: ProjectSiteLive | null;
   preview: ProjectSitePreview | null;
   counting: ProjectSiteCountingView;
+  /** Where the site stands against its newest merge; null while it isn't set up, or the host doesn't watch for merges. */
+  latest?: ProjectSiteLatest | null;
   /** The project has a piece manifest that can be opened in Your site. */
   pieces?: boolean;
   /** The Lab keeps its existing address and publishing controls. */

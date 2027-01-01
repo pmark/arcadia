@@ -18,6 +18,7 @@ const audit = readFileSync(fileURLToPath(new URL("../../../../docs/design/calm/a
 
 /** Each file that may say "attention", and how many times: the audit's §1. */
 const AUDITED: Record<string, number> = {
+  "server/serve.ts": 1,
   "src/contract/operator.ts": 1,
   "src/design/attention.ts": 1,
   "src/design/digest.ts": 1,

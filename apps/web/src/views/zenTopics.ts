@@ -1,9 +1,10 @@
 import { href } from "../client/router.ts";
+import { siteHref } from "../client/siteWaiting.ts";
 import { MERGE_HASH } from "../components/MergeDock.tsx";
 import { priorityHref } from "../components/WorkPriority.tsx";
 import { type About, type DecisionCard, type ProjectSummary, type WorkPriority } from "../contract/operator.ts";
 import type { PrFlowView } from "../contract/prFlow.ts";
-import { frontTitle, frontUrgent, inPlainWords, type Front } from "./one.ts";
+import { frontTitle, frontUrgent, inPlainWords, SITE_WORDS, type Front } from "./one.ts";
 
 export interface ZenTopic {
   key: string;
@@ -37,13 +38,16 @@ export function zenTopics(
   const requests = fronts.filter(({ key }) => !later.has(key));
   const urgent = requests.filter((front) => frontUrgent(front, priority, now));
   for (const front of [...urgent, ...requests.filter((front) => !urgent.includes(front))]) {
-    const title = inPlainWords(frontTitle(front), projects, front.kind === "work" ? "Review this step" : "A question for you").title;
+    const title = inPlainWords(frontTitle(front), projects, front.kind === "work" ? "Review this step" : front.kind === "site" ? SITE_WORDS : "A question for you").title;
     if (front.kind === "ask" || front.kind === "fix") {
       const topic = cardTopic(front.card, front.key, title);
       if (topic) topics.push(topic);
     } else if (front.kind === "cause") {
       // Grouped issues are resolved from the normal work view, not from a member's individual decision.
       topics.push({ key: front.key, title, label: "Review", href: href({ name: "board", step: null, home: "full" }) });
+    } else if (front.kind === "site") {
+      const project = known.get(front.site.project);
+      if (project) topics.push({ key: front.key, title, label: front.site.state === "ready" ? `Publish · ${project}` : `Site · ${project}`, href: siteHref(front.site.project) });
     } else if (front.kind === "work") {
       const { work } = front;
       const project = known.get(work.project);
