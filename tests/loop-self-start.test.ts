@@ -129,7 +129,7 @@ describe("agents' steps that start by themselves", () => {
     expect(starts()).toBeUndefined();
     notePass(api.store.stateDir, new Date("2027-01-01T18:00:00Z"));
     expect(starts()).toBe(true);
-    later(61);
+    later(31);
     expect(starts()).toBeUndefined();
     expect(await api.startAgentSteps(deps)).toBeNull();
     expect(starts()).toBeUndefined();
@@ -137,6 +137,7 @@ describe("agents' steps that start by themselves", () => {
 
   it("starts nothing while its switch, the loop or the project is off", async () => {
     const { api, deps, started } = setup([agent("C-1")]);
+    notePass(api.store.stateDir, new Date("2027-01-01T18:00:00Z"));
     expect(calculatePriority(api, true)!.next!.hand[0].starts).toBe(true);
     api.updatePortfolioSettings({ startSteps: false });
     expect(await api.startAgentSteps(deps)).toBeNull();
@@ -175,8 +176,8 @@ describe("agents' steps that start by themselves", () => {
 describe("pressReason", () => {
   const step = (title: string) => agent("X", { title }) as unknown as BoardStep;
   it("reads going live in a step's words, and not in ordinary ones", () => {
-    for (const title of ["Publish the post", "Make the site live", "Redeploy the worker", "Turn on live payments", "Release 2.1", "Send the build to TestFlight"]) expect(pressReason(step(title), undefined), title).not.toBeNull();
-    for (const title of ["Draft the announcement", "Check how players live with the change", "Compare relationship apps", "Put the contract questions together"]) expect(pressReason(step(title), undefined), title).toBeNull();
+    for (const title of ["Publish the post", "Make the site live", "Redeploy the worker", "Turn on live payments", "Release 2.1", "Send the build to TestFlight", "Delete the old accounts", "Email the customers", "Migrate the database", "Rotate the API keys", "Buy the domain"]) expect(pressReason(step(title), undefined), title).not.toBeNull();
+    for (const title of ["Draft the announcement", "Check how players live with the change", "Compare relationship apps", "Draft the welcome email", "Pick the color tokens", "Put the contract questions together"]) expect(pressReason(step(title), undefined), title).toBeNull();
   });
 
   it("carries on a step that ran out of usage or whose question was answered, and no other", () => {

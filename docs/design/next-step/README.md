@@ -64,10 +64,11 @@ An agent's step on the Focus Board starts once every step before it in its group
 These still wait for the press:
 
 - a deploy, and any step whose words say it puts something live: deploy, publish, release, go live, production, TestFlight, App Store and the like. Reading one into a harmless step costs one press. The worker's own permission cards stay the real guard on outward commands;
+- a step whose words say it deletes, sends, pays for or migrates something, or handles a password or key;
 - a step that gives its worker extra permissions, because the press is the yes to them;
 - a step the operator left for now, put off or stopped. A failed one follows the loop's own rules for trying again.
 
-The screen says a step starts by itself only while a process that starts them has looked within the hour. Without one, the step keeps its press.
+The screen says a step starts by itself only while a process that starts them has looked within half an hour. Without one, the step keeps its press.
 
 Turn it off in **Settings > Agents' steps**. Then every agent's step waits for a press again.
 

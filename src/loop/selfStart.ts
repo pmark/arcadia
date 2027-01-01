@@ -6,6 +6,7 @@
  * before it in its group is open. These still wait for a press:
  *
  * - a deploy, or a step whose words say it puts something live or in a store;
+ * - a step whose words say it deletes, sends, pays for or migrates something, or handles a secret;
  * - a step that gives its worker extra permissions: the press is the yes to them;
  * - a step the operator left for now, parked, stopped, or that failed
  *   (recovery.ts has its own rules for trying again).
@@ -24,6 +25,9 @@ import type { LoopProject, LoopTask } from "./types.js";
 /** Absent means on. */
 export const selfStartOn = (store: Pick<LoopStore, "readConfig">): boolean => store.readConfig().startSteps !== false;
 
+/** Words that may mean something is deleted, sent, paid for or moved, or that a secret is handled. */
+const HARD_TO_UNDO = /\b(?:delet|eras|wip|purg|migrat)(?:e[sd]?|ing|ion)\b|\bsend(?:s|ing)?\b|\be-?mail(?:s|ing)? (?:the|them|it|every\w*|all|to)\b|\b(?:buy|purchas|refund)\w*|\bpay(?:s|ing)? (?:for|the)\b|\b(?:passwords?|credentials?|secrets?|api keys?|access tokens?)\b/i;
+
 /** Words that may mean customers see or get it. Reading one into a harmless step only costs a press. */
 const GOES_LIVE = /\b(?:re-?)?deploy\w*|\b(?:un)?publish\w*|\b(?:go(?:es|ing)?|went|make|put|switch\w*|turn\w*|push\w*|set)\b[^.;]{0,40}\blive\b|\blive\b[^.;]{0,20}\b(?:payments?|keys?|mode)\b|\bproduction\b|\bprod\b|\brelease[sd]?\b|\breleasing\b|\btest ?flight\b|\bapp store\b|\bfastlane\b|\bwrangler\b|\broll\w* ?(?:out|back)\b|\bship(?:s|ped|ping)?\b/i;
 
@@ -33,7 +37,9 @@ export function pressReason(step: BoardStep, task: LoopTask | undefined): string
   if (step.deploys?.length || step.group === DEPLOY_GROUP || isDeployStep(step)) return "It is a deploy.";
   if (step.parked || step.doneAt || step.letGo) return "It isn't open.";
   if (step.allowTools?.length || task?.allowTools?.length) return "It gives its worker extra permissions.";
-  if (GOES_LIVE.test([step.title, step.detail, ...(step.acceptance ?? [])].join("\n"))) return "Its words say it may put something live.";
+  const words = [step.title, step.detail, ...(step.acceptance ?? [])].join("\n");
+  if (GOES_LIVE.test(words)) return "Its words say it may put something live.";
+  if (HARD_TO_UNDO.test(words)) return "Its words say it may do something hard to undo.";
   if (!task) return null;
   if (task.status !== "ready" || task.withdrawn || task.onHold) return "Its task isn't ready to start.";
   const last = task.attempts.at(-1);
@@ -47,7 +53,7 @@ export const mayStartIn = (project: LoopProject | null | undefined): boolean => 
 const DAY_MS = 86_400_000;
 const PASS_FILE = "self-start.json";
 /** A process that starts steps passes at least this often: the timer's usual ten minutes, with room for a long one. */
-const PASS_FRESH_MS = 60 * 60_000;
+const PASS_FRESH_MS = 30 * 60_000;
 
 /** Records that a process able to start agents' steps just looked, so the app knows one exists. */
 export function notePass(stateDir: string, now: Date): void {

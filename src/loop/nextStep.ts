@@ -169,7 +169,8 @@ export interface NextInput {
 
 export function nextSteps({ ranked, steps, done = new Set(), held = new Set(), starts = new Set(), started = new Set(), projects, since, answers = [], choice, now }: NextInput): NextSteps {
   const out: NextSteps = { order: [], hand: [], prepare: [], finished: [], still: stillYours(steps, projects, since, answers, now), behind: [] };
-  const recent = steps.filter(({ code }) => started.has(code));
+  // One that is about to carry on is told once, as starting.
+  const recent = steps.filter(({ code }) => started.has(code) && !starts.has(code));
   if (recent.length) out.started = recent.map(({ code, project, title }) => ({ code, project, title }));
   const byCode = new Map(steps.map((step) => [step.code, step]));
   const placed = new Map(ranked.map((work, index) => [work.id, { index, impact: work.waitsOn?.length || work.impact || 0, due: work.consequenceAt ? Date.parse(work.consequenceAt) : Infinity }]));

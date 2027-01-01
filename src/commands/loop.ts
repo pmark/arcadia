@@ -659,11 +659,19 @@ export function registerLoopCommands(program: Command): void {
       const loopApi = api(options);
       const deps = tickDeps(loopApi, options);
       const report = await loopApi.tick({ ...deps, tickLockWaitMs: TIMER_LOCK_WAIT_MS });
-      const step = await loopApi.startAgentSteps(deps);
+      let step: string | null = null;
+      let trouble: string | null = null;
+      try {
+        step = await loopApi.startAgentSteps(deps);
+      } catch (error) {
+        // The tick is done and reported either way.
+        trouble = (error as Error).message;
+      }
       print(options, report, () => [
         `Tick: ${report.gate}${report.reason ? ` (${report.reason})` : ""}`,
         ...report.projects.map((p) => `  ${p.project}: polled ${p.polled.length}; ${p.started ? `started ${p.started.taskId} as ${p.started.persona}` : `started nothing (${p.skipped ?? "no reason"})`}`),
         ...(step ? [`Started ${step} from the Focus Board.`] : []),
+        ...(trouble ? [`Starting an agent's step failed: ${trouble}`] : []),
         ...(report.batch ? [report.batch.headline] : [])
       ]);
     })());
