@@ -7,6 +7,7 @@ import { go, href, type Place } from "../client/router.ts";
 import { useLong } from "../client/useLong.ts";
 import type { DecisionCard } from "../contract/operator.ts";
 import { askedPlainly } from "./one.ts";
+import { putOff } from "./oneFacts.ts";
 import type { ZenChoice } from "./zen.ts";
 import { ZenAsk, ZenRefused } from "./Zen.tsx";
 
@@ -42,6 +43,10 @@ export function AskPage({ id }: { id: string }) {
   const projects = portfolio.data?.projects ?? [];
   const project = projects.find(({ slug }) => slug === card?.project) ?? null;
   const leave = () => go(trail.length > 1 ? backTarget(trail) : HOME);
+  const notNow = () => {
+    putOff(`card:${id}`);
+    leave();
+  };
   const onward = <a className="btn btn-large" href={href(onwards(backTarget(trail)))}>What's next</a>;
 
   if (refused) return <div className="ask-page stack"><ZenRefused card={refused.card} choice={refused.choice} project={project} projects={projects} onDone={leave} /></div>;
@@ -77,7 +82,7 @@ export function AskPage({ id }: { id: string }) {
         project={project}
         projects={projects}
         later
-        onBack={leave}
+        onBack={notNow}
         onRefused={(answered, choice) => setRefused({ card: answered, choice })}
         onSent={() => setSent(true)}
         onWhole={() => setWhole(true)}

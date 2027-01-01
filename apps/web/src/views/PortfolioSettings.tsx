@@ -22,7 +22,7 @@ import { Failed, Reading, Stale } from "../components/Reading.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { fieldDomId, PORTFOLIO_FIELDS, PORTFOLIO_ROWS, portfolioSettingsHref, resolvePortfolioField, resolvePortfolioRow, rowDomId, type PortfolioRow } from "../design/settingsRows.ts";
 import { Chevron } from "../components/Chevron.tsx";
-import { Confirm, readBack, RowForm, SourceMark, UNDO_MS, useRowSave, type Saved } from "./Settings.tsx";
+import { Confirm, readBack, RowForm, UNDO_MS, useRowSave, type Saved } from "./Settings.tsx";
 
 export const PORTFOLIO_LABEL: Record<PortfolioRow, string> = {
   autopilot: "Autopilot",
@@ -136,10 +136,12 @@ export function portfolioLine(row: Exclude<PortfolioRow, "autopilot">, s: Portfo
 }
 
 export function PortfolioSettingsView({ row, field }: { row: string | null; field: string | null }) {
-  return <>
-    {!row && <HomeSetting />}
-    <SharedSettings row={row} field={field} />
-  </>;
+  return (
+    <div className="stack-group settings-page">
+      {!row && <HomeSetting />}
+      <SharedSettings row={row} field={field} />
+    </div>
+  );
 }
 
 function HomeSetting() {
@@ -225,7 +227,7 @@ function SharedSettings({ row, field }: { row: string | null; field: string | nu
           That setting isn't here any more.
         </p>
       )}
-      <ul className="settings-rows stack" role="list">
+      <ul className="settings-rows panel" role="list">
         {PORTFOLIO_ROWS.map((r) => {
           const isOpen = open === r;
           const line =
@@ -233,12 +235,12 @@ function SharedSettings({ row, field }: { row: string | null; field: string | nu
               ? { value: sw.data ? (sw.data.on ? "On" : sw.data.killed ? "Off, OFF switch set" : "Off") : "…", problem: null }
               : portfolioLine(r, s);
           return (
-            <li key={r} id={rowDomId(r)} className="settings-row panel" data-open={isOpen || undefined}>
-              <button type="button" className="settings-line row" aria-expanded={isOpen} aria-controls={`${rowDomId(r)}-body`} onClick={() => toggle(r)}>
-                {line.problem ? <StatusGlyph status="failed" size="sm" /> : <SourceMark source="set" />}
+            <li key={r} id={rowDomId(r)} className="settings-row" data-open={isOpen || undefined}>
+              <button type="button" className="settings-line" aria-expanded={isOpen} aria-controls={`${rowDomId(r)}-body`} onClick={() => toggle(r)}>
+                {line.problem && <StatusGlyph status="failed" size="sm" />}
                 <span className="settings-name">{PORTFOLIO_LABEL[r]}</span>
                 <span className="sr-only">, </span>
-                <span className="settings-value grow">{line.value}</span>
+                <span className="settings-value">{line.value}</span>
                 <span className="sr-only">, {line.problem ? "can't be used as set" : "shared by every project"}.</span>
                 <Chevron open={isOpen} />
               </button>

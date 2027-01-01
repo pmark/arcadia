@@ -95,7 +95,7 @@ try {
       await page.goto(`${SAMPLE_ORIGIN}/#/projects`);
       await expect(page.locator(".needs-total")).toHaveText("2 things", { timeout: 30_000 });
       await expect(page.locator(".nav-badge").first()).toHaveText("2");
-      const stopped = page.getByRole("link", { name: /“Open the online shop” has stopped at your step “Sign the payment provider's form”\. “Turn on card payments” and 1 more wait on it\. About 5 min\./ });
+      const stopped = page.getByRole("link", { name: /^Sign the payment provider's form .*2 steps wait for it · about 5 min$/ });
       await expect(stopped).toBeVisible();
       expect(await stopped.getAttribute("href")).toMatch(/focus|step/);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

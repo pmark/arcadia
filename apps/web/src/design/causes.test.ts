@@ -3,7 +3,7 @@ import type { DecisionCard } from "../contract/operator.ts";
 import { fixedOption, groupByCause } from "./causes.ts";
 
 const again = [
-  { id: "escalate", label: "Escalate the blocker", consequence: "" },
+  { id: "escalate", label: "Ask Arcadia to fix the blocker", consequence: "" },
   { id: "unblocked", label: "Try again", consequence: "" },
   { id: "skip", label: "Skip it", consequence: "" }
 ];
