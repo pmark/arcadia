@@ -144,8 +144,8 @@ async function visit(size, [name, [query, hash, saved = {}]]) {
   await page.locator("main").waitFor();
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(700);
-  // The samples keep no ideas, so the button a real Arcadia has beside the brief is put there (the operator, 2027-01-01: it ran off the panel).
-  if (name === "focus") await page.evaluate(() => document.querySelector(".focus-header .brief-link").insertAdjacentHTML("beforebegin", '<button type="button" class="btn">Keep an idea</button>'));
+  // The samples keep no ideas, so the button a real Arcadia has beside the brief is put there: it once ran off the panel.
+  if (name === "focus") await page.evaluate(() => document.querySelector(".focus-header .brief-link")?.insertAdjacentHTML("beforebegin", '<button type="button" class="btn">Keep an idea</button>'));
   const check = async (part) => {
     const found = await page.evaluate(look);
     for (const line of found) problems.push(`${size} ${part}: ${line}`);

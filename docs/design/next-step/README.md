@@ -125,3 +125,5 @@ Turn it off in **Settings > Agents' steps**. Then every agent's step waits for a
 ## Answering
 
 **Answer it**, on any list, opens the request by itself at `#/ask/:id` (`views/Ask.tsx`): whose it is, the question, the suggested answer and what it does, one other answer, and **Not now**. **More choices** opens the whole request in the same place, with its pictures, every choice and a note. After an answer its result stays, with **What's next** back to the list it came from. Focus keeps its own address for a request (`#/focus/card/:id`).
+
+A step of the operator's own opens on its parts. Below them are **Ask about this** and **Already done**, then two rows that stay closed until wanted: **Not now, or not me** (later, not doing it, handled elsewhere) and **Notes and history** (the working record).
