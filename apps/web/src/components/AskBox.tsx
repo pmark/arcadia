@@ -105,11 +105,15 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
   const [fullScreen, setZen] = useState(false);
   const contextualZen = !!zenPage;
   const zen = fullScreen || contextualZen;
-  const [lastTarget, setLastTarget] = useState<string | null>(null);
+  const [zenTurn, setZenTurn] = useState<{ slug: string; after: number; about?: About } | null>(null);
+  const [zenReceipt, setZenReceipt] = useState("");
   const zenNow = useRef(zen);
   zenNow.current = zen;
-  const target = slug ?? (zenPage ? lastTarget : null);
-  const turn = target ? pending[target] : undefined;
+  const target = contextualZen ? zenTurn?.slug : slug;
+  const pendingTurn = target ? pending[target] : undefined;
+  const turn = !contextualZen || (pendingTurn && zenTurn && (pendingTurn.sent ?? 0) > zenTurn.after &&
+    (pendingTurn.about ? threadKey(pendingTurn.about) : null) === (zenTurn.about ? threadKey(zenTurn.about) : null))
+    ? pendingTurn : undefined;
   const replyText = turn?.reply ? turn.reply.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join("\n\n") : turn?.text || null;
   const status = useCoordinatorStatus(useOverHttp());
   const canPicture = !!status.live && !!status.pictures;
@@ -232,7 +236,10 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
   const hasSomething = !!text.trim() || ready.length > 0;
 
   const deliver = async (to: string, what: About | undefined, said = text) => {
-    if (zenPage) setLastTarget(to);
+    if (contextualZen) {
+      setZenTurn({ slug: to, after: pending[to]?.sent ?? 0, about: what });
+      setZenReceipt("");
+    }
     const words = said.trim() || "What do you make of this?";
     const keep = said;
     // The words stay on this device until the host has them, even if the page closes now.
@@ -244,7 +251,9 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
     if (!sent && !hostReachable() && ready.length === 0 && queueMessage({ slug: to, words, ...(what ? { about: what } : {}), from: slug ?? "*" })) {
       // No connection: it waits on this device and goes by itself when the host is back (client/outbox.ts).
       kept.done();
-      setAnnounce("No connection. Saved on this device; it sends by itself when the host is back.");
+      const note = "No connection. Saved on this device; it sends by itself when the host is back.";
+      setAnnounce(note);
+      if (contextualZen) setZenReceipt(note);
       return;
     }
     if (!sent) {
@@ -261,6 +270,9 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
       const words = storedOnlyWords(name, titleOf?.(to) ?? (to === slug ? projectTitle : undefined) ?? to);
       setSaved({ words, href: threadHref(to, sent.said, what) });
       setAnnounce(words);
+      if (contextualZen) setZenReceipt(words);
+    } else if (contextualZen) {
+      setZenReceipt(`Sent to ${titleOf?.(to) ?? to}.`);
     }
     if (!slug) setWent(`Sent to ${titleOf?.(to) ?? to}${what?.kind === "step" ? `, about ${what.code}` : ""}.`);
     onSent?.(to);
@@ -658,6 +670,7 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
         }}
         opening={zenPage?.opening}
         routeQuestion={routingQuestion}
+        receipt={contextualZen ? zenReceipt : undefined}
         topicsToRead={zenPage?.topicsToRead}
         to={contextualZen && !slug ? name : projectChoices ? "Name a project, or choose where it goes" : slug ? `${name}${projectTitle ? ` in ${projectTitle}` : ""}` : `${name} (it works out the Project)`}
         reply={replyText}

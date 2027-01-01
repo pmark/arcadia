@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { AskBox } from "../components/AskBox.tsx";
 import { priorityRequests } from "../components/WorkPriority.tsx";
+import { backTarget, goBack, useTrail } from "../client/back.ts";
 import { catchUpProject } from "../client/catchUp.ts";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
+import { hasKeptMessage } from "../client/keptWords.ts";
 import { homeReadsLive } from "../client/network.ts";
 import { go } from "../client/router.ts";
 import { isAskCard } from "../contract/operator.ts";
@@ -20,6 +22,8 @@ function resumeTopic(): ZenTopic | null {
       typeof topic.subject?.slug !== "string" || !about) return null;
     if (!(about.kind === "step" && typeof about.code === "string") &&
       !((about.kind === "card" || about.kind === "task") && typeof about.id === "string")) return null;
+    const draftKey = `zen:talk:${topic.subject.slug}:${threadKey(about)}`;
+    if (!hasKeptMessage(draftKey)) return null;
     // Only a fresh projection supplies a link or authorizes a send about this topic.
     return { key: topic.key, title: topic.title, label: topic.label, subject: topic.subject, href: "" };
   } catch {
@@ -32,7 +36,10 @@ export function ZenTalk() {
   const [later] = useLater(facts);
   const coordinator = useCoordinatorStatus(facts.overHttp);
   const [chosen, setChosen] = useState(resumeTopic);
+  const [selectionNotice, setSelectionNotice] = useState("");
+  const trail = useTrail();
   function choose(topic: ZenTopic | null) {
+    setSelectionNotice("");
     setChosen(topic);
     try {
       if (topic) sessionStorage.setItem(TOPIC_KEY, JSON.stringify(topic));
@@ -65,8 +72,15 @@ export function ZenTalk() {
     topic.key === chosen.key && topic.subject?.slug === subject.slug &&
     topic.subject.revision === subject.revision && threadKey(topic.subject.about) === threadKey(subject.about),
   );
-  const canUseTopics = () => usable && (!facts.overHttp || homeReadsLive());
-  const close = () => go({ name: "board", step: null, home: "zen" });
+  const canUseTopics = () => {
+    if (usable && (!facts.overHttp || homeReadsLive())) return true;
+    setSelectionNotice("Arcadia is checking for current work. Your draft is kept.");
+    return false;
+  };
+  const close = () => {
+    if (trail.length > 1) goBack(backTarget(trail));
+    else go({ name: "board", step: null, home: "zen" });
+  };
 
   return (
     <AskBox
@@ -102,7 +116,7 @@ export function ZenTalk() {
             ) : (
               <>
                 <h1>{topics.length ? "Here’s what needs you" : "Talk with Arcadia"}</h1>
-                {status && <p className="t-small" role="status">{status}</p>}
+                {(status || selectionNotice) && <p className="t-small" role="status">{status || selectionNotice}</p>}
                 {topics.length > 0 && (
                   <ul className="zen-topic-list stack">
                     {topics.map((topic) => (

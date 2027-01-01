@@ -139,6 +139,11 @@ export function hasKeptDraft(key: string): boolean {
   return !!get(PREFIX + key).trim();
 }
 
+/** A conversation can resume a draft or an unconfirmed send without moving either one. */
+export function hasKeptMessage(key: string): boolean {
+  return hasKeptDraft(key) || !!readSending(key)?.words.trim();
+}
+
 export const RECOVERED_WORDS = "This may not have been sent: the page closed while it was sending. Check the conversation before you send it again.";
 
 export interface Kept {

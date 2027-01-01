@@ -36,6 +36,7 @@ export interface ZenComposerProps {
   busy: boolean;
   opening?: ReactNode;
   routeQuestion?: ReactNode;
+  receipt?: string;
   topicsToRead?: string;
 }
 
@@ -43,7 +44,7 @@ type Ear = "off" | "listening" | "hearing";
 
 const SPEAK_KEY = "arcadia:zen-speak";
 
-export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, busy, opening, routeQuestion, topicsToRead }: ZenComposerProps) {
+export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, busy, opening, routeQuestion, receipt, topicsToRead }: ZenComposerProps) {
   const connected = useHostReachable();
   const area = useRef<HTMLTextAreaElement>(null);
   const layer = useRef<HTMLDivElement>(null);
@@ -149,9 +150,11 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
         setHeard(final ? "" : t);
         if (!final) return;
         const said = zenSpoken(t);
-        if (topicsNow.current && /^read topics[.!?]*$/i.test(t.trim()) && speechAvailable()) {
-          pause();
-          void speak(topicsNow.current).then(goOn);
+        if (topicsNow.current && /^read topics[.!?]*$/i.test(t.trim())) {
+          if (speechAvailable()) {
+            pause();
+            void speak(topicsNow.current).then(goOn);
+          } else setLine("This browser can’t read topics aloud.");
         } else if (said.kind === "words")
           edit((page) => {
             const after = appendWords(page, said.text);
@@ -337,6 +340,7 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
           {ear === "off" ? "" : heard || "Listening…"}
         </p>
         {routeQuestion}
+        {receipt && <p className="t-small" role="status">{receipt}</p>}
         {reply && (
           <section className="zen-composer-reply" aria-label="Reply" aria-live="polite">
             <p style={{ margin: 0, whiteSpace: "pre-wrap" }}>{reply}</p>
@@ -398,7 +402,7 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
           </p>
         )}
         <p className="t-small zen-composer-help" style={{ margin: 0 }}>
-          {topicsToRead && <>Say "read topics" to hear the list. </>}
+          {topicsToRead && speechAvailable() && <>Say "read topics" to hear the list. </>}
           Say "send it", "read it back", "scratch that", "new line", "stop" or "close". Cmd or Ctrl + Enter sends.
         </p>
       </div>

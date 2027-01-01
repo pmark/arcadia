@@ -188,7 +188,12 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
   const holding = handoff.side === "stage" && heldView ? heldView : null;
   const asRemote = handoff.side === "remote";
   const diary = place.name === "diary";
+  const zenTalk = place.name === "zen-talk";
   const recapActive = recap.phase === "writing" || recap.phase === "voicing" || recap.phase === "playing";
+  const { phase: recapPhase, stop: stopRecap } = recap;
+  useEffect(() => {
+    if (zenTalk && (recapPhase === "voicing" || recapPhase === "playing")) stopRecap();
+  }, [zenTalk, recapPhase, stopRecap]);
 
   return (
     <>
@@ -258,7 +263,7 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
             )}
           </main>
         </Scope>
-        {place.name !== "remote" && !calm && !diary && (
+        {place.name !== "remote" && !calm && !diary && !zenTalk && (
           // The bottom-right corner: the merge button beside the folded companion, neither over the other.
           // One landmark, so VoiceOver's rotor reaches both from anywhere.
           // While a question waits on the page, app.css reserves this corner row (.corner::before).
@@ -268,7 +273,7 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
           </aside>
         )}
         {/* "Catch me up" on every place, Zen's calm home too: the recap, read aloud where the operator is. */}
-        {place.name !== "remote" && !one && (!diary || recapActive) && <CatchUpFab recap={recap} />}
+        {place.name !== "remote" && !one && !zenTalk && (!diary || recapActive) && <CatchUpFab recap={recap} />}
         {(labs || paired) && <CaptionDock />}
         {(labs || paired) && !asRemote && <StageSync portfolio={portfolio.data ?? null} />}
         {asRemote && !diary && <FollowStage />}
