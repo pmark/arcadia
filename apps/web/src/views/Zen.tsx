@@ -11,6 +11,7 @@ import { useSitesWaiting } from "../client/siteWaiting.ts";
 import type { SiteWaiting } from "../contract/projectSite.ts";
 import { SiteCard } from "./ProjectSite.tsx";
 import { askForPlan } from "../client/zenPlan.ts";
+import { AgentsNow } from "../components/AgentsNow.tsx";
 import { Mark } from "../components/Mark.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
@@ -291,6 +292,7 @@ function ZenHome({
           }}>{zenWords(item.title, projects) ?? "Review this step"}</a></li>)}</ul>
         </details>}
       </div>
+      <AgentsNow projects={projects} panel />
       {siteSlugs.map((slug) => (
         <SiteCard key={slug} slug={slug} name={zenProjectName(projects.find((project) => project.slug === slug), projects)}
           onPublish={() => setPressed((was) => (was.includes(slug) ? was : [...was, slug]))} />

@@ -18,8 +18,8 @@ export interface SessionReads {
 }
 
 const STUCK_MS = 5 * 60_000;
-/** Open pages ask every few seconds; one reading serves them all for this long. */
-const FRESH_MS = 15_000;
+/** Open pages ask every few seconds; one reading serves them all for this long. Zen shows the day live (client/sessionsNow.ts), and reading it again took 67 ms on the operator's Mac. */
+const FRESH_MS = { 24: 4_000, 168: 15_000 };
 /** An unchanged view still moves its period on this often. */
 const SAME_MS = 10 * 60_000;
 
@@ -41,7 +41,7 @@ export function createSessionReads({ stateDir, env, log, reviewing = () => [], s
       return turn;
     });
     // While tokens are still being counted each read goes on with it.
-    return () => (kept && !kept.view.counting && Date.now() - kept.at < FRESH_MS ? Promise.resolve(kept.view) : next());
+    return () => (kept && !kept.view.counting && Date.now() - kept.at < FRESH_MS[hours] ? Promise.resolve(kept.view) : next());
   };
   const readers = { 24: reader(24), 168: reader(168) };
   return { read: (hours) => readers[hours](), stop: line.stop };

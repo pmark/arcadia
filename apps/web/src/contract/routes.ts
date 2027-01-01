@@ -536,6 +536,15 @@ export const ROUTES = {
       return s.allSessions(hours === "24" ? 24 : 168);
     }
   },
+  sessionsNow: {
+    method: "GET",
+    path: "/sessions/now",
+    call: (s) => {
+      // Not found, as an older host says: the page leaves it out, rather than say a look failed.
+      if (!s.sessionsNow) throw new OperatorError("not_found", "This host doesn't read every session. Update Arcadia to see them.");
+      return s.sessionsNow();
+    }
+  },
   directSessions: {
     method: "GET",
     path: "/sessions",
