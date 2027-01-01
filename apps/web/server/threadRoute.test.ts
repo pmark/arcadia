@@ -309,8 +309,8 @@ describe("8. follow-ups use the latest exchange", () => {
           yield { kind: "done", text: "I started Ellis on a Back button." };
         } else {
           const taskId = input.about!.join(" ").match(/task (task_[0-9a-f]+)/)![1];
-          expect(input.actions!.map((a) => a.name)).toEqual(["tell_worker"]);
-          const tell = input.actions![0];
+          expect(input.actions!.map((a) => a.name)).toEqual(expect.arrayContaining(["tell_worker", "start_task", "stop_task", "raise_card"]));
+          const tell = input.actions!.find((a) => a.name === "tell_worker")!;
           expect(await tell.run({ taskId: "older-task", message: "Make the older task bigger.", quote: "make it bigger" })).toMatch(/^Not done/);
           told.push(await tell.run({ taskId, message: "Make the Back button bigger.", quote: "make it bigger" }));
           yield { kind: "done", text: "I passed that to Ellis." };
@@ -331,6 +331,35 @@ describe("8. follow-ups use the latest exchange", () => {
     expect(inputs[1].about!.join(" ")).toMatch(/tell_worker/);
     expect(told[0]).not.toMatch(/refus|can't|cannot/i);
     expect(all.at(-1)).toMatchObject({ from: { kind: "persona" }, about: { kind: "task", id: started.id } });
+  });
+
+  it("a follow-up with no running worker ('yes, do that' to Rowan's question) keeps every verb, so Rowan can really start the work", async () => {
+    const pulls: PullRequests = { read: async () => ({ state: "open", merged: false, draft: false, mergeableState: "clean", headSha: "a", title: "x" }), markReady: async () => {}, merge: async () => {} };
+    const reviews: ReviewGate = { status: () => ({ state: "none" }) as never, start: () => ({ state: "running", startedAt: "t0" }), republish: async () => true };
+    let append: (m: ConversationMessage) => void = () => {};
+    const source = createFixtureSource({ exposeLog: (fn) => (append = fn) });
+    const log = { append: (m: ConversationMessage) => append(m) };
+    const actions = createCoordinatorActions({ source, log, pulls, reviews, allowedRepos: async () => [], logFile: join(mkdtempSync(join(tmpdir(), "acts-")), "a.jsonl"), settleMs: 0 });
+    append(msg("q", new Date().toISOString(), { kind: "persona", persona: "rowan" }, "Should I start Ellis on a Back button?", { kind: "topic", id: "general" }));
+    const inputs: CoordinatorTurnInput[] = [];
+    const rowan: CoordinatorRuntime = {
+      async *turn(input) {
+        inputs.push(input);
+        yield { kind: "session", id: "s1" };
+        const start = input.actions?.find((a) => a.name === "start_task");
+        expect(start).toBeDefined();
+        await start!.run({ title: BACK_TITLE, acceptance: "A Back button on every view", persona: "ellis", quote: "yes, do that" });
+        yield { kind: "done", text: "I started Ellis on a Back button." };
+      }
+    };
+    const coordinator = createCoordinatorChat({ source, log, runtime: rowan, actions, router: createThreadRouter({ source }) });
+    await stream(coordinator, { text: "yes, do that" });
+    expect(inputs).toHaveLength(1);
+    const names = inputs[0].actions!.map((a) => a.name);
+    expect(names).toEqual(expect.arrayContaining(["start_task", "stop_task", "raise_card", "tell_worker"]));
+    const all = await source.conversation(SLUG);
+    expect(all.filter((m) => m.from.kind === "operator").at(-1)!.route).toMatchObject({ by: "follow-up" });
+    expect((await source.project(SLUG)).tasks.some((t) => t.title === BACK_TITLE)).toBe(true);
   });
 });
 

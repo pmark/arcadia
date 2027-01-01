@@ -682,7 +682,8 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           context: [...context, ...extras],
           resume,
           signal: abort.signal,
-          actions: contextual ? actions?.filter((action) => routed.relay && action.name === "tell_worker") : actions,
+          // A follow-up keeps every verb ("yes, do that" may start work or save a preference); tell_worker stays on the routed task (followUpTaskId).
+          actions,
           skin,
           snapshot,
           memory: memory.lines.length ? memory.lines : undefined,
@@ -834,7 +835,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
 export function relayLines(relay: { taskId: string; title: string }): string[] {
   return [
     `This message follows up on the latest exchange about “${relay.title}” (task ${relay.taskId}).`,
-    "If the operator asks for a change to this work, pass the words to this running worker with tell_worker, then say in one line what happened. If they ask a question, answer it yourself."
+    "If the operator asks for a change to this work, pass the words to this running worker with tell_worker, then say in one line what happened. If they ask a question, answer it yourself. Anything else they ask for takes your other verbs as usual."
   ];
 }
 
