@@ -37,6 +37,7 @@ import { ScheduledPage } from "./views/Scheduled.tsx";
 import { ActivityPage } from "./views/Activity.tsx";
 import { SessionsPage } from "./views/Sessions.tsx";
 import { BriefView } from "./views/Brief.tsx";
+import { UseDiary } from "./views/UseDiary.tsx";
 import { PortfolioSettingsView } from "./views/PortfolioSettings.tsx";
 import { Vision } from "./views/Vision.tsx";
 import { MergeDock } from "./components/MergeDock.tsx";
@@ -185,6 +186,8 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
   const heldView = useHeld();
   const holding = handoff.side === "stage" && heldView ? heldView : null;
   const asRemote = handoff.side === "remote";
+  const diary = place.name === "diary";
+  const recapActive = recap.phase === "writing" || recap.phase === "voicing" || recap.phase === "playing";
 
   return (
     <>
@@ -198,11 +201,13 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
           <main key={place.name === "project" ? place.slug : place.name === "lab" && place.experiment ? `lab/${place.experiment}` : place.name}data-labs={labs ? "" : undefined}>
             <OfflineBar />
             {place.name === "board" && !place.step && !place.focus && !holding && <ResumeStep />}
-            {asRemote && place.name !== "remote" && place.name !== "pair" && <ShowOnBigScreenBar />}
-            {holding ? (
+            {asRemote && !diary && place.name !== "remote" && place.name !== "pair" && <ShowOnBigScreenBar />}
+            {diary ? (
+              <UseDiary />
+            ) : holding ? (
               <Held label={holding.label} />
             ) : one ? (
-              world ? <World recap={<CatchUpFab recap={recap} />} recapOn={recap.phase === "writing" || recap.phase === "voicing" || recap.phase === "playing"} /> : <One recap={<CatchUpFab recap={recap} />} />
+              world ? <World recap={<CatchUpFab recap={recap} />} recapOn={recapActive} /> : <One recap={<CatchUpFab recap={recap} />} />
             ) : calm ? (
               <>
                 <PassingIdea project={portfolio.data?.projects.find(({ slug }) => slug === catchUpProject(null, portfolio.data?.projects ?? []))} />
@@ -249,7 +254,7 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
             )}
           </main>
         </Scope>
-        {place.name !== "remote" && !calm && (
+        {place.name !== "remote" && !calm && !diary && (
           // The bottom-right corner: the merge button beside the folded companion, neither over the other.
           // One landmark, so VoiceOver's rotor reaches both from anywhere.
           // While a question waits on the page, app.css reserves this corner row (.corner::before).
@@ -259,10 +264,10 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
           </aside>
         )}
         {/* "Catch me up" on every place, Zen's calm home too: the recap, read aloud where the operator is. */}
-        {place.name !== "remote" && !one && <CatchUpFab recap={recap} />}
+        {place.name !== "remote" && !one && (!diary || recapActive) && <CatchUpFab recap={recap} />}
         {(labs || paired) && <CaptionDock />}
         {(labs || paired) && !asRemote && <StageSync portfolio={portfolio.data ?? null} />}
-        {asRemote && <FollowStage />}
+        {asRemote && !diary && <FollowStage />}
       </Scope>
     </>
   );
@@ -386,6 +391,7 @@ function ChromeTools({ labs, one = false, onOffDuty }: { labs: boolean; one?: bo
       {labs && <ActivityTicker quiet={phone} />}
       {phone ? <UpdateStatus update={update} /> : <UpdateButton update={update} />}
       {!phone && <Weather />}
+      {!phone && <a className="btn btn-quiet" href={href({ name: "diary" })}>Operator diary</a>}
       {!phone && <a className="btn btn-quiet" href={href({ name: "health" })}>Health &amp; Status</a>}
       {!phone && labOn && (
         <a className="btn btn-quiet" href={href({ name: "lab" })} aria-label="Lab" title="Lab: quick experiments">
@@ -503,6 +509,7 @@ function MoreMenu({ labs, update, places = false, pairPhone = false, onOffDuty }
       </button>
       {open && (
         <div ref={panel} id={id} className="more-panel panel stack" role="group" aria-label="More">
+          <a className="btn btn-quiet menu-item" href={href({ name: "diary" })} onClick={() => close(false)}>Operator diary</a>
           <UpdateButton update={update} menu />
           {onOffDuty && <button type="button" className="btn btn-quiet menu-item" onClick={onOffDuty}>Off duty</button>}
           {pairPhone && <PairChip phone={false} unpairedOnly />}
@@ -763,15 +770,15 @@ function StageSync({ portfolio }: { portfolio: PortfolioT | null }) {
   }, [hash]);
 
   useEffect(() => {
-    if (!live || place.name === "remote") return;
+    if (!live || place.name === "remote" || place.name === "diary") return;
     // While it holds, the phone has the view: say which, so "Show on big screen" from the remote brings it back.
     if (held) sessionRef.current?.publishFocus(held, false, true);
     else sessionRef.current?.publishFocus({ hash, cardId: focusCard, label }, false);
   }, [live, hash, focusCard, label, place.name, held]);
 
-  const isRemote = place.name === "remote";
+  const keepsItsPlace = place.name === "remote" || place.name === "diary";
   useEffect(() => {
-    if (!live || isRemote) return;
+    if (!live || keepsItsPlace) return;
     return sessionRef.current?.onEvent((ev) => {
       if (ev.kind !== "focus" || !ev.follow || ev.role !== "remote") return;
       // A paired big screen follows only its own phones (two-screen §3.1 rule 4); an unpaired one, any remote (the voice preview).
@@ -787,7 +794,7 @@ function StageSync({ portfolio }: { portfolio: PortfolioT | null }) {
       if (ev.focus.cardId) voiceRef.current?.setFocusCardId(ev.focus.cardId);
       if (window.location.hash !== ev.focus.hash) window.location.hash = ev.focus.hash.slice(1);
     });
-  }, [live, isRemote]);
+  }, [live, keepsItsPlace]);
   return null;
 }
 
@@ -844,7 +851,8 @@ function Held({ label }: { label: string }) {
 function BringToPhoneButton({ phone }: { phone: boolean }) {
   const handoff = useHandoff();
   const voice = useVoice();
-  if (handoff.side !== "stage" || handoff.viewOn !== "stage") return null;
+  const place = usePlace();
+  if (place.name === "diary" || handoff.side !== "stage" || handoff.viewOn !== "stage") return null;
   const name = `Bring to ${handoff.other?.name ?? "phone"}`;
   return (
     <button type="button" className="btn btn-quiet" aria-label={name} title={name} onClick={() => {

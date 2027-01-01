@@ -1,0 +1,43 @@
+.use-diary {
+  max-inline-size: 64ch;
+  margin-inline: auto;
+  padding-block-end: var(--space-inset-card);
+  overflow-wrap: anywhere;
+}
+
+.use-diary-fields,
+.use-diary-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-related);
+}
+
+.use-diary-toolbar {
+  align-items: center;
+  justify-content: space-between;
+}
+
+.use-diary-fields > label {
+  flex: 1 1 18ch;
+  min-inline-size: 0;
+}
+
+.use-diary label > .select {
+  display: block;
+  inline-size: 100%;
+  margin-block-start: var(--space-gap-tight);
+}
+
+.use-diary-visits {
+  list-style: none;
+  padding: 0;
+}
+
+.use-diary-visits > li {
+  border-block-start: 1px solid var(--color-line-subtle);
+  padding-block-start: var(--space-gap-related);
+}
+
+.use-diary-feedback {
+  white-space: pre-wrap;
+}

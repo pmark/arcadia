@@ -15,6 +15,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useBump, useOverHttp, useRead } from "../client/data.tsx";
 import { catchUpProject } from "../client/catchUp.ts";
+import { href } from "../client/router.ts";
 import { withKnownSizes } from "../client/knownSizes.ts";
 import { PassingIdea } from "../components/PassingIdea.tsx";
 import { useHandled } from "../components/HandledByItself.tsx";
@@ -510,7 +511,7 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
           <div className="world-three">
             {!flat && !lost && asks.length > 0 && <button type="button" className="btn btn-large" onClick={isReady}>I'm ready</button>}
             {!lost && projects.length > 0 && <button type="button" className="btn btn-large" aria-haspopup="dialog" onClick={() => setElsewhere("write")}>Say anything</button>}
-            {!lost && other}
+            {lost ? <a className="btn" href={href({ name: "diary" })}>Operator diary</a> : other}
           </div>
         </div>
       )}
@@ -521,6 +522,7 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
       {roster && world && <BotList world={world} projects={projects} maybeMore={sessionRead.state === "error" || !!sessionRead.data?.gaps.length} onGo={(to) => goTo(to.slug, to.part, { play: !isBot(to.part), among: isBot(to.part) })} onClose={() => setRoster(false)} />}
       {elsewhere && (
         <SomethingElse decision={decision} projects={projects} writing={elsewhere === "write"} onWrite={() => setElsewhere("write")} onSay={answer} onLater={() => decision && putOff(decision.key)} onOpen={() => decision && open(decision.key)} onClose={() => setElsewhere(false)}>
+          <a className="btn" href={href({ name: "diary" })}>Operator diary</a>
           {!undrawn && (
             <button type="button" className="btn" onClick={() => {
                 write(LIST_KEY, chose ? "0" : "1");

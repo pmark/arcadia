@@ -36,6 +36,7 @@ export function placeLabel(place: Place, portfolio: Portfolio | null): string {
   if (place.name === "activity") return "Activity";
   if (place.name === "sessions") return "Sessions";
   if (place.name === "vision") return place.project ? `${place.project} Vision` : "Portfolio Vision";
+  if (place.name === "diary") return "Operator diary";
   if (place.name === "brief") return "the morning brief";
   if (place.name === "settings") return "the shared settings";
   if (place.name === "board") return "the Focus Board";
@@ -110,6 +111,7 @@ export function useHandoff(): Handoff {
   const viewOn: "stage" | "phone" = side === "stage" ? (heldNow ? "phone" : "stage") : onPhone ? "phone" : "stage";
 
   const move = (to: HandoffTo): string => {
+    if (place.name === "diary") return "This diary is saved in this browser. Use Export all visits to share it.";
     if (!side || !other) return "Pair a phone and a big screen first: press Pair a phone on the big screen.";
     if (!session?.live) return "The shared session is off on this host, so the view can't move.";
     const target = to === "here" ? (side === "stage" ? "stage" : "phone") : to === "other" ? (viewOn === "stage" ? "phone" : "stage") : to;

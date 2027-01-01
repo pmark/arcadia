@@ -50,7 +50,7 @@ export const isThreadSheet = (sheet: Sheet | undefined): sheet is ThreadSheet =>
 export type BoardFocus = { kind: "step" | "card"; id: string };
 /** The Sessions screen's three views. */
 export type SessionsTab = "overview" | "list" | "map";
-export type Place = VisionPlace | { name: "board"; step: string | null; focus?: BoardFocus | null; home?: "zen" | "full" | "start" } | { name: "portfolio" } | { name: "display" } | { name: "new" } | { name: "remote" } | { name: "pair"; code: string | null } | { name: "learned" } | { name: "plugins" } | { name: "lab"; experiment?: string | null } | { name: "health" } | { name: "velocity" } | { name: "releases" } | { name: "scheduled" } | { name: "voice-menu" } | { name: "activity" } | { name: "sessions"; tab: SessionsTab } | { name: "brief" } | { name: "settings"; row: string | null; field: string | null } | { name: "project"; slug: string; tab: Tab; sheet: Sheet; row?: string | null; field?: string | null; experiment?: string | null };
+export type Place = VisionPlace | { name: "board"; step: string | null; focus?: BoardFocus | null; home?: "zen" | "full" | "start" } | { name: "portfolio" } | { name: "display" } | { name: "new" } | { name: "remote" } | { name: "pair"; code: string | null } | { name: "learned" } | { name: "plugins" } | { name: "lab"; experiment?: string | null } | { name: "health" } | { name: "velocity" } | { name: "releases" } | { name: "scheduled" } | { name: "voice-menu" } | { name: "activity" } | { name: "sessions"; tab: SessionsTab } | { name: "brief" } | { name: "diary" } | { name: "settings"; row: string | null; field: string | null } | { name: "project"; slug: string; tab: Tab; sheet: Sheet; row?: string | null; field?: string | null; experiment?: string | null };
 
 export function parse(hash: string): Place {
   let parts: string[];
@@ -84,6 +84,7 @@ export function parse(hash: string): Place {
     if (kind === "synthesis" && id && project === undefined) return { ...scope, suggestion: id };
     return scope;
   }
+  if (parts[0] === "diary" && parts.length === 1) return { name: "diary" };
   if (parts[0] === "brief" && parts.length === 1) return { name: "brief" };
   // Like a project's Settings, the row and field stay as written: the view says plainly when it has no such row.
   if (parts[0] === "settings") return { name: "settings", row: parts[1] ?? null, field: (parts[1] && parts[2]) || null };
@@ -141,6 +142,7 @@ export function href(place: Place): string {
     if (place.landmark) return `${base}/milestone/${encodeURIComponent(place.landmark)}${place.intention ? `/${encodeURIComponent(place.intention)}` : ""}`;
     return place.suggestion ? `${base}/synthesis/${encodeURIComponent(place.suggestion)}` : base;
   }
+  if (place.name === "diary") return "#/diary";
   if (place.name === "brief") return "#/brief";
   if (place.name === "settings") return `#/settings${place.row ? `/${encodeURIComponent(place.row)}${place.field ? `/${encodeURIComponent(place.field)}` : ""}` : ""}`;
   const base = `#/p/${encodeURIComponent(place.slug)}`;

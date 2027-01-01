@@ -33,6 +33,12 @@ up when you need it.
   went, and which sessions took over from which. The List finds, sorts and
   groups sessions; the Map draws them by the work they share. There is nothing
   to manage there. See [every agent session](docs/loop.md#every-agent-session).
+- **Keeping a diary of your Operator visits.** From the rover home, open
+  **Something else → Operator diary**. Elsewhere, look in **More** or the
+  desktop header. Write what you came to do in your own words. Add an outcome
+  and feedback when you have them. You can edit and search past visits and
+  filter by reason. Each browser keeps its own diary. Use **Export all visits**
+  to save a copy or share it.
 - **Answering a Decision in the Operator app.** In Focus or the project room,
   check what will happen, where, who can see it, and the exact request.
   **Allow once** covers the current request. **Allow for this run** covers
