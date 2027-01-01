@@ -2,7 +2,7 @@ import "./dom.ts";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { SourceProvider } from "../client/data.tsx";
+import { SourceProvider, useBump } from "../client/data.tsx";
 import { createHttpSource } from "../client/http.ts";
 import { hostReachable, trackNetwork } from "../client/network.ts";
 import { href, parse } from "../client/router.ts";
@@ -16,14 +16,16 @@ import { Zen } from "../views/Zen.tsx";
 afterEach(() => { vi.useRealTimers(); });
 
 const settle = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+let bump = () => {};
+function Bump() { bump = useBump(); return null; }
 async function draw(source: OperatorSource, view: React.ReactNode) {
   vi.useFakeTimers();
   const div = document.createElement("div");
   document.body.append(div);
   const root = createRoot(div);
-  await act(async () => { root.render(<SourceProvider source={source}>{view}</SourceProvider>); });
+  await act(async () => { root.render(<SourceProvider source={source}><Bump />{view}</SourceProvider>); });
   await settle(10);
-  return { div, done: () => { act(() => root.unmount()); div.remove(); } };
+  return { div, bump: () => bump(), done: () => { act(() => root.unmount()); div.remove(); } };
 }
 const glance = (id: string, title: string, over: Partial<SessionGlance> = {}): SessionGlance => ({ id, title, kind: "worker", state: "working", project: "ppn", at: new Date(Date.now() - 300_000).toISOString(), ...over });
 const answering = (answer: () => Promise<SessionsNow>): OperatorSource => ({ ...createFixtureSource(), sessionsNow: answer });
@@ -32,7 +34,7 @@ it("is on Zen's home, and each row leads to that session", async () => {
   const { div, done } = await draw(createFixtureSource(), <Zen />);
   try {
     await settle(50);
-    const part = div.querySelector('section[aria-labelledby="agents-now"]')!;
+    const part = div.querySelector('.agents-now')!;
     expect(part.querySelector("h2")!.textContent).toBe("1 agent is working now");
     expect([...part.querySelectorAll(".agents-row")].map((a) => a.getAttribute("href"))).toContain(`#/sessions/list/${encodeURIComponent("worker:a3")}`);
     expect(part.querySelectorAll("button")).toHaveLength(0);
@@ -102,11 +104,21 @@ it("finds a linked session far down a busy day, a review that has since ended, a
   } finally { far.done(); }
   const review = await draw(busy, <SessionsPage tab="list" open="review:demo/ppn#41@abc" />);
   try { expect(opened(review.div)!.textContent).toContain("Let clients pick a time"); } finally { review.done(); }
+  let late = { ...view };
+  const coming = await draw({ ...source, allSessions: async () => late }, <SessionsPage tab="list" open="worker:new" />);
+  try {
+    expect(opened(coming.div)).toBeNull();
+    late = { ...view, sessions: [{ ...view.sessions[0], id: "worker:new", title: "Just begun" }, ...view.sessions] };
+    await act(async () => { coming.bump(); });
+    await settle(10);
+    expect(opened(coming.div)!.textContent).toContain("Just begun");
+    expect(coming.div.textContent).not.toContain("isn't in this time");
+  } finally { coming.done(); }
   const gone = await draw(busy, <SessionsPage tab="list" open="worker:gone" />);
   try { expect(gone.div.textContent).toContain("isn't in this time"); } finally { gone.done(); }
 });
 
-it("asks a host without this no more, and a failed look says nothing about the home's own reads", async () => {
+it("asks a host without this only now and then, and a failed look says nothing about the home's own reads", async () => {
   const fetcher = vi.fn(async () => new Response(JSON.stringify({ error: "not_found", message: "No such route" }), { status: 404 }));
   const target = { fetch: fetcher as typeof fetch };
   trackNetwork(target);
@@ -116,6 +128,8 @@ it("asks a host without this no more, and a failed look says nothing about the h
     await settle(20_000);
     expect(old.div.textContent).toBe("");
     expect(fetcher).toHaveBeenCalledTimes(1);
+    await settle(45_000);
+    expect(fetcher).toHaveBeenCalledTimes(2);
     fetcher.mockRejectedValue(new TypeError("gone"));
     await expect(target.fetch("/api/v1/sessions/now")).rejects.toThrow("gone");
     expect(hostReachable()).toBe(true);

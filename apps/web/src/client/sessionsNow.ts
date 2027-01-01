@@ -5,10 +5,11 @@ import { useSource } from "./data.tsx";
 
 /** With the host's own few seconds (server/sessionReads.ts), a change shows within about ten. */
 const EVERY_MS = 5_000;
+const OFF_MS = 60_000;
 
 export interface SessionsNowRead {
   data: SessionsNow | null;
-  /** reading: nothing came back yet. late: the last look failed, so `data` may be old. off: this host has no such reading, and is asked no more. */
+  /** reading: nothing came back yet. late: the last look failed, so `data` may be old. off: this host has no such reading, and is asked only once a minute, in case it was restarting. */
   state: "reading" | "ready" | "late" | "off";
   now: number;
 }
@@ -19,14 +20,15 @@ export function useSessionsNow(): SessionsNowRead {
   useEffect(() => {
     let gone = false;
     let asking = false;
-    let off = false;
+    let offUntil = 0;
     const look = () => {
-      if (asking || gone || off || !source.sessionsNow || document.visibilityState !== "visible") return;
+      if (asking || gone || Date.now() < offUntil || !source.sessionsNow || document.visibilityState !== "visible") return;
       asking = true;
       source.sessionsNow().then(
         (data) => { if (!gone) setRead({ data, state: "ready", now: Date.now() }); },
         (error: unknown) => {
-          off = (error as { code?: string } | null)?.code === "not_found";
+          const off = (error as { code?: string } | null)?.code === "not_found";
+          if (off) offUntil = Date.now() + OFF_MS;
           if (!gone) setRead((was) => ({ data: was.data, state: off ? "off" : "late", now: Date.now() }));
         }
       ).finally(() => { asking = false; });

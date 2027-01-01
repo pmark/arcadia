@@ -273,24 +273,34 @@ function List({ start, arrived, ...ctx }: Ctx & { /** The session a link asked f
   const [group, setGroup] = useState<SessionGroup>("");
   const [sort, setSort] = useState<{ by: SessionSort; down: boolean }>({ by: "active", down: true });
   // A review gets another id once it ends, so a link to one under way finds that pull request's latest.
-  const [asked] = useState(() => {
+  const find = () => {
     if (!start) return null;
     const pr = /^review:(.+#\d+)@/.exec(start)?.[1];
     const newest = sortRows(view.sessions, "active", true, { from: viewFrom(view), now, titleOf });
     const at = newest.findIndex((s) => s.id === start);
     const found = at >= 0 || !pr ? at : newest.findIndex((s) => s.kind === "review" && s.pr === pr);
     return { id: newest[found]?.id ?? null, at: found };
-  });
+  };
+  const [asked, setAsked] = useState(find);
   const [limit, setLimit] = useState(Math.max(LIST_FIRST, (asked?.at ?? 0) + 1));
   const [open, setOpen] = useState<string | null>(asked?.id ?? null);
   const table = useRef<HTMLTableElement>(null);
+  // What the page had at first may be a little old: a session that comes with a later read still opens.
   useEffect(() => {
-    if (!start || arrived.current === start) return;
+    if (!asked || asked.id) return;
+    const later = find();
+    if (!later?.id) return;
+    setAsked(later);
+    setLimit((was) => Math.max(was, later.at + 1));
+    setOpen((was) => was ?? later.id);
+  }, [view]);
+  useEffect(() => {
+    if (!start || !asked?.id || arrived.current === start) return;
     arrived.current = start;
     const at = table.current?.querySelector<HTMLElement>('.sessions-open[aria-expanded="true"]');
     at?.scrollIntoView({ block: "center" });
     at?.focus({ preventScroll: true });
-  }, [start, arrived]);
+  }, [start, arrived, asked]);
   const query = useDeferredValue(words);
   const from = viewFrom(view);
   const rows = sortRows(view.sessions.filter((s) => (!kind || s.kind === kind) && matches(s, query)), sort.by, sort.down, { from, now, titleOf });
@@ -385,7 +395,7 @@ function Details({ row, ctx, from }: { row: SessionRow; ctx: Ctx; from: number }
   const facts = [
     `${whoWords(row, nameOf)} in ${titleOf(row.project)}`,
     stateWords(row),
-    row.state === "working" ? `started ${spanWords(row.startedAt, now)} ago` : ran ? `ran ${ran}` : `last active ${spanWords(row.endedAt, now)} ago`
+    row.state === "working" && !isTimed(row) ? `open for ${spanWords(row.startedAt, now)}` : row.state === "working" ? `started ${spanWords(row.startedAt, now)} ago` : ran ? `ran ${ran}` : `last active ${spanWords(row.endedAt, now)} ago`
   ];
   return (
     <div className="stack t-small sessions-facts">

@@ -23,3 +23,11 @@ it("keeps the answer small and the whole count true", () => {
   const now = sessionsNow({ sessions: [...many("working", 30), ...many("done", 30)] });
   expect([now.working, now.now.length, now.recent.length]).toEqual([30, 20, 5]);
 });
+
+it("puts a conversation being answered first, however long ago it began", () => {
+  const now = sessionsNow({ sessions: [
+    row("w1", "working", "2026-12-31T10:00:00Z", null),
+    { ...row("c1", "working", "2026-12-20T10:00:00Z", null), kind: "conversation" }
+  ] });
+  expect(now.now.map(({ id }) => id)).toEqual(["c1", "w1"]);
+});

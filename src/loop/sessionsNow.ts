@@ -14,7 +14,7 @@ export interface SessionGlance extends Pick<SessionRow, "id" | "kind" | "state" 
 export interface SessionsNow {
   /** Sessions at work, in all. */
   working: number;
-  /** Those at work, the newest first; at most MOST_WORKING. */
+  /** Those at work: a conversation being answered first, then the newest; at most MOST_WORKING. */
   now: SessionGlance[];
   /** The last to stop, one for each piece of work; none for work an agent is on again. */
   recent: SessionGlance[];
@@ -26,7 +26,9 @@ const MOST_RECENT = 5;
 export function sessionsNow(view: Pick<SessionsView, "sessions">): SessionsNow {
   const glance = ({ id, kind, state, project, title, startedAt, endedAt }: SessionRow): SessionGlance => ({ id, kind, state, project, title, at: endedAt ?? startedAt });
   const newest = (a: SessionGlance, b: SessionGlance) => b.at.localeCompare(a.at);
-  const working = view.sessions.filter((row) => row.state === "working").map((row) => ({ ...glance(row), at: row.startedAt })).sort(newest);
+  const working = view.sessions.filter((row) => row.state === "working").map((row) => ({ ...glance(row), at: row.startedAt }))
+    // A conversation began days ago, which says nothing about now.
+    .sort((a, b) => Number(b.kind === "conversation") - Number(a.kind === "conversation") || newest(a, b));
   const work = (row: SessionGlance) => `${row.project}\n${row.title}`;
   const seen = new Set(working.map(work));
   const recent: SessionGlance[] = [];

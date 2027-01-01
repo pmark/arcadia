@@ -61,16 +61,18 @@ function Row({ row, projects, now }: { row: SessionGlance; projects: readonly Pr
 /** `only`: the rover world already lists who is at work, so there it shows only what stopped last. */
 export function AgentsNow({ projects, only, panel = false }: { projects: readonly ProjectSummary[]; only?: "recent"; panel?: boolean }) {
   const { data, state, now } = useSessionsNow();
+  // One fixed id for each place it stands in: both can be on the page at once.
+  const heading = only ? "agents-recent" : "agents-now";
   if (state === "off") return null;
   const atWork = only ? [] : data?.now.slice(0, AT_WORK) ?? [];
   const more = only || !data ? 0 : data.working - atWork.length;
   const recent = data?.recent.slice(0, RECENT) ?? [];
   const list = (rows: SessionGlance[], label: string) => <ul className="agents-rows" aria-label={label}>{rows.map((row) => <Row key={row.id} row={row} projects={projects} now={now} />)}</ul>;
   return (
-    <section className={`stack agents-now${panel ? " panel zen-panel" : ""}`} aria-labelledby="agents-now">
+    <section className={`stack agents-now${panel ? " panel zen-panel" : ""}`} aria-labelledby={heading}>
       <div className="spread agents-head">
-        {only ? <h3 id="agents-now" className="t-heading">Recent</h3>
-          : <h2 id="agents-now" className="t-heading">{data ? agentsLine(data.working, state === "late") : state === "late" ? "Agents" : "Looking for agents"}</h2>}
+        {only ? <h3 id={heading} className="t-heading">Recent</h3>
+          : <h2 id={heading} className="t-heading">{data ? agentsLine(data.working, state === "late") : state === "late" ? "Agents" : "Looking for agents"}</h2>}
         <a className="btn btn-quiet" href={href({ name: "sessions", tab: "overview" })}>All sessions</a>
       </div>
       {state === "late" && <p className="t-small" role="status">{data ? "Arcadia couldn't check just now. This is from its last look." : "Arcadia can't check on them right now."}</p>}
