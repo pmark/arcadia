@@ -17,6 +17,7 @@ import type { ReleaseWatch } from "./releases.js";
 import type { CustomerPage } from "./customerPages.js";
 import type { CountingChoice, UsageSource } from "./productUsage.js";
 import type { Situation } from "./recovery.js";
+import type { DispatchStamp } from "./startupTelemetry.js";
 
 export const LOOP_SCHEMA = "arcadia-loop-v1" as const;
 
@@ -98,6 +99,8 @@ export interface LoopPlan {
   operatorWords?: { text: string; at: string } | null;
   /** What the operator asked for that this plan doesn't deliver, in the planner's words (notBuilt.ts). Shown before Start. */
   leavesOut?: string[];
+  /** The `leavesOut` lines the operator had in front of them when they last pressed Start. Absent until they do. */
+  acceptedGaps?: string[];
 }
 
 export interface TaskAttempt {
@@ -901,6 +904,8 @@ export interface WorkerStartRequest {
    * so a retry continues the work instead of redoing it.
    */
   prior?: { attemptId: string; workerId: string | null; links: string[] } | null;
+  /** The dispatcher's startup stamp (startupTelemetry.ts), kept in the run's meta.json; absent from older callers. */
+  startup?: DispatchStamp;
 }
 
 /**

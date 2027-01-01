@@ -17,7 +17,7 @@ import { addedOpenGaps, cardGaps, draftHold, partialHints, PARTIAL_WORDS, prHint
 import { githubPrFiles } from "../src/loop/github.js";
 import { buildPersonaBrief } from "../src/loop/personas.js";
 import { operatorMergeReason, prGapHolds } from "../src/loop/prFlow.js";
-import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
+import type { LoopPlan, WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
 // @ts-expect-error plain-node script without type declarations
 import { PARTIAL_WORDS as SCRIPT_WORDS, sentences as scriptSentences } from "../scripts/check-not-built.mjs";
 
@@ -171,7 +171,6 @@ describe("a pull request whose plan or worker names a gap", () => {
   it("waits for the operator even when its own description says nothing", async () => {
     const cases: [Parameters<typeof setup>[0], WorkerOutcome["report"], RegExp][] = [
       [{}, { notBuilt: [GAP] }, /leaves out part of what you asked for: “The trail for regions three to six/],
-      [{ leavesOut: [GAP.missing] }, undefined, /leaves out part/],
       [{}, { deferred: [LATER] }, /may leave out part/],
       [{}, undefined, /the plan says not to merge this/]
     ];
@@ -183,6 +182,102 @@ describe("a pull request whose plan or worker names a gap", () => {
       expect(prGapHolds(api.getProject("trail"), { url: "https://github.com/acme/trail/pull/9", headRef: `loop/${task.id}-att_1` })).toHaveLength(1);
       expect(api.prGapHolds("trail", { ...pr, url: "https://github.com/acme/trail/pull/4" })).toEqual([]);
     }
+  });
+});
+
+describe("what a started plan already said it leaves out", () => {
+  const pr = { url: "https://github.com/acme/trail/pull/45", headRef: "feature" };
+  const RENAME = "Renaming the trail. That has its own plan (request trail-name). Every sign shows the name in Settings.";
+  const NO_SOUND = "Any sound.";
+  const NO_MAP = "The map on each sign (pull request 12 and its own plan).";
+  const gap = (asked: string, missing: string) => ({ ...GAP, asked, missing });
+  const holds = async (report: WorkerOutcome["report"], change: Partial<LoopPlan> = {}) => {
+    const { api, finish } = setup({ leavesOut: [RENAME, NO_SOUND, NO_MAP] });
+    await finish(report);
+    const project = api.getProject("trail");
+    return (listed?: string[]) => prGapHolds({ ...project,
+      plans: project.plans.map((plan) => ({ ...plan, ...change })),
+      tasks: project.tasks.map((task) => ({ ...task, acceptance: ["12 stops in order"] })) }, pr, listed);
+  };
+
+  it("doesn't hold the merge again, however the worker repeats it", async () => {
+    for (const report of [
+      undefined,
+      { notBuilt: [gap("Renaming the trail.", "The name belongs to trail-name."), gap("Any sound", "Sound is outside this plan."), gap("The map on each sign", "It belongs to pull request 12.")] },
+      { notBuilt: [gap(RENAME, "The new name.")] }
+    ]) expect((await holds(report))(), JSON.stringify(report)).toEqual([]);
+  });
+
+  it("holds it for anything the plan didn't name", async () => {
+    expect((await holds({ notBuilt: [gap("Renaming the trail.", "The name."), GAP] }))()[0]).toMatch(/regions three to six/);
+    expect((await holds({ notBuilt: [gap("Renaming the trail and its signs.", "The signs.")] }))()).toHaveLength(1);
+    expect((await holds({ notBuilt: [gap("", "The signs.")] }))()).toHaveLength(1);
+    expect((await holds({ notBuilt: [gap("The map on each sign (in all six regions).", "The maps.")] }))()).toHaveLength(1);
+    expect((await holds({ deferred: [LATER] }))()[0]).toMatch(/may leave out/);
+    expect((await holds({ notBuilt: [gap(ASKED, NO_SOUND)] }))()).toHaveLength(1);
+    // An entry on the list clears the worker's gap, not a line the operator never accepted.
+    expect((await holds({ notBuilt: [GAP] }, { acceptedGaps: [RENAME, NO_MAP] }))([ASKED])[0]).toMatch(/Any sound/);
+    // The two exceptions add up: one gap the plan named, one the change lists.
+    expect((await holds({ notBuilt: [gap("Any sound.", "Sound."), GAP] }))([ASKED])).toEqual([]);
+  });
+
+  const second = (leavesOut: string[]) => ({ title: "Second", outcome: "It works.", acceptance: ["It works"], steps: [{ title: "Do it", acceptance: ["Done"] }], leavesOut });
+  const holdOf = (api: LoopApi, id: string) => {
+    const project = api.getProject("trail");
+    const task = project.tasks.find((item) => item.planId === id)!;
+    return prGapHolds(project, { url: "https://github.com/acme/trail/pull/9", headRef: `loop/${task.id}-att_1` });
+  };
+
+  it("holds a plan queued on quoted words, however it is approved again, until the operator presses Start", async () => {
+    const { api } = setup();
+    const { id } = api.savePlan("trail", { plan: second([NO_SOUND]), place: { to: "queued" }, operatorWords: "Queue it" }).plan;
+    expect(api.getProject("trail").plans.find((plan) => plan.id === id)!.status).toBe("approved");
+    expect(holdOf(api, id)).toHaveLength(1);
+    // Reopening a stranded plan stamps a new approval without showing the list.
+    api.store.updateProject("trail", (project) => { project.plans.find((plan) => plan.id === id)!.approvedAt = "2026-12-16T08:00:00.000Z"; });
+    expect(holdOf(api, id)).toHaveLength(1);
+    await api.startPlan("trail", id, null);
+    expect(holdOf(api, id)).toEqual([]);
+  });
+
+  it("never accepts a line added after Start, or any other approval", async () => {
+    const { api } = setup();
+    const save = (leavesOut: string[]) => api.savePlan("trail", { plan: second(leavesOut), place: { to: "draft" } }).plan;
+    const { id } = save([NO_SOUND]);
+    expect(holdOf(api, id)).toHaveLength(1);
+    await api.startPlan("trail", id, null);
+    expect(holdOf(api, id)).toEqual([]);
+    api.setPlanStatus("trail", id, "draft");
+    save([NO_SOUND, GAP.missing]);
+    expect(holdOf(api, id)[0]).toMatch(/regions three to six/);
+    api.setPlanStatus("trail", id, "approved");
+    expect(holdOf(api, id)).toHaveLength(1);
+    await api.startPlan("trail", id, null);
+    expect(holdOf(api, id)).toEqual([]);
+  });
+
+  it("covers a plan started before Start recorded this, and no later one", async () => {
+    const old = { acceptedGaps: undefined };
+    expect((await holds(undefined, old))()).toEqual([]);
+    for (const change of [{ status: "draft" as const }, { approvedAt: null }, { approvedAt: "2027-01-02T08:00:00.000Z" }, { operatorWords: { text: "Queue it", at: "2026-12-15T08:00:00.000Z" } }])
+      expect((await holds(undefined, { ...old, ...change }))(), JSON.stringify(change)).toHaveLength(1);
+  });
+
+  it("covers a plan started from a Start it? card", () => {
+    const { api } = setup();
+    const { id } = api.savePlan("trail", { plan: second([NO_SOUND]), place: { to: "draft" } }).plan;
+    api.askToStartPlan("trail", id);
+    const card = api.listCards({ open: true }).find((item) => item.questionKey.includes(id))!;
+    // A line added after the card was raised isn't on it.
+    api.store.updateProject("trail", (project) => { project.plans.find((plan) => plan.id === id)!.leavesOut!.push("The signs."); });
+    api.answerCard(card.id, { optionId: card.options.find((option) => option.id.startsWith("start"))!.id });
+    expect(api.getProject("trail").plans.find((plan) => plan.id === id)!.acceptedGaps).toEqual([NO_SOUND]);
+  });
+
+  it("still holds a plan that rules out merging", async () => {
+    const { api, finish } = setup({ leavesOut: [NO_SOUND] });
+    await finish();
+    expect(api.prGapHolds("trail", pr)[0]).toMatch(/the plan says not to merge this/);
   });
 });
 
@@ -231,7 +326,6 @@ describe("a change that only adds open entries to the list", () => {
     const two = await plain({ notBuilt: [GAP, { ...GAP, missing: "The signs." }] });
     expect(two([ASKED])).toHaveLength(1);
     expect(two([ASKED, ASKED])).toEqual([]);
-    expect((await plain({ notBuilt: [GAP] }, ["The night version."]))([ASKED])[0]).toMatch(/night version/);
     expect((await plain({ notBuilt: [GAP], deferred: [LATER] }))([ASKED])[0]).toMatch(/may leave out/);
   });
 
