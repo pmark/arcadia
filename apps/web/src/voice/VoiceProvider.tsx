@@ -42,7 +42,7 @@ import { receiptHerald } from "../design/receipt.ts";
 import { useAnnouncer } from "../client/announcer.tsx";
 import { needsYouNow } from "../design/attention.ts";
 import { personaName, setPersonaNames, withNames } from "../contract/personaNames.ts";
-import { mayAskScreen, screenAsked } from "../contract/screens.ts";
+import { openScreen, screenAsked } from "../contract/screens.ts";
 
 export interface Caption {
   id: number;
@@ -678,15 +678,6 @@ function Voice({ children }: { children: ReactNode }) {
         }
       case "unknown": {
         const slug = currentSlug();
-        // Any screen by its name (contract/screens.ts): it opens at once, since opening one changes nothing.
-        if (mayAskScreen(cmd.text)) {
-          const screen = screenAsked(cmd.text, { projects: (await source.portfolio()).projects, here: slug });
-          if (screen) {
-            const stage = goOnStage(screen.place, screen.label);
-            if (!stage) go(screen.place);
-            return say(stage ? `Showing ${screen.label} on ${stage}.` : `${screen.label}.`);
-          }
-        }
         if (!slug) return say("I didn't catch a command. Say help to hear what you can say.", "refused");
         const title = titleOf(slug);
         earcon("refused", soundsRef.current);
@@ -731,7 +722,15 @@ function Voice({ children }: { children: ReactNode }) {
     addCaption("you", words);
     session?.publishCaption("heard", words);
     if (spoken) earcon("heard", soundsRef.current);
-    await execGuarded(parse(words, projects()));
+    const cmd = parse(words, projects());
+    // Any screen by its name, as in the message boxes. The grammar knows a few, and takes "open Arcade docs" for Arcade itself.
+    const screen = cmd.kind === "unknown" || (cmd.kind === "go" && cmd.target.kind === "project") ? screenAsked(words, { projects: projects(), here: currentSlug() }) : null;
+    if (screen && !(screen.place.name === "project" && screen.place.tab === "map" && !screen.plans)) {
+      const stage = goOnStage(screen.place, screen.label);
+      if (!stage) openScreen(screen);
+      return void say(stage ? `Showing ${screen.label} on ${stage}.` : `${screen.label}.`);
+    }
+    await execGuarded(cmd);
   };
 
   const toggleListen = () => {

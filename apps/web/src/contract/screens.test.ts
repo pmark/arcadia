@@ -42,6 +42,23 @@ describe("a screen asked for by name", () => {
     expect(to("take me to the arcade docs", "ppn")).toBe("#/p/arcade/docs");
   });
 
+  it("gives what pings the operator one home, in a project or out of it", () => {
+    expect(to("Take me to ping settings", "ppn")).toBe("#/settings/pings");
+    expect(to("show me the shared velocity page", "ppn")).toBe("#/velocity");
+    expect(to("operator settings", null, true)).toBe("#/settings");
+  });
+
+  it("in a project's own box, takes a look at the thing itself as a question", () => {
+    for (const said of ["show me the icon", "show me the history", "where is the website", "show me the instructions"]) expect(to(said, "ppn"), said).toBeNull();
+    expect(to("show me the icon settings", "ppn")).toBe("#/p/ppn/settings/icon");
+    expect(to("go to the history", "ppn")).toBe("#/p/ppn/history");
+    expect(to("docs for Arcade", null, true)).toBeNull();
+  });
+
+  it("reads back every name it offers the coordinator", () => {
+    for (const name of screenNames()) expect(screenAsked(name, { projects, here: "ppn", bare: true }), name).not.toBeNull();
+  });
+
   it.each([
     "Open a pull request for the docs",
     "Show me why the brief is late",
