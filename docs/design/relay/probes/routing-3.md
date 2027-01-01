@@ -14,7 +14,7 @@ Separate agents wrote two message sets from a tool list alone, with answer keys:
 wasn't seen by me until the rules were frozen. No model's prompt was tuned against the second set.
 The prompt was written before the first set existed, though two of its examples resemble messages in it.
 [`routing-3-toolroute.py`](routing-3-toolroute.py) and [`routing-3-rules.py`](routing-3-rules.py)
-are the code, and the `routing-3-results-*.json` files hold the raw results. Sixteen tools, temperature 0,
+are the code, and the `routing-3-results-*.json` files hold the raw results (the `dev` one is gzipped). Sixteen tools, temperature 0,
 installed models only. Machine load ranged from 13 to 106.
 
 ## Models on the 80 unseen messages (terse format)
