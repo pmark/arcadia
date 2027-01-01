@@ -612,11 +612,14 @@ export function ZenAsk({
                 className={`btn btn-large btn-wrap${i === 0 && !others ? " btn-primary" : ""}`}
                 onClick={() => tap(choice)}
               >
-                {choice.label}
-                {choice.suggested && !does && <span className="zen-suggests"> · Arcadia suggests this</span>}
+                {/* One run of words, so a long answer wraps as a sentence does. */}
+                <span>
+                  {choice.label}
+                  {choice.suggested && !suggested && <span className="zen-suggests"> · Arcadia suggests this</span>}
+                </span>
               </button>
             ))}
-            {does && <p className="t-small zen-does">Arcadia suggests “{suggested!.label}”. {does}</p>}
+            {suggested && !others && <p className="t-small zen-does">Arcadia suggests “{suggested.label}”.{does && ` ${does}`}</p>}
             {view.lookCloser && (
               <button type="button" className={`btn btn-large${view.big.length === 0 ? " btn-primary" : ""}`} onClick={lookCloser}>
                 Look closer
