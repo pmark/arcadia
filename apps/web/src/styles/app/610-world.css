@@ -489,6 +489,9 @@
 .world-note {
   color: var(--color-ink-secondary);
 }
+.everything .brief-group {
+  gap: var(--space-inset-control);
+}
 .world-requests ul,
 .world-projects {
   margin: 0;

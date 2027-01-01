@@ -36,6 +36,8 @@ import { PortfolioVelocityPage } from "./views/Velocity.tsx";
 import { ReleasesPage } from "./views/Releases.tsx";
 import { ScheduledPage } from "./views/Scheduled.tsx";
 import { ActivityPage } from "./views/Activity.tsx";
+import { EverythingPage } from "./views/Everything.tsx";
+import { useNeedCount } from "./views/oneFacts.ts";
 import { SessionsPage } from "./views/Sessions.tsx";
 import { BriefView } from "./views/Brief.tsx";
 import { UseDiary } from "./views/UseDiary.tsx";
@@ -64,7 +66,6 @@ import { oneScreenOn, worldOn } from "./client/oneScreen.ts";
 import { BackButton } from "./components/BackButton.tsx";
 import { UpdateButton, UpdateStatus, updateLabel } from "./components/UpdateButton.tsx";
 import { useAppUpdate, useUpdating } from "./client/appUpdate.ts";
-import { needsYouCount, portfolioSteps } from "./design/attention.ts";
 import { workingNow } from "./design/activeTasks.ts";
 import { STATUS_WORD } from "./design/status.ts";
 import { useProtectedFocus } from "./client/protectedFocus.ts";
@@ -203,7 +204,7 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
   const asRemote = handoff.side === "remote";
   const diary = place.name === "diary";
   /** These show one thing at a time, and nothing floats over it. */
-  const oneThing = place.name === "next" || place.name === "todo" || place.name === "brief";
+  const oneThing = place.name === "next" || place.name === "todo" || place.name === "brief" || place.name === "everything";
   const zenTalk = place.name === "zen-talk";
   const recapActive = recap.phase === "writing" || recap.phase === "voicing" || recap.phase === "playing";
   const { phase: recapPhase, stop: stopRecap } = recap;
@@ -268,6 +269,8 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
               <ScheduledPage />
             ) : place.name === "releases" ? (
               <ReleasesPage />
+            ) : place.name === "everything" ? (
+              <EverythingPage />
             ) : place.name === "activity" ? (
               <ActivityPage />
             ) : place.name === "sessions" ? (
@@ -313,22 +316,23 @@ function Places() {
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const p = portfolio.data;
   const project = place.name === "project" ? p?.projects.find((x) => x.slug === place.slug) : undefined;
-  const cards = useRead("cards:open", (s) => s.cards({ open: true }));
-  // Cards and plans stopped at the operator: the one count the chrome always shows, in amber, and never as zero.
-  const waiting = needsYouCount(cards.data ?? [], portfolioSteps(p));
+  // What needs the operator, as the home screen and Everything count it: in amber, and never as zero.
+  const waiting = useNeedCount() ?? 0;
   const calmHome = isZenHome(place, useSavedHome());
   // The app is talking to the host: the home mark sends out a ping (eye only; nothing is announced).
   // An update under way pings it too, until the page is back on the new build.
   const talking = useNetworkBusy();
   const updating = useUpdating();
   const busy = talking || updating;
-  // A phone's header has room for one way out: the three tabs are places in themselves, so Back is for what lies
+  // A phone's header has room for one way out: the two tabs are places in themselves, so Back is for what lies
   // deeper, and Arcadia's own mark is the way to Zen instead of a second arrow beside Back.
   const phone = usePhone();
-  const tab = place.name === "board" || place.name === "activity" || place.name === "portfolio";
-  // A card or step opened on Focus lies deeper than the tab, so a phone keeps its Back.
-  const deeper = place.name === "board" && !!(place.step || place.focus);
-  const tabs = !calmHome && ((tab && !(phone && deeper)) || (!phone && (place.name === "new" || place.name === "vision")));
+  const tab = place.name === "everything" || place.name === "portfolio";
+  // The screens that hold one tab's detail: a desk keeps the tabs beside them, and a phone's header has Back.
+  const detail = place.name === "board" || place.name === "activity" || place.name === "new" || place.name === "vision";
+  // The Focus Board counts its own steps and cards, so it shows that number alone.
+  const badge = waiting > 0 && place.name !== "board";
+  const tabs = !calmHome && (tab || (!phone && detail));
   const markToZen = phone && !calmHome && place.name !== "remote";
   return (
     <nav className="places" aria-label="Places" data-busy={busy ? "" : undefined} data-place={place.name}>
@@ -359,17 +363,14 @@ function Places() {
       )}
       {tabs && (
         <span className="seg">
-          <a className="seg-item" href={href({ name: "board", step: null, home: "full" })} aria-current={place.name === "board" ? "page" : undefined} aria-label={waiting ? `Focus, ${waiting} ${waiting === 1 ? "needs" : "need"} you` : undefined}>
-            Focus
-            {waiting > 0 && " "}
-            {waiting > 0 && (
+          <a className="seg-item" href={href({ name: "everything" })} aria-current={place.name === "everything" ? "page" : undefined} aria-label={badge ? `Everything, ${waiting} ${waiting === 1 ? "needs" : "need"} you` : undefined}>
+            Everything
+            {badge && " "}
+            {badge && (
               <span className="nav-badge" aria-hidden="true">
                 {waiting > 99 ? "99+" : waiting}
               </span>
             )}
-          </a>
-          <a className="seg-item" href={href({ name: "activity" })} aria-current={place.name === "activity" ? "page" : undefined}>
-            Activity
           </a>
           <a className="seg-item" href={href({ name: "portfolio" })} aria-current={place.name === "portfolio" || place.name === "new" ? "page" : undefined}>
             Projects
@@ -558,6 +559,9 @@ function MoreMenu({ labs, update, places = false, pairPhone = false, onOffDuty }
           <UpdateButton update={update} menu />
           {onOffDuty && <button type="button" className="btn btn-quiet menu-item" onClick={onOffDuty}>Off duty</button>}
           {pairPhone && <PairChip phone={false} unpairedOnly />}
+          <a className="btn btn-quiet menu-item" href={href({ name: "everything" })} onClick={() => close(false)}>
+            <span className="grow">Everything</span>
+          </a>
           <a className="btn btn-quiet menu-item" href={href({ name: "sessions", tab: "overview" })} onClick={() => close(false)}>
             <span className="grow">Sessions</span>
           </a>
@@ -565,12 +569,6 @@ function MoreMenu({ labs, update, places = false, pairPhone = false, onOffDuty }
             <>
               <a className="btn btn-quiet menu-item" href={href({ name: "portfolio" })} onClick={() => close(false)}>
                 <span className="grow">Projects</span>
-              </a>
-              <a className="btn btn-quiet menu-item" href={href({ name: "board", step: null, home: "full" })} onClick={() => close(false)}>
-                <span className="grow">Focus</span>
-              </a>
-              <a className="btn btn-quiet menu-item" href={href({ name: "activity" })} onClick={() => close(false)}>
-                <span className="grow">Activity</span>
               </a>
             </>
           )}

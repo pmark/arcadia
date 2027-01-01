@@ -1,7 +1,7 @@
 /**
- * Activity is a place in the main navigation, on a desk and on a phone:
- * Focus · Activity · Projects. Its page is its own (one h1, current in the
- * nav), and Focus stays Focus: the two never share a page or a current mark.
+ * The main navigation is Everything and Projects, on a desk and on a phone.
+ * Activity keeps its own page and address (one h1), one tap from Everything,
+ * and never shares a page with Focus.
  */
 import { viewport } from "./dom.ts";
 import { afterEach, describe, expect, it } from "vitest";
@@ -39,21 +39,24 @@ async function draw(hash: string, phone = false) {
 
 const navItems = () => [...document.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Places"] .seg a')].map((a) => ({ text: a.textContent?.trim().replace(/\s+\d+$/, ""), href: a.getAttribute("href"), current: a.getAttribute("aria-current") }));
 
-describe("Activity in the main navigation", () => {
+describe("the main navigation", () => {
   for (const phone of [false, true]) {
     const where = phone ? "on a phone" : "on a desk";
 
-    it(`sits between Focus and Projects ${where}`, async () => {
-      await draw("#/focus", phone);
-      expect(navItems().map((i) => i.text)).toEqual(["Focus", "Activity", "Projects"]);
-      expect(navItems().find((i) => i.text === "Activity")).toMatchObject({ href: "#/activity", current: null });
-      expect(navItems().find((i) => i.text === "Focus")?.current).toBe("page");
+    it(`is Everything and Projects ${where}, each current on its own page`, async () => {
+      await draw("#/everything", phone);
+      expect(navItems()).toEqual([{ text: "Everything", href: "#/everything", current: "page" }, { text: "Projects", href: "#/projects", current: null }]);
+      await draw("#/projects", phone);
+      expect(navItems().map((i) => i.current)).toEqual([null, "page"]);
     });
 
-    it(`opens its own page, current in the nav, ${where}`, async () => {
+    it(`keeps Activity at its own address, one tap from Everything, ${where}`, async () => {
+      await draw("#/everything", phone);
+      expect(document.querySelector('main a[href="#/activity"]')).not.toBeNull();
       await draw("#/activity", phone);
-      expect(navItems().find((i) => i.text === "Activity")?.current).toBe("page");
-      expect(navItems().find((i) => i.text === "Focus")?.current).toBeNull();
+      // A phone's header has Back instead of the tabs there.
+      expect(navItems().map((i) => i.text)).toEqual(phone ? [] : ["Everything", "Projects"]);
+      expect(!!document.querySelector('nav[aria-label="Places"] .back, nav[aria-label="Places"] [aria-label^="Back"]')).toBe(true);
       const h1 = [...document.querySelectorAll("h1")].map((h) => h.textContent?.trim());
       expect(h1).toEqual(["Activity"]);
       const main = document.querySelector("main")!;

@@ -13,6 +13,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App } from "../App.tsx";
 import { SourceProvider } from "../client/data.tsx";
+import { createFixturePrFlow } from "../fixtures/prFlow.ts";
 import { createFixtureSource } from "../fixtures/source.ts";
 import { needsYouNow } from "../design/attention.ts";
 import type { OperatorSource } from "../contract/operator.ts";
@@ -47,7 +48,8 @@ async function draw(source: OperatorSource, hash: string, labs = true) {
 /** Every amber mark the app draws: the ▲ glyph, the badge, the amber count, the amber edges, Zen's ▲. */
 const AMBER = ['[data-status="attention"]', ".nav-badge", ".count:not([data-tone])", ".plan-row[data-need]", ".zen-amber", ".companion-fab[data-urgent]"].join(", ");
 const MERGE = ".merge-fab";
-const amberIn = () => [...document.querySelectorAll(AMBER)].filter((el) => !el.closest(MERGE)).map((el) => `${el.tagName.toLowerCase()}.${el.getAttribute("class") ?? ""} ${el.getAttribute("aria-label") ?? el.textContent ?? ""}`.trim());
+const amberIn = () => [...document.querySelectorAll(AMBER)].filter((el) => !el.closest(MERGE));
+const named = (el: Element) => `${el.tagName.toLowerCase()}.${el.getAttribute("class") ?? ""} ${el.getAttribute("aria-label") ?? el.textContent ?? ""}`.trim();
 
 const PLACES = ["#/", "#/projects", "#/p/ppn", "#/p/ppn/docs", "#/p/arcadia", "#/p/numbertrek", "#/p/midi", "#/p/rebuster", "#/p/ppn/plan/intake-v2"];
 
@@ -68,9 +70,13 @@ describe("amber only for what needs the operator", () => {
     const plans = (await source.portfolio()).projects.flatMap((p) => p.plans?.toStart ?? []);
     expect(plans.length).toBeGreaterThan(0);
     expect((await source.weather()).health).not.toBe("attention");
+    const { waiting } = await createFixturePrFlow().view();
     for (const hash of PLACES) {
       await draw(source, hash);
-      expect({ hash, amber: amberIn() }).toEqual({ hash, amber: [] });
+      // Finished changes waiting for their press do need the operator: the one count says so, in the header and on the Portfolio, and nothing else is amber.
+      const counts = [document.querySelector(".nav-badge"), document.querySelector("a.needs-row")].filter((el) => el !== null);
+      for (const el of counts) expect(Number(/\d+/.exec(el.textContent ?? "")?.[0])).toBe(waiting);
+      expect({ hash, amber: amberIn().filter((el) => !counts.some((count) => count.contains(el))).map(named) }).toEqual({ hash, amber: [] });
     }
     // The merge button's amber says pull requests wait on the operator, in words too.
     const fab = document.querySelector(".merge-fab");
@@ -78,9 +84,10 @@ describe("amber only for what needs the operator", () => {
   });
 
   it("draws the badge and the ▲ when cards do need the operator", async () => {
-    await draw(createFixtureSource(), "#/focus");
+    await draw(createFixtureSource(), "#/everything");
     const badge = document.querySelector(".nav-badge");
     expect(badge?.textContent).toMatch(/^\d+$/);
+    await draw(createFixtureSource(), "#/focus");
     expect(document.querySelectorAll('[data-status="attention"]').length).toBeGreaterThan(0);
   });
 });
@@ -104,7 +111,7 @@ describe("the calm default state", () => {
     const stage = document.querySelector(".calm-stage");
     expect(stage?.querySelector("h2")?.textContent).toBe("Nothing needs you.");
     expect(stage?.querySelector('[data-status="done"]')).not.toBeNull();
-    expect(amberIn()).toEqual([]);
+    expect(amberIn().map(named)).toEqual([]);
     expect(spoken.filter((t) => t.startsWith("Nothing needs you."))).toHaveLength(1);
     // The words spoken are the words shown.
     expect(spoken[0]).toBe(`Nothing needs you. ${stage?.querySelector("p")?.textContent}`);

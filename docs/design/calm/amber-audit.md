@@ -11,7 +11,9 @@ description: Every place the operator app can draw amber (status `attention`, th
 - `needsYouNow`: a card with options and no answer. That covers a question, a permission, a given-up failure (Retry / Set aside) and a "Start it?" card.
 - `stepsNeedingYou`: a plan stopped at the operator's own step. The host lists them (`stoppedAtYou` in `src/loop/operatorSteps.ts`, on each `ProjectSummary` as `yourSteps`): the operator step whose turn has come in a started plan. Not counted: a step in a paused, held ("for now") or back-burner plan or a paused project, a later step, a step whose Focus Board row is parked or done, and a Focus Board step with no plan behind it. A step and an open card about the same task count once, as the card.
 
-`needsYouCount(cards, steps)` is the one number. The Focus badge, the weather, Zen, Portfolio, the brief and the voice summary count with it, so they say the same number. On Focus itself (issue 3990) the "Needs you" index, its listeners' line, each folded project's count and the since-you-were-away line say it too, and the index lists the stopped plans after the cards; Remote, the switcher and the companion still list cards only.
+The header's badge, Portfolio, Everything and the home screen now share `needCount` (`apps/web/src/views/one.ts`; see README §"One number").
+
+`needsYouCount(cards, steps)` is the number everywhere else. The weather, Zen, the brief and the voice summary count with it, so they say the same number. On Focus itself (issue 3990) the "Needs you" index, its listeners' line, each folded project's count and the since-you-were-away line say it too, and the index lists the stopped plans after the cards; Remote, the switcher and the companion still list cards only.
 
 **Kept by exception:** the merge button (`MergeDock`) is amber when pull requests wait on the operator's merge or archive. That is not a card, but only the operator may merge (agents never do), so it does need him now. Folding merge waits into a card, or dropping the amber, is the operator's call (see "Open" below).
 
@@ -81,7 +83,7 @@ Every rule in `apps/web/src/styles/app.css` whose body uses `--color-status-atte
 | `.merge-fab[data-loud]` | Merge button after 4 hours of waiting on the operator |
 | `.merge-row[data-stage="ready"]:not([data-owner="arcadia"]), .merge-row[data-stage="stale"]` | A pull request waiting on the operator's merge or archive |
 | `.companion-fab[data-urgent]:not([data-open])` | The companion has an ask (`needsYouNow`) |
-| `.nav-badge` | The Focus badge, never at zero |
+| `.nav-badge` | Everything's badge, never at zero, and not on the Focus Board |
 | `.plan-row[data-need]` | A plan in state `needs-you` |
 | `.plan-pill[data-status="attention"]` | Same, in the plan sheet |
 | `.crew-count.nav-badge` | A persona with a task at `needs-you` |

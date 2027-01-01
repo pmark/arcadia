@@ -23,6 +23,11 @@ up when you need it.
   steps. The chat needs access to your configured Arcadia CLI and workspace.
   If it can't write, it should tell you why. An Agent Ask receipt doesn't
   mean the plan was saved.
+- **Seeing everything at once.** **Everything**, in the header and the menu, is
+  one list across your projects: what needs you, what is moving and what
+  finished lately. Its number is the one the home screen shows. The Focus Board,
+  Sessions, Activity, Releases, Velocity and the brief are one tap from it, and
+  saying "open everything" to the message box opens it.
 - **Following coding sessions.** In Activity, open **In coding agents** and
   choose Watch for each agent you want to follow. A session that reports its
   end stays ended while the agent saves its final reply. A new report can

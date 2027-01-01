@@ -39,6 +39,7 @@ const SCREENS: readonly Entry[] = [
   at("Talk with Arcadia", { name: "zen-talk" }),
   at("Projects", { name: "portfolio" }, "all projects", "project list", "list of projects", "portfolio"),
   at("New project", { name: "new" }),
+  at("Everything", { name: "everything" }, "everything list", "whole list", "full list", "overview"),
   at("Activity", { name: "activity" }, "recent activity"),
   at("Sessions", { name: "sessions", tab: "overview" }, "agent sessions", "all sessions", "agents", "running agents"),
   at("Session list", { name: "sessions", tab: "list" }, "list of sessions"),

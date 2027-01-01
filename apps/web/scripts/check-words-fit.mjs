@@ -30,7 +30,7 @@ const SHOTS = process.env.SHOTS;
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".json": "application/json" };
 const SCREENS = {
   rovers: ["world=1", "#/"], "rovers list": ["world=1", "#/", { "arcadia.world.list": "1" }], home: ["world=0&one=1", "#/"], calm: ["world=0", "#/"], focus: ["zen=0", "#/"],
-  next: ["", "#/zen/next"], todo: ["", "#/todo"], talk: ["", "#/zen/talk"], projects: ["", "#/projects"], activity: ["", "#/activity"], sessions: ["", "#/sessions"], brief: ["", "#/brief"],
+  next: ["", "#/zen/next"], todo: ["", "#/todo"], talk: ["", "#/zen/talk"], projects: ["", "#/projects"], everything: ["", "#/everything"], activity: ["", "#/activity"], sessions: ["", "#/sessions"], brief: ["", "#/brief"],
   settings: ["", "#/settings"], "ping settings": ["", "#/settings/push"], learned: ["", "#/learned"], lab: ["", "#/lab"], health: ["", "#/health"], releases: ["", "#/releases"],
   scheduled: ["", "#/scheduled"], plugins: ["", "#/plugins"], vision: ["", "#/vision"], velocity: ["", "#/velocity"], "new project": ["", "#/new"],
   project: ["", "#/p/ppn"], "project docs": ["", "#/p/ppn/docs"], "project crew": ["", "#/p/ppn/crew"], "project settings": ["", "#/p/ppn/settings"]

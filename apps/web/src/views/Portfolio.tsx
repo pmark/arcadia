@@ -15,6 +15,7 @@ import { CardPattern } from "../components/CardPattern.tsx";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { VelocityHomeRow } from "./Velocity.tsx";
 import { ReleasesHomeRow } from "./Releases.tsx";
+import { useNeedCount } from "./oneFacts.ts";
 import { portfolioSettingsHref } from "../design/settingsRows.ts";
 
 const ORDER: Status[] = ["attention", "failed", "blocked", "working", "waiting", "idle", "done", "unknown"];
@@ -25,6 +26,7 @@ const ORDER: Status[] = ["attention", "failed", "blocked", "working", "waiting",
  * need first.
  */
 export function Portfolio() {
+  const total = useNeedCount();
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   // The host's shared work order, so the stopped plans list as the brief and the voice name them.
@@ -47,7 +49,7 @@ export function Portfolio() {
       <a className="btn" href={href({ name: "display" })}>Room display</a>
       <Stale read={portfolio} />
       <Stale read={cards} />
-      {cards.data ? <NeedsYou cards={asking} steps={steps} portfolio={p} focusId={focusId} /> : cards.state === "error" ? <Failed error={cards.error} /> : <Reading what="what needs you" card="standard" />}
+      {cards.data ? <NeedsYou cards={asking} steps={steps} portfolio={p} focusId={focusId} total={total} /> : cards.state === "error" ? <Failed error={cards.error} /> : <Reading what="what needs you" card="standard" />}
       <section aria-label="Projects">
         <BarKey />
         <div className="portfolio-grid">
@@ -83,8 +85,10 @@ export function Portfolio() {
  * What needs the operator, folded to one row that goes to Focus, where cards
  * are answered. The card the voice is talking about opens here in full.
  */
-export function NeedsYou({ cards, steps = [], portfolio, focusId }: { cards: DecisionCard[]; steps?: YourStep[]; portfolio: PortfolioT; focusId: string | null }) {
-  if (cards.length + steps.length === 0) {
+export function NeedsYou({ cards, steps = [], portfolio, focusId, total }: { cards: DecisionCard[]; steps?: YourStep[]; portfolio: PortfolioT; focusId: string | null; total?: number | null }) {
+  // The one count, as the header, Everything and the home screen say it; until it is known, what this page read itself.
+  const n = total ?? cards.length + steps.length;
+  if (n === 0 && steps.length === 0) {
     return (
       <section className="panel row needs-row" aria-label="Needs you">
         <StatusGlyph status="done" size="md" />
@@ -96,15 +100,11 @@ export function NeedsYou({ cards, steps = [], portfolio, focusId }: { cards: Dec
   }
   const spoken = focusId ? cards.find((c) => c.id === focusId) : undefined;
   const projectOf = (slug: string) => portfolio.projects.find((x) => x.slug === slug) ?? null;
-  const n = cards.length + steps.length;
-  // Cards alone keep their word; with a plan stopped at the operator, the total is in things.
-  const word = steps.length === 0 ? (n === 1 ? "card" : "cards") : n === 1 ? "thing" : "things";
-  // A lone stopped plan opens its step; anything else opens Focus, where cards are answered.
-  const to = cards.length === 0 && steps.length === 1 ? href({ name: "board", step: null, focus: { kind: "step", id: steps[0].code } }) : href({ name: "board", step: null, home: "full" });
+  const word = n === 1 ? "thing" : "things";
   return (
     <section className="needs-you" aria-label={`Needs you: ${n}`}>
-      {/* The route to Needs you. Its total is said in words: the one amber badge is Focus's, in the header. */}
-      <a className="panel row needs-row" href={to} aria-label={`Needs you: ${n} ${word}. ${steps.length ? "Do or answer them" : "Answer them"} on Focus.`}>
+      {/* The route to what needs the operator. Its total is said in words: the one amber badge is in the header. */}
+      <a className="panel row needs-row" href={href({ name: "everything" })} aria-label={`Needs you: ${n} ${word}. Open Everything.`}>
         <StatusGlyph status="attention" size="md" />
         <span className="t-heading grow">Needs you</span>{" "}
         <span className="t-label needs-total">

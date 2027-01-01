@@ -57,7 +57,7 @@ export const needsYouNow = (c: DecisionCard) => c.answer === null && c.options.l
 **Rules that follow:**
 
 1. `status.attention` is produced only by `needsYouNow`, directly (the card) or through its object (the step, project or plan that holds the card). A literal `status="attention"` anywhere else fails a lint test (§9, slice 1).
-2. **One number.** The Focus badge, the weather glyph, the Zen sentence, the digest's "need you", the brief's headline and the phone ping all read `cards.filter(needsYouNow).length`. Two surfaces never show two counts.
+2. **One number.** The Focus badge, the weather glyph, the Zen sentence, the digest's "need you", the brief's headline and the phone ping all read `cards.filter(needsYouNow).length`. Two surfaces never show two counts. Since 2027-01-01 the header's badge, the Portfolio and Everything count as the home screen does (`needCount` in `apps/web/src/views/one.ts`): requests with one cause once, finished changes and waiting sites too, and not what was put off. The Focus Board keeps its own count of steps and cards, and shows no badge beside it.
 3. **The row shows what the object is; amber shows that it's yours.** A given-up failure is a crimson ✕ row inside the amber "Needs you" group. A question is an amber ▲ row.
 4. An answer held in its undo window (`pending`) stops counting at once; Undo brings it back.
 5. Amber is never a fill or a panel background. It is the ▲ glyph, the badge, and the Card's 4-pixel edge. One arrival pulse, then still (DESIGN.md §3).
