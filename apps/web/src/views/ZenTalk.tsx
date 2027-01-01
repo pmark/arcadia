@@ -51,17 +51,20 @@ export function ZenTalk() {
   const { portfolio, cards, connected, flow, flowAnswer, live, ready, priority } = facts;
   const projects = portfolio.data?.projects ?? [];
   const usable = ready && live && portfolio.state === "ready" && cards.state === "ready" && priority.state === "ready";
-  const flowChecked = flowAnswer === "ready" && (!flow.on || (!!flow.sweptAt && flow.problems.length === 0));
+  const legacyFlowWarning = flow.on && !flow.unreadRepos && flow.problems.length > 0;
+  const flowChecked = flowAnswer === "ready" && (!flow.on || (!!flow.sweptAt && !legacyFlowWarning));
+  const prsUnchecked = flowAnswer === "failed" || (flowAnswer === "ready" && (legacyFlowWarning || !!flow.unreadRepos?.length));
   const extraAsks = priorityRequests(cards.data ?? [], priority.data).eligible.filter(isAskCard);
   const currentTopics = usable
     ? zenTopics(facts.fronts, extraAsks, projects, priority.data ?? null, later, flowChecked ? flow : null, Date.now())
     : [];
   const topics = currentTopics.slice(0, 3);
-  const incomplete = facts.unchecked || (flowAnswer === "ready" && !flowChecked) || projects.some(({ unavailable }) => unavailable);
-  const checked = usable && !incomplete && flowAnswer !== "reading";
+  const incomplete = facts.unchecked || projects.some(({ unavailable }) => unavailable);
+  const checked = usable && !incomplete && flowChecked;
   const status = !connected && facts.overHttp ? "Arcadia can’t check what needs you right now."
-    : incomplete || portfolio.state === "error" || cards.state === "error" || priority.state === "error" ? "Some work couldn’t be checked."
-      : checked ? (topics.length ? "" : "Nothing is ready to bring forward right now.") : "Checking what needs you…";
+    : prsUnchecked ? "Some pull requests couldn’t be checked."
+      : incomplete || portfolio.state === "error" || cards.state === "error" || priority.state === "error" ? "Some work couldn’t be checked."
+        : checked ? (topics.length ? "" : "Nothing is ready to bring forward right now.") : "Checking what needs you…";
 
   const subject = chosen?.subject;
   const available = projects.filter(({ unavailable }) => !unavailable);

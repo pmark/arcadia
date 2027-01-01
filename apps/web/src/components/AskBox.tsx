@@ -520,7 +520,33 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
         <label className="sr-only" htmlFor={id ?? `${uid}-say`}>
           {label ?? (about && aboutLabel ? `Ask ${name} about ${aboutLabel}` : slug ? `Message ${name}${projectTitle ? ` in ${projectTitle}` : ""}` : `Message ${name}; it works out the Project`)}
         </label>
-        <button type="button" className="btn btn-quiet ask-zen" onClick={() => setZen(true)} aria-label="Write full screen" title="Write full screen (Zen)">
+        <textarea
+          id={id ?? `${uid}-say`}
+          ref={area}
+          rows={rows}
+          value={text}
+          placeholder={placeholder}
+          aria-describedby={[toLine ? toId : null, canPicture ? hintId : null].filter(Boolean).join(" ") || undefined}
+          onChange={(e) => mentions.edit(e.currentTarget)}
+          onSelect={(e) => mentions.closeIfMoved(e.currentTarget)}
+          onFocus={() => setInUse(true)}
+          onBlur={() => setInUse(false)}
+          onPaste={(e) => {
+            const files = picturesIn(e.clipboardData);
+            if (!canPicture || files.length === 0) return;
+            e.preventDefault();
+            add(files);
+          }}
+          onKeyDown={(e) => {
+            if (mentions.keyDown(e) || e.nativeEvent.isComposing) return;
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              void submit();
+            }
+          }}
+        />
+        <div className="ask-tools">
+        <button type="button" className="btn btn-quiet ask-zen" onClick={() => setZen(true)} aria-label="Write full screen" title="Write full screen">
           <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
             <path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
@@ -547,31 +573,6 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
             </button>
           </>
         )}
-        <textarea
-          id={id ?? `${uid}-say`}
-          ref={area}
-          rows={rows}
-          value={text}
-          placeholder={placeholder}
-          aria-describedby={[toLine ? toId : null, canPicture ? hintId : null].filter(Boolean).join(" ") || undefined}
-          onChange={(e) => mentions.edit(e.currentTarget)}
-          onSelect={(e) => mentions.closeIfMoved(e.currentTarget)}
-          onFocus={() => setInUse(true)}
-          onBlur={() => setInUse(false)}
-          onPaste={(e) => {
-            const files = picturesIn(e.clipboardData);
-            if (!canPicture || files.length === 0) return;
-            e.preventDefault();
-            add(files);
-          }}
-          onKeyDown={(e) => {
-            if (mentions.keyDown(e) || e.nativeEvent.isComposing) return;
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              void submit();
-            }
-          }}
-        />
         {mentions.button}
         {talk && (
           <button
@@ -629,6 +630,7 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
             <path d="M2 8 L14 2 L10 14 L8 9 Z" fill="currentColor" />
           </svg>
         </button>
+        </div>
         {mentions.picker}
       </form>
       {toLine && (

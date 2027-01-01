@@ -39,6 +39,7 @@ describe("quiet nights", () => {
     let now = at(2);
     const api = new LoopApi(tempDir(), {}, () => now);
     api.registerProject({ slug: "ppn", title: "Private Practice Now", repoPath: tempDir(), settings: {} });
+    api.updatePortfolioSettings({ pings: { questions: true, done: true } });
     const raise = (key: string, kind: DecisionCard["kind"]) => api.store.updateCards((file) => raiseCard(file, {
       project: "ppn", taskId: null, kind, questionKey: key, title: key, body: "", recommended: null,
       options: kind === "done" ? [] : [{ id: "a", label: "A", consequence: "a" }, { id: "b", label: "B", consequence: "b" }]

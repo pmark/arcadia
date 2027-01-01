@@ -441,6 +441,8 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   // A launch, or a merge that stayed down, already says what it is about.
   const cover = launching || grounded || lost || elsewhere || alone || flat ? null : coverOf(flow, projects);
   const bare = !lost && !!world && world.rovers.length === 0 && !world.home && !world.unchecked;
+  /** The list has no glass: it names a change that stays down until the operator sends someone, unless the foot of the page already does. */
+  const stuck = flat && !lost && !launching && !grounded ? coverOf(flow, projects) : null;
   /** The glass was tapped, and says what is going on. */
   const [glass, setGlass] = useState<string | null>(null);
   const aloud = !busy && !alone && !flat && !recapOn;
@@ -467,14 +469,14 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   const opened = more !== null && more === spotKey;
 
   return (
-    <div className="world" data-alone={alone ? "" : undefined} data-lost={lost ? "" : undefined} data-flat={flat ? "" : undefined} data-says={launching || grounded || refused !== null || lost ? "" : undefined}>
+    <div className="world" data-alone={alone ? "" : undefined} data-lost={lost ? "" : undefined} data-flat={flat ? "" : undefined} data-says={launching || grounded || refused !== null || lost || answering ? "" : undefined}>
       {!flat && started.current && world && <Scene world={{ ...world, rovers: drawn }} live={!lost && !sheet} still={paused} close={visiting} look={look} part={lookPart} quick={launching} launch={launched ? (above ? `${cheer.length}${cheer.at(-1)!.key}\n*` : `${launched.key}\n${launched.look}`) : cheer.length || next ? "hold" : null} shown={shown} onPick={(slug, bot) => (slug === null ? zoomOut() : bot ? goTo(slug, bot, { play: false }) : goTo(slug))} onTouch={() => setHeld((n) => n + 1)} onPlain={toggle} onFail={() => setUndrawn(true)} />}
       {alone && <button type="button" className="btn world-show" onClick={() => { toggle(); words.current?.focus(); }}>Show the controls</button>}
       {alone && hint && <p className="t-small world-hint" onAnimationEnd={() => setHint(false)}>Tap open ground to bring everything back.</p>}
       <h1 ref={words} className={lost || (flat && !priority.data?.next) || (world?.unchecked && !flat) || world?.rovers.length === 0 ? "t-heading world-words" : "sr-only"} tabIndex={-1}>
         <span role="status">{bare ? "No projects yet." : sentence}</span>
       </h1>
-      {flat && world && <WorldList world={world} asked={asked} next={priority.data?.next ?? null} projects={projects} live={!lost} released={shipped} maybeMore={!!releases?.unread.length} handled={handledLine(handled, new Date())} onRovers={undrawn ? null : swap} onOpen={open} onLater={(key) => keepLater(new Set([...later, key]))} />}
+      {flat && world && <WorldList world={world} asked={asked} next={priority.data?.next ?? null} projects={projects} live={!lost} released={shipped} maybeMore={!!releases?.unread.length} handled={handledLine(handled, new Date())} stuck={stuck?.fix ? stuck : null} onFix={(pr) => void sendFixes([pr])} onRovers={undrawn ? null : swap} onOpen={open} onLater={(key) => keepLater(new Set([...later, key]))} />}
       <div className="world-foot">
       {!flat && !lost && !bare && <button type="button" className="btn world-zoom" onClick={above ? () => setAbove(false) : zoomOut}>{above ? "Go back down" : "Zoom out"}</button>}
       {sound.can && !flat && !lost && !bare && (

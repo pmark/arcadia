@@ -41,7 +41,7 @@ test("REQ-08 phone home, deliberate routes and saved offline shell", async ({ br
       await bookmark.goto(home);
       await expect(bookmark.getByRole("link", { name: "My next best step", exact: true })).toBeVisible();
       await bookmark.close();
-      await page.getByRole("link", { name: "Back to Zen" }).click();
+      await page.getByRole("link", { name: "Back to the calm view" }).click();
       await expect(show).toBeVisible();
 
       await page.goto(`${host.url}#/settings`);
@@ -54,7 +54,7 @@ test("REQ-08 phone home, deliberate routes and saved offline shell", async ({ br
       await page.goto(home);
       await expect(page.locator(".world h1")).toBeAttached();
       await page.goto(`${host.url}#/settings`);
-      await homeSetting.getByRole("button", { name: "Zen", exact: true }).click();
+      await homeSetting.getByRole("button", { name: "Calm view", exact: true }).click();
       await page.goto(home);
       await expect(show).toBeVisible();
 

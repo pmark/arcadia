@@ -4,8 +4,9 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { calculatePriority } from "../apps/web/server/priority.ts";
 import { timeBox } from "../apps/web/src/design/timeBox.ts";
-import { LONG_WAIT_DAYS, nextSteps, type NextInput, type NextStep } from "../src/loop/nextStep.js";
+import { comesBack, LONG_WAIT_DAYS, nextSteps, type NextInput, type NextStep } from "../src/loop/nextStep.js";
 import { operatorSince, type TriageEntry } from "../src/loop/triage.js";
+import type { RankedWork } from "../src/loop/workPriority.js";
 import { nextStepState } from "./e2e/fixtures/nextStep.ts";
 
 const dirs: string[] = [];
@@ -96,6 +97,25 @@ describe("the next best step", () => {
     expect([urgent.prepare, ids(urgent.order)]).toEqual([[], ["BARE"]]);
   });
 
+  it("brings back what is put off sooner the more it matters, and later each time nothing waits for it", () => {
+    const due = (n: number) => now.getTime() + n * 86_400_000;
+    const back = (more: Partial<Parameters<typeof comesBack>[0]>) => comesBack({ reason: "ready", now, ...more }).days;
+    expect([back({ reason: "harm" }), back({ reason: "due" }), back({ due: due(1.5) })]).toEqual([1, 1, 1]);
+    expect([back({ reason: "unblocks" }), back({ reason: "waited", opens: 1 }), back({ reason: "chosen" })]).toEqual([2, 2, 2]);
+    expect([back({ moving: true }), back({ moving: true, times: 1 })]).toEqual([3, 14]);
+    expect([0, 1, 2, 3, 9].map((times) => back({ times }))).toEqual([7, 14, 28, 28, 28]);
+    // Never on or after the day it starts to cost.
+    expect([back({ due: due(2) }), back({ due: due(5), times: 2 }), back({ due: due(60) })]).toEqual([1, 4, 7]);
+    expect(comesBack({ reason: "ready", due: due(5), now }).why).toBe("That's ahead of its date.");
+  });
+
+  it("names that day on each step of the operator's, and none on a question", () => {
+    const { order, prepare } = sort([{ code: "A", step: { parkedTimes: 1 } }, { code: "BARE", step: { minutes: undefined } }], { moving: new Set(["p"]) });
+    expect([order[0].back?.days, prepare[0].back?.days]).toEqual([14, 3]);
+    const card = { id: "card:1", project: "p", title: "Which name?", target: { kind: "card", id: "1" } } as unknown as RankedWork;
+    expect(nextSteps({ ranked: [card], steps: [], projects: [], since: new Map(), now }).order[0]).not.toHaveProperty("back");
+  });
+
   it("asks \"still yours?\" only of old hand-written groups nobody touched, and never again about the same steps", () => {
     const keys = (rows: Parameters<typeof sort>[0], more?: Partial<NextInput>) => sort(rows, more).still.map(({ key }) => key);
     expect(keys([{ code: "A", group: "G", seen: 6 }])).toEqual(["p:launch:G"]);
@@ -105,6 +125,23 @@ describe("the next best step", () => {
     expect(keys([{ code: "A", group: "G", seen: 6, step: { planTask: "task_1" } }])).toEqual([]);
     expect(keys([{ code: "A", group: "G", seen: 6 }], { answers: [{ key: "p:launch:G", codes: ["A"], answer: "keep", at: days(1) }] })).toEqual([]);
   });
+});
+
+it("keeps what the operator added themselves: in no order, never bare, once per press, and through an import", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "arcadia-own-"));
+  dirs.push(dir);
+  const { api } = nextStepState(dir);
+  const first = api.addOwnStep({ id: "aaaaaaaa1111", project: "bakery", title: "  Call the seed shop " });
+  expect(api.addOwnStep({ id: "aaaaaaaa1111", project: "bakery", title: "Call the seed shop" }).code).toBe(first.code);
+  api.addOwnStep({ id: "aaaaaaaa2222", project: "bakery", title: "Wash the van", minutes: 30 });
+  const own = () => api.board().steps.filter((step) => step.own).map(({ title, minutes }) => [title, minutes]);
+  expect(own()).toEqual([["Call the seed shop", undefined], ["Wash the van", 30]]);
+  const { order, behind, prepare } = sort([{ code: "A", group: "Your own list", step: { own: true, minutes: undefined } }, { code: "B", group: "Your own list", step: { own: true } }]);
+  expect([ids(order).sort(), behind, prepare]).toEqual([["A", "B"], [], []]);
+  api.importBoard({ title: "Focus", projects: [{ slug: "bakery", title: "Corner Bakery" }], steps: [{ code: "CB-9", project: "bakery", kind: "you", group: "New", title: "New step", instructions: [{ text: "Do it" }] }] });
+  expect(own()).toHaveLength(2);
+  expect(() => api.addOwnStep({ id: "aaaaaaaa3333", project: "nope", title: "X" })).toThrow("isn't on the Focus Board");
+  expect(() => api.addOwnStep({ id: "aaaaaaaa3333", project: "bakery", title: " " })).toThrow("Write what you want to do");
 });
 
 it("sorts real records into what can leave, what waits its turn, and the order", () => {

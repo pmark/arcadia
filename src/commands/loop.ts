@@ -28,6 +28,7 @@ import { hostFixItChecks } from "../loop/fixIt.js";
 import { appStoreReader } from "../loop/appStore.js";
 import { ghJson, githubBranchFiles, githubFixPr, githubMergeCheck, githubOpenPrs, githubPrFiles, githubPrReader } from "../loop/github.js";
 import { digestBackends, loopDigestNotifier, loopReturnPinger, prFlowPinger } from "../loop/notify.js";
+import { pingChoices, type PingChoices } from "../loop/pingKinds.js";
 import { quietNow } from "../loop/quietNights.js";
 import { anyPushOn, assertHttpUrl, assertNtfyTopic, DEFAULT_NTFY_SERVER, guardedBackends, newNtfyTopic, ntfySubscribeUrl, pushBackendsReporting, pushSecrets, saveSecrets, secretsFilePath, sendToAll, withPushSecrets } from "../loop/push.js";
 import type { LoopConfig } from "../loop/store.js";
@@ -728,6 +729,18 @@ export function registerLoopCommands(program: Command): void {
       ]);
     })());
 
+  common(loop.command("startup-sample <taskId> <slot>").description("Launch one guarded worker startup benchmark sample")
+    .requiredOption("--harness <id>", "Pin claude or codex for this sample", directHarnessId)
+    .requiredOption("--model <id>", "Pin the worker model")
+    .requiredOption("--effort <level>", "Pin the worker effort")
+    .requiredOption("--request <text>", "Quote the same short synthetic request for every worker in a pair"))
+    .action((taskId: string, slot: string, options: Opts & { harness: string; model: string; effort: string; request: string }) => run(async () => {
+      const loopApi = api(options);
+      const harness = resolveHarness(options.harness);
+      const result = await loopApi.launchStartupSample(taskId, slot, harness, options, { launcher: workerLauncher(loopApi, { harness: harness.id }) });
+      print(options, result, () => [`Claimed startup sample ${slot} as attempt ${result.attemptId}.`]);
+    })());
+
   common(loop.command("run").description("Run a tick every few minutes until stopped. Does nothing while the loop is off; safe to leave running")
     .option("--every <minutes>", "Minutes between ticks", "10")
     .option("--harness <id>", HARNESS_HELP, directHarnessId)
@@ -949,6 +962,7 @@ export function registerLoopCommands(program: Command): void {
               everyMinutes: prFlowMinutes(),
               ping: prFlowPing(loopApi),
               quietNow: (now) => quietNow(loopApi.store.readConfig(), now),
+              pings: () => pingChoices(loopApi.store.readConfig()),
               appUrl: loopApi.store.readConfig().appUrl,
               autoFix: process.env[PR_FLOW_AUTO_FIX_ENV] === "1",
               autoMerge: process.env[PR_FLOW_AUTO_MERGE_ENV] === "1",
@@ -1077,7 +1091,7 @@ export function workspaceBackupFor(loopApi: LoopApi, env: NodeJS.ProcessEnv = pr
     const config = loopApi.store.readConfig();
     const problem = backupStopped(home, readWorkspaceBackupConfig(configFile), now);
     const { alertedAt } = readBackupState(home);
-    if (!problem || !ping || quietNow(config, now) || (alertedAt && now.getTime() - Date.parse(alertedAt) < 24 * 60 * 60_000)) return;
+    if (!problem || !ping || !pingChoices(config).setup || quietNow(config, now) || (alertedAt && now.getTime() - Date.parse(alertedAt) < 24 * 60 * 60_000)) return;
     if (loopApi.holdFocusNotices([{ id: "workspace-backup", title: problem, project: "Arcadia" }])) return;
     await ping({ message: problem, link: config.appUrl ?? null, kind: "attention", rung: 1 });
     writeBackupState(home, { ...readBackupState(home), alertedAt: now.toISOString() });
@@ -1201,7 +1215,7 @@ interface OperatorAppModule {
     launch?: { launcher: CliWorkerLauncher; provider: string; mergeCheck?: typeof githubMergeCheck; readFixPr?: TickDeps["readFixPr"]; notify?: TickDeps["notify"]; returnPing?: TickDeps["returnPing"]; notifyOn?: () => boolean; quietNow?: (now: Date) => boolean };
     refresh?: { reader: typeof githubPrReader; store?: typeof appStoreReader; releases?: () => Promise<unknown>; everyMinutes: number };
     productHealth?: { check: () => Promise<unknown>; everyMs: number };
-    prFlow?: { list: typeof githubOpenPrs; everyMinutes: number; ping?: (ping: FlowPing) => void | Promise<void>; quietNow?: (now: Date) => boolean; appUrl?: string | null; autoFix?: boolean; autoMerge?: boolean; pull?: boolean; waySync?: () => Promise<void>; files?: typeof githubPrFiles; branchFiles?: typeof githubBranchFiles; extraRepos?: string[] };
+    prFlow?: { list: typeof githubOpenPrs; everyMinutes: number; ping?: (ping: FlowPing) => void | Promise<void>; quietNow?: (now: Date) => boolean; pings?: () => PingChoices; appUrl?: string | null; autoFix?: boolean; autoMerge?: boolean; pull?: boolean; waySync?: () => Promise<void>; files?: typeof githubPrFiles; branchFiles?: typeof githubBranchFiles; extraRepos?: string[] };
     tidySync?: { run: () => Promise<void>; request: (repoPath: string) => void; stop?: () => void };
     workspaceBackup?: { run: () => Promise<void>; stop?: () => void; health: () => BackupHealth };
     /** <workspace>/assets, served read-only at /api/v1/assets/; an older app ignores it. */

@@ -95,6 +95,7 @@ import {
   type RunningApp,
   boardFile
 } from "./board.js";
+import { ownStep, type OwnStepInput } from "./ownStep.js";
 import { activePlugins, addPlugin, listPlugins, pluginLines, pluginTask, removePlugin, turnOffPlugin, turnOnPlugin, type PluginHost } from "./plugins.js";
 import type { PluginChange, PluginStartRequest, PluginView } from "./pluginShape.js";
 import { keepMessages, nextCheckedAt } from "./instructions.js";
@@ -118,6 +119,7 @@ import { bringBackPlan, parkPlan } from "./planBurner.js";
 import { planLink } from "./returns.js";
 import { savePlan, savePlanReply, type SavePlanInput, type SavePlanResult } from "./savePlan.js";
 import { bringBack, letGo, park, planPark, planWaiting, wakeParked, type ParkWaiting, type ParkWake } from "./backBurner.js";
+import { PING_KINDS, pingChoices } from "./pingKinds.js";
 import { checkPersonaNames, DEFAULT_INDEX, namedPersonas, setPersonaNameSource, type Persona } from "./personas.js";
 import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js";
 import { mayStartIn, notePass, passedLately, pressReason, selfStartOn, startedByItself } from "./selfStart.js";
@@ -134,7 +136,8 @@ import { CliWorkerLauncher } from "./workers.js";
 import { readTaskSession, recordedWorkerSteps, taskActiveAt, taskLastOutput, taskProgress, type SessionSource, type TaskProgress, type TaskSession } from "./session.js";
 import { harnessById, type HarnessAdapter } from "./harness/index.js";
 import { agentSettingsView, checkAgentSettings } from "./agents.js";
-import { choiceWords } from "./harness/models.js";
+import { choiceWords, resolveChoice } from "./harness/models.js";
+import { sampleRequestKey, sampleVariant } from "./startupSample.js";
 import { endHold, holdChoice } from "./hold.js";
 import { recoveryFor, recoveryOn } from "./recovery.js";
 import { before, nextSteps, stillYours, type NextSteps } from "./nextStep.js";
@@ -864,6 +867,7 @@ export class LoopApi {
     return nextSteps({ ranked, steps, done: codes((step) => this.boardStepDone(step)), held: codes((step) => !!this.boardTaskOf(step)?.onHold),
       starts: starting,
       started: codes((step) => step.kind !== "you" && startedByItself(this.boardTaskOf(step), now)),
+      moving: new Set([...projects.values()].filter(({ tasks }) => tasks.some(({ status }) => status === "running")).map(({ slug }) => slug)),
       projects: [...projects.values()], since: this.waitingSince(), answers, choice: this.focusChoice()?.id, now });
   }
 
@@ -1973,6 +1977,7 @@ export class LoopApi {
       quietNights: config.quietNights !== false,
       triage: config.triage !== false,
       startSteps: config.startSteps !== false,
+      pings: pingChoices(config),
       appUrl: config.appUrl,
       push: {
         ntfy: { enabled: config.push.ntfy.enabled, server: config.push.ntfy.server, topic: config.push.ntfy.topic, keySet: Boolean(keys.ntfy.token) },
@@ -2010,6 +2015,12 @@ export class LoopApi {
     if (patch.startSteps !== undefined) {
       if (typeof patch.startSteps !== "boolean") throw new Error("Starting agents' steps must be on or off.");
       next.startSteps = patch.startSteps;
+    }
+    if (patch.pings !== undefined) {
+      for (const [kind, on] of Object.entries(patch.pings)) {
+        if (!(PING_KINDS as readonly string[]).includes(kind) || typeof on !== "boolean") throw new Error("Each kind of ping must be on or off.");
+      }
+      next.pings = { ...config.pings, ...patch.pings };
     }
     if (patch.appUrl !== undefined) next.appUrl = patch.appUrl === null || !String(patch.appUrl).trim() ? null : assertHttpUrl(String(patch.appUrl).trim(), "The app address");
     if (patch.ntfy) {
@@ -2134,6 +2145,27 @@ export class LoopApi {
    */
   launchTask(slug: string, taskId: string, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<LaunchResult> {
     return launchTask(this.workerDeps(deps), slug, taskId);
+  }
+
+  /** One benchmark task, through the same locked hand launch as an ordinary worker. */
+  launchStartupSample(taskId: string, slot: string, harness: HarnessAdapter, input: { model: string; effort: string; request: string }, deps: Pick<TickDeps, "launcher" | "spendCheck">): Promise<LaunchResult> {
+    if (this.env.ARCADIA_LOOP_WORKER) throw new Error("Only the host can launch startup samples.");
+    if (harness.id !== "claude" && harness.id !== "codex") throw new Error("Startup samples require Claude Code or Codex.");
+    if (!input.request.trim() || input.request.trim().length > 1200) throw new Error("Use a synthetic startup sample request of 1 to 1,200 characters.");
+    const full = this.workerDeps({ ...deps, provider: harness.spendProvider });
+    return withLaunchLock(full, () => {
+      const project = this.store.requireProject("arcadia");
+      const task = requireTask(project, taskId);
+      const plan = requirePlan(project, task.planId);
+      const requestKey = sampleRequestKey(slot);
+      sampleVariant(project, plan, task, () => this.store.readCards(), requestKey);
+      const resolved = resolveChoice(harness, input);
+      if (!resolved.ok) throw new Error(resolved.reason);
+      const { model, effort } = resolved.choice;
+      if (!input.model.trim() || !model || !effort) throw new Error("Pin both model and effort for a startup sample.");
+      const startupSample = { taskId, requestKey, choice: { model, effort }, request: input.request.trim() };
+      return launchTaskLocked({ ...full, model, startupSample }, project.slug, taskId, "operator", requestKey);
+    });
   }
 
   // ---- task sessions ----
@@ -2576,6 +2608,20 @@ export class LoopApi {
       // An operator mark can bring the plan's next step onto the board.
       if (step.planTask) applyOperatorSteps(board, [...projects.values()].filter((project) => !excluded.has(project.slug))
         .map((project) => project.slug === step.project ? this.store.requireProject(project.slug) : project), now, reserved);
+      return { changed: true, result: step };
+    });
+  }
+
+  /** Puts one thing the operator wrote themselves on their list (ownStep.ts). The same press again returns the step it made. */
+  addOwnStep(input: OwnStepInput): BoardStep {
+    const step = ownStep(input);
+    const { damaged } = this.focusProjects();
+    return updateWorkBoard(this.store.stateDir, this.clock(), () => damaged, (board, excluded) => {
+      const made = board.steps.find(({ code }) => code === step.code);
+      if (made) return { changed: false, result: made };
+      if (excluded.has(step.project)) throw new Error(PROJECT_UNAVAILABLE);
+      if (!board.projects.some(({ slug }) => slug === step.project)) throw new Error("That project isn't on the Focus Board.");
+      board.steps.push(step);
       return { changed: true, result: step };
     });
   }

@@ -11,6 +11,7 @@
  * save first reads the change back ("Daily starts: 12 → 20") and waits for
  * Yes; after it, Undo puts the old value back for a few seconds.
  */
+import { Chevron } from "../components/Chevron.tsx";
 import { useEffect, useState, type ReactNode } from "react";
 import { DRAWN_MARK, ICON_AUTO, ICON_NONE, INSTRUCTIONS_MAX, PUSH_CHANNELS, type Brand, type LoopSettings, type OperatorSource, type PushChannel, type RoomPush, type ThemeInput } from "../contract/operator.ts";
 import { BRAND_SWATCHES, MARK_CHOICES, markIssue } from "../contract/newProject.ts";
@@ -261,7 +262,7 @@ export type Saved = (words: string, undo: (() => Promise<unknown>) | null) => vo
 export function useRowSave<D>(before: D, onSaved: Saved) {
   const { run, busy, error } = useWrite();
   const source = useSource();
-  const [asking, setAsking] = useState<{ draft: D; lines: string[] } | null>(null);
+  const [asking, setAsking] = useState<{ draft: D; from: D; lines: string[] } | null>(null);
   const [nothing, setNothing] = useState(false);
   return {
     busy,
@@ -271,16 +272,17 @@ export function useRowSave<D>(before: D, onSaved: Saved) {
     cancel: () => setAsking(null),
     propose: (draft: D, lines: string[]) => {
       setNothing(lines.length === 0);
-      setAsking(lines.length ? { draft, lines } : null);
+      setAsking(lines.length ? { draft, from: before, lines } : null);
     },
     /** Writes the read-back change; true once it is saved, false when nothing was asked or the write was refused. */
     confirm: async (write: (s: OperatorSource, value: D, from: D) => Promise<unknown>): Promise<boolean> => {
       if (!asking) return false;
-      const { draft, lines } = asking;
-      const ok = await run((s) => write(s, draft, before).then(() => true));
+      // What was read back is what is saved, even if the settings changed elsewhere meanwhile.
+      const { draft, from, lines } = asking;
+      const ok = await run((s) => write(s, draft, from).then(() => true));
       if (!ok) return false;
       setAsking(null);
-      onSaved(lines.join("; "), () => write(source, before, draft));
+      onSaved(lines.join("; "), () => write(source, from, draft));
       return true;
     }
   };
@@ -821,10 +823,3 @@ export function SourceMark({ source }: { source: RowSource }) {
   );
 }
 
-export function Chevron({ open }: { open: boolean }) {
-  return (
-    <svg className="glyph sz-sm" viewBox="0 0 16 16" aria-hidden="true">
-      <path d={open ? "M4 6 L8 10 L12 6" : "M6 4 L10 8 L6 12"} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}

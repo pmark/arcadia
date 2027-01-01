@@ -33,7 +33,7 @@ export function collectPings(context: CollectorContext): TimelineEvent[] {
         source: "pings",
         kind: "ping.created",
         workKind: workKindFor("ping.created"),
-        summary: `Ping (${row.kind}${row.status === "sent" ? ", delivered" : ", pending"}): ${row.message}`,
+        summary: `Ping (${row.kind}${row.status === "sent" ? (row.sent_at ? ", delivered" : ", recorded, not sent") : ", pending"}): ${row.message}`,
         actor: who?.actor,
         attention: row.kind === "attention",
         evidence: [{ kind: "row", value: `operator_pings/${row.id}` }],

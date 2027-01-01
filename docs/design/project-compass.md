@@ -23,6 +23,17 @@ The compass only reads what the page already holds. Every move is an existing op
 
 With a host that serves the shared status, the compass shows the **Do this next** panel (docs/design/zen-work-snapshot.md, "Project and Focus show the same next step") in place of its own heading, so Focus and the Project page name the same milestone, top action and idle cause. The compass keeps its read, wondering and menu, without its own "Best next move".
 
+## How it looks
+
+The operator, 2027-01-01, on this page: "mediocre at best". It now opens on one thing (`components/ProjectNext.tsx`):
+
+1. **The step**, set large, with one line on why, its time and one press. "Why this, and what comes next" holds the wait, the consequence, the order and the next steps.
+2. **The goal**: the milestone, its progress and what is running.
+3. **What Arcadia sees**: the read, its evidence and its other moves, behind one row.
+4. **Also here**: talk to the coordinator, catch me up, the conversation and the vision, a row each.
+
+The facts are the ones Focus shows, from the same read. On a phone nothing floats over the page while it has nothing to say: the companion, an idle Catch me up and a merge button with nothing ready are hidden, since the page has a row for each.
+
 ## Later
 
 - Show the project's declared vision above the plan, from the Vision board, without slowing the page.

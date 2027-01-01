@@ -281,6 +281,7 @@ describe("the portfolio's shared settings", () => {
       quietNights: true,
       triage: true,
       startSteps: true,
+      pings: { merge: true, stopped: true, broken: true, setup: true, dates: true, questions: false, permission: false, reminders: false, done: false, agents: false },
       appUrl: null,
       push: {
         ntfy: { enabled: false, server: "https://ntfy.sh", topic: null, keySet: false },

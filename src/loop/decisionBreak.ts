@@ -11,6 +11,7 @@
  * comes back at the first break after its return time. Urgent ones (customer
  * harm now) are never batched here: they follow the focus firewall.
  */
+import { KEPT_IN_APP } from "./pingKinds.js";
 import type { CardsFile, LoopStore } from "./store.js";
 import { activeFocus, focusAlerts } from "./focusFirewall.js";
 import type { DecisionCard } from "./types.js";
@@ -115,7 +116,7 @@ export function decisionBreakView(file: CardsFile, order: readonly RankedWork[] 
       // Offered at this break: still asked here. Offered at an earlier one and left open: never asked twice.
       if (offer.key === current?.key) view.decisions.push({ ...item, offeredAt: offer.at, ...(off ? { backFrom: off.at } : {}) });
       else view.stillOpen.push({ ...item, offeredAt: offer.at });
-    } else if (!off && card.batchId !== null && card.batchId !== BREAK_DELIVERY) {
+    } else if (!off && card.batchId !== null && card.batchId !== BREAK_DELIVERY && card.batchId !== KEPT_IN_APP) {
       // Already asked by a ping (a focus alert, or a digest before the focus): listed, never asked twice.
       const batch = file.batches.find(({ id }) => id === card.batchId);
       view.stillOpen.push(batch ? { ...item, offeredAt: batch.createdAt } : item);

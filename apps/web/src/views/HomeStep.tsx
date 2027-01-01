@@ -9,9 +9,9 @@ import { useSitesWaiting } from "../client/siteWaiting.ts";
 import { isAskCard, type ProjectSummary } from "../contract/operator.ts";
 import { needsYouNow } from "../design/attention.ts";
 import { canClear, clearTitle, oldAsks } from "../design/nextWords.ts";
-import { Best, Left, withoutCovered, type Undo } from "./NextStep.tsx";
+import { Best, Finished, Left, withoutCovered, type Undo } from "./NextStep.tsx";
 import { plainTitle } from "./one.ts";
-import { Chevron } from "./Settings.tsx";
+import { Chevron } from "../components/Chevron.tsx";
 
 /**
  * The operator's next best step at the top of the list Operator opens on
@@ -32,8 +32,9 @@ export function HomeStep({ next: all, projects, live }: { next: NextSteps; proje
     arrived.current = false;
   }, []);
   const next = withoutCovered(all, new Set(sites.flatMap(({ steps }) => steps)));
+  const more = next.order.length > 1;
   const projectOf = (slug: string) => projects.find((project) => project.slug === slug) ?? null;
-  const { list, index } = placeIn(next.order, visit);
+  const { going, list, index } = placeIn(next.order, visit);
   const step = list[index];
   const old = oldAsks((cards.data ?? []).filter((card) => isAskCard(card) && needsYouNow(card)), Date.now()).length;
   const last = resume.data && !(step?.target.kind === "step" && step.target.id === resume.data.code) ? resume.data : null;
@@ -41,18 +42,18 @@ export function HomeStep({ next: all, projects, live }: { next: NextSteps; proje
   // Passing over the last one comes back round to the first.
   const pass = () => setVisit({ skipped: list.every(({ id }) => id === step.id || visit.skipped.includes(id)) ? visit.skipped.filter((id) => !list.some((other) => other.id === id)) : [...visit.skipped, step.id] });
   const clear = canClear(next, old);
-  const more = next.order.length > 1;
   return (
     <div className="next-step world-next">
       {left && <Left did={left} live={live} onUndone={() => setLeft(null)} />}
-      {step && <Best key={step.id} under hear={!arrived.current} step={step} lead={index === 0 ? "Your next best step" : "You could also do this"} only={list.length === 1} project={projectOf(step.project)} board={board.data ?? null} live={live} quiet={false} onPass={pass} onLeft={setLeft} />}
-      {(clear || more || last) && (
-        <nav className="panel world-rows" aria-label="More ways to go on">
-          {clear && <a className="world-row" href={href({ name: "next" })}><span className="grow">{clearTitle(next, old)}</span><Chevron open={false} /></a>}
-          {more && <a className="world-row" href={href({ name: "next" })}><span className="grow">Fit steps to the time I have</span><Chevron open={false} /></a>}
+      {visit.run && going.length === 0 ? <Finished under minutes={visit.run.minutes} more={next.order.length > 0} onMore={() => setVisit({ run: null, skipped: [] })} /> : step && <Best key={step.id} under hear={!arrived.current} step={step} lead={index === 0 ? "Your next best step" : "You could also do this"} only={list.length === 1} project={projectOf(step.project)} board={board.data ?? null} live={live} quiet={false} onPass={pass} onLeft={setLeft} />}
+      {(step || clear || more || last) && (
+        <nav className="panel tap-rows" aria-label="More ways to go on">
+          <a className="tap-row" href={href({ name: "todo" })}><span className="grow">My to-do list</span><Chevron open={false} /></a>
+          {clear && <a className="tap-row" href={href({ name: "next" })}><span className="grow">{clearTitle(next, old)}</span><Chevron open={false} /></a>}
+          {more && <a className="tap-row" href={href({ name: "next" })}><span className="grow">Fit steps to the time I have</span><Chevron open={false} /></a>}
           {last && (
             <Scope kind="project" brand={lastProject?.brand ?? null}>
-              <a className="world-row" href={href({ name: "board", step: null, focus: { kind: "step", id: last.code } })}>
+              <a className="tap-row" href={href({ name: "board", step: null, focus: { kind: "step", id: last.code } })}>
                 {lastProject && <Mark brand={lastProject.brand} size="lg" fallback={lastProject.title} project={lastProject.slug} decorative />}
                 <span className="grow"><span className="t-small world-note">{`You had this open${lastProject ? ` in ${lastProject.title}` : ""}`}</span><span>{plainTitle(last.title)}</span></span>
                 <Chevron open={false} />

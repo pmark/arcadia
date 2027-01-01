@@ -55,6 +55,7 @@ import { isZenHome, useSavedHome } from "./client/zen.ts";
 import { Ambient } from "./views/Ambient.tsx";
 import { Zen } from "./views/Zen.tsx";
 import { NextStepPage } from "./views/NextStep.tsx";
+import { TodoPage } from "./views/Todo.tsx";
 import { ZenTalk } from "./views/ZenTalk.tsx";
 import { One } from "./views/One.tsx";
 import { World } from "./views/World.tsx";
@@ -189,6 +190,8 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
   const holding = handoff.side === "stage" && heldView ? heldView : null;
   const asRemote = handoff.side === "remote";
   const diary = place.name === "diary";
+  /** These show one thing at a time, and nothing floats over it. */
+  const oneThing = place.name === "next" || place.name === "todo";
   const zenTalk = place.name === "zen-talk";
   const recapActive = recap.phase === "writing" || recap.phase === "voicing" || recap.phase === "playing";
   const { phase: recapPhase, stop: stopRecap } = recap;
@@ -217,6 +220,8 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
               <Held label={holding.label} />
             ) : place.name === "next" ? (
               <NextStepPage />
+            ) : place.name === "todo" ? (
+              <TodoPage />
             ) : one ? (
               world ? <World recap={<CatchUpFab recap={recap} />} recapOn={recapActive} /> : <One recap={<CatchUpFab recap={recap} />} />
             ) : calm ? (
@@ -262,11 +267,11 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
             ) : place.name === "settings" ? (
               <PortfolioSettingsView row={place.row} field={place.field} />
             ) : place.name === "display" ? null : (
-              <Project slug={place.slug} tab={place.tab} sheet={place.sheet} row={place.row ?? null} field={place.field ?? null} experiment={place.experiment ?? null} />
+              <Project recap={recap} slug={place.slug} tab={place.tab} sheet={place.sheet} row={place.row ?? null} field={place.field ?? null} experiment={place.experiment ?? null} />
             )}
           </main>
         </Scope>
-        {place.name !== "remote" && !calm && !diary && !zenTalk && place.name !== "next" && (
+        {place.name !== "remote" && !calm && !diary && !zenTalk && !oneThing && (
           // The bottom-right corner: the merge button beside the folded companion, neither over the other.
           // One landmark, so VoiceOver's rotor reaches both from anywhere.
           // While a question waits on the page, app.css reserves this corner row (.corner::before).
@@ -276,7 +281,7 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
           </aside>
         )}
         {/* "Catch me up" on every place, Zen's calm home too: the recap, read aloud where the operator is. */}
-        {place.name !== "remote" && !one && !zenTalk && ((!diary && place.name !== "next") || recapActive) && <CatchUpFab recap={recap} />}
+        {place.name !== "remote" && !one && !zenTalk && ((!diary && !oneThing) || recapActive) && <CatchUpFab recap={recap} />}
         {(labs || paired) && <CaptionDock />}
         {(labs || paired) && !asRemote && <StageSync portfolio={portfolio.data ?? null} />}
         {asRemote && !diary && <FollowStage />}
@@ -317,7 +322,7 @@ function Places() {
     <nav className="places" aria-label="Places" data-busy={busy ? "" : undefined} data-place={place.name}>
       {/* First in the header, so a phone with no browser back can go back. */}
       {!(phone && tabs) && <BackButton place={place} portfolio={p ?? null} />}
-      <a className="place place-home" href={href({ name: "board", step: null, ...(markToZen ? { home: "zen" as const } : {}) })} aria-label={markToZen ? "arcadia: Back to Zen" : "arcadia: Home"}>
+      <a className="place place-home" href={href({ name: "board", step: null, ...(markToZen ? { home: "zen" as const } : {}) })} aria-label={markToZen ? "arcadia: Back to the calm view" : "arcadia: Home"}>
         <Scope kind="portfolio" brand={p?.brand ?? null}>
           {p?.brand ? (
             <Mark brand={p.brand} size="lg" fallback="arcadia" />
@@ -336,8 +341,8 @@ function Places() {
       </a>
       {/* Out of the calm home (Full view, or a link to one place): one way back. */}
       {!phone && !calmHome && place.name !== "remote" && (
-        <a className="btn btn-quiet zen-back" href={href({ name: "board", step: null, home: "zen" })} aria-label="Back to Zen">
-          <span aria-hidden="true">‹ </span>Zen
+        <a className="btn btn-quiet zen-back" href={href({ name: "board", step: null, home: "zen" })} aria-label="Back to the calm view">
+          <span aria-hidden="true">‹ </span>Calm view
         </a>
       )}
       {tabs && (
@@ -401,6 +406,7 @@ function ChromeTools({ labs, one = false, onOffDuty }: { labs: boolean; one?: bo
   return (
     <div className="chrome-tools">
       {labs && <ActivityTicker quiet={phone} />}
+      <TodoLink />
       {phone ? <UpdateStatus update={update} /> : <UpdateButton update={update} />}
       {!phone && <Weather />}
       {!phone && <a className="btn btn-quiet" href={href({ name: "diary" })}>Operator diary</a>}
@@ -427,6 +433,20 @@ function ChromeTools({ labs, one = false, onOffDuty }: { labs: boolean; one?: bo
         <SchemeSwitch />
       </>}
     </div>
+  );
+}
+
+/** The to-do list, one press away on every screen. */
+function TodoLink() {
+  const place = usePlace();
+  if (place.name === "remote" || place.name === "pair") return null;
+  return (
+    <a className="btn btn-quiet" href={href({ name: "todo" })} aria-label="My to-do list" title="My to-do list" aria-current={place.name === "todo" ? "page" : undefined}>
+      <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M1.8 4.2 3 5.4 5.2 2.8M1.8 11.2 3 12.4 5.2 9.8M8 4.2h6.2M8 11.2h6.2" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+      <span className="tool-word">To-do</span>
+    </a>
   );
 }
 

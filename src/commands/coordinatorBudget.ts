@@ -587,6 +587,7 @@ export function runCoordinatorBudgetCheck(
           kind: "attention",
           link: dashboardLink(options.dashboardUrl, "/production"),
           agent: PING_AGENT,
+          routine: true,
           episodeKey: budgetEpisodeKey(read.agent, read.sessionId, decision.page),
           // A silence is its own episode in the outbox too, so a later silence is not taken for this one.
           episodeAfter: found.silentSince ?? read.episodeStart,

@@ -22,6 +22,9 @@ import type { LoopProject } from "./types.js";
 /** A return older than this is never pinged: it would be news from the past. */
 export const RETURN_PING_HOURS = 24;
 
+/** A date this close pings, once, while the step is still the operator's to do. */
+export const DUE_PING_HOURS = 24;
+
 export interface ReturnPing {
   project: string;
   message: string;
@@ -29,7 +32,7 @@ export interface ReturnPing {
   link: string | null;
   kind: "attention";
   /** What came back, and when its ping was claimed: lets an undelivered ping be released. */
-  ref: { plan: string; claimedAt: string } | { step: string; claimedAt: string };
+  ref: { plan: string; claimedAt: string } | { step: string; claimedAt: string } | { due: string; date: string; claimedAt: string };
 }
 
 /** Whether a board step counts as done for the back burner, and whether its task is at work or waiting on the operator. */
@@ -75,6 +78,13 @@ export function wakeBoardSteps(store: LoopStore, now: Date): string[] {
 
 function due(back: BoardCameBack | null | undefined, now: Date): back is BoardCameBack {
   return !!back && !back.pingedAt && now.getTime() - Date.parse(back.at) < RETURN_PING_HOURS * 3_600_000;
+}
+
+/** The operator's own open step whose date comes within a day, not pinged about that date yet. */
+function dueSoon(step: BoardStep, now: Date): boolean {
+  if (step.kind !== "you" || step.doneAt || step.letGo || step.parked || !step.consequenceAt || step.duePinged === step.consequenceAt) return false;
+  const left = Date.parse(step.consequenceAt) - now.getTime();
+  return left > 0 && left <= DUE_PING_HOURS * 3_600_000;
 }
 
 /** "9:30 AM PST" in the zone. */
@@ -128,7 +138,8 @@ export function takeReturnPings(store: LoopStore, now: Date, appUrl: string | nu
   }
   const board = readBoard(store.stateDir);
   const steps = board?.steps.filter((step) => due(step.cameBack, now)) ?? [];
-  if (board && steps.length) {
+  const dated = board?.steps.filter((step) => dueSoon(step, now) && !steps.includes(step)) ?? [];
+  if (board && (steps.length || dated.length)) {
     for (const step of steps) {
       step.cameBack!.pingedAt = at;
       const title = board.projects.find((entry) => entry.slug === step.project)?.title ?? step.project;
@@ -138,6 +149,18 @@ export function takeReturnPings(store: LoopStore, now: Date, appUrl: string | nu
         link: stepLink(appUrl, step.code),
         kind: "attention",
         ref: { step: step.code, claimedAt: at }
+      });
+    }
+    for (const step of dated) {
+      step.duePinged = step.consequenceAt;
+      const title = board.projects.find((entry) => entry.slug === step.project)?.title ?? step.project;
+      const day = new Date(step.consequenceAt!).toLocaleDateString("en-US", { timeZone: zoneOf(step.project), weekday: "long" });
+      pings.push({
+        project: step.project,
+        message: `Due ${day}, ${clock(step.consequenceAt!, zoneOf(step.project))}, in ${title}: "${clip(step.title)}".${step.waitingCost ? ` ${clip(step.waitingCost)}` : ""}`,
+        link: stepLink(appUrl, step.code),
+        kind: "attention",
+        ref: { due: step.code, date: step.consequenceAt!, claimedAt: at }
       });
     }
     board.updatedAt = at;
@@ -165,10 +188,16 @@ export function releaseReturnPings(store: LoopStore, pings: ReturnPing[], now: D
     }, now);
   }
   const steps = pings.flatMap((ping) => ("step" in ping.ref ? [ping.ref] : []));
-  if (!steps.length) return;
+  const dated = new Map(pings.flatMap((ping) => ("due" in ping.ref ? [[ping.ref.due, ping.ref.date] as const] : [])));
+  if (!steps.length && !dated.size) return;
   const board = readBoard(store.stateDir);
   if (!board) return;
   let changed = false;
+  for (const step of board.steps) {
+    if (!step.duePinged || dated.get(step.code) !== step.duePinged) continue;
+    delete step.duePinged;
+    changed = true;
+  }
   for (const ref of steps) {
     const back = board.steps.find((step) => step.code === ref.step)?.cameBack;
     if (back?.pingedAt === ref.claimedAt) {

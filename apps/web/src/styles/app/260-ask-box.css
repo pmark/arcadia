@@ -2,11 +2,25 @@
 .ask-box {
   gap: var(--space-gap-related);
 }
+/* The words come first and keep room for a sentence. Where the tools don't fit beside them, they take the line below, together. */
 .ask-composer {
   position: relative;
+  flex-wrap: wrap;
 }
 .ask-composer textarea {
+  flex: 1000 1 calc(6 * var(--size-target-min));
   min-inline-size: 0;
+}
+.ask-tools {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  min-inline-size: 0;
+  align-items: center;
+  gap: var(--space-gap-tight);
+}
+.ask-tools > [type="submit"] {
+  margin-inline-start: auto;
 }
 .ask-mention-button {
   min-inline-size: var(--size-target-min);
@@ -58,18 +72,6 @@
 @media (max-width: 700px) {
   .ask-composer:has(.ask-mention-button) {
     gap: var(--space-gap-tight);
-  }
-}
-@media (max-width: 390px) {
-  /* On narrow phones the picture and microphone controls can both be present. */
-  .ask-composer:has(.ask-attach):has(.ask-talk) {
-    flex-wrap: wrap;
-  }
-  .ask-composer:has(.ask-attach):has(.ask-talk) textarea {
-    flex-basis: calc(100% - 2 * var(--size-target-min) - 3 * var(--space-gap-tight));
-  }
-  .ask-composer:has(.ask-attach):has(.ask-talk) .ask-mention-button {
-    margin-inline-start: auto;
   }
 }
 /* No connection (components/OfflineBar.tsx). */

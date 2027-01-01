@@ -23,7 +23,7 @@ import { portfolioSettingsHref } from "../design/settingsRows.ts";
 import { timeBox } from "../design/timeBox.ts";
 import { Part } from "./NextPart.tsx";
 import { OldAsks } from "./OldAsks.tsx";
-import { Chevron } from "./Settings.tsx";
+import { Chevron } from "../components/Chevron.tsx";
 import { plainTitle } from "./one.ts";
 
 const BOXES = [5, 15, 30, 60];
@@ -150,14 +150,15 @@ function Names({ steps, projectOf }: { steps: NamedStep[]; projectOf: (slug: str
 }
 
 /** The end of a sitting. Once said, it isn't said again on the next visit. */
-function Finished({ minutes, more, onMore }: { minutes: number; more: boolean; onMore: () => void }) {
+export function Finished({ minutes, more, under = false, onMore }: { minutes: number; more: boolean; /** The page has a heading of its own. */ under?: boolean; onMore: () => void }) {
+  const Heading = under ? "h2" : "h1";
   useEffect(endVisit, []);
   return (
     <div className="panel zen-panel stack">
-      <h1 className="t-title row zen-sentence"><StatusGlyph status="done" size="lg" /><span>That's your {minutes} minutes.</span></h1>
+      <Heading className="t-title row zen-sentence"><StatusGlyph status="done" size="lg" /><span>That's your {minutes} minutes.</span></Heading>
       <p className="zen-line">Nothing you picked is left to do.{more ? " The rest can wait." : ""}</p>
-      <a className="btn btn-primary btn-large" href={href({ name: "board", step: null, home: "zen" })}>Back to calm</a>
-      {more && <button type="button" className="btn btn-quiet" onClick={onMore}>Keep going</button>}
+      {!under && <a className="btn btn-primary btn-large" href={href({ name: "board", step: null, home: "zen" })}>Back to calm</a>}
+      {(more || under) && <button type="button" className={under ? "btn btn-primary btn-large" : "btn btn-quiet"} onClick={onMore}>{more ? "Keep going" : "OK"}</button>}
     </div>
   );
 }

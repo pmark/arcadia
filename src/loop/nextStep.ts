@@ -30,6 +30,9 @@ export const LONG_WAIT_DAYS = 5;
 const URGENT_MS = 12 * 3_600_000;
 const DAY_MS = 86_400_000;
 
+/** When a step the operator puts off comes back by itself, and why then. */
+export interface ComesBack { days: number; why: string }
+
 /** Why a step stands where it does, most pressing first. */
 export type NextReason = "chosen" | "harm" | "due" | "unblocks" | "waited" | "opens" | "ready";
 
@@ -50,6 +53,8 @@ export interface NextStep {
   opens: number;
   /** A part left to do has a command for the Mac. */
   desk: boolean;
+  /** When it returns if it is put off now. Only on a step: a question waits for its answer. */
+  back?: ComesBack;
   /** The step as read, so a press on words that changed is refused (board.ts stepSelectionRevision). */
   revision?: string;
 }
@@ -70,7 +75,7 @@ export interface HandOver {
 }
 
 /** A step of the operator's named for one tap. */
-export interface NamedStep { code: string; project: string; title: string; revision?: string }
+export interface NamedStep { code: string; project: string; title: string; revision?: string; /** On `prepare` only: when it returns if it is put off now. */ back?: ComesBack }
 
 /** One group nobody has touched for days: is it still the operator's to do? */
 export type StillYours = Pick<AsideAsk, "key" | "project" | "label" | "codes" | "titles" | "reason"> & { scope: AsideScope; since: string };
@@ -89,8 +94,8 @@ export interface NextSteps {
 
 type Step = BoardStep & { selectionRevision?: string };
 
-/** Hand-written groups are ordered lists. Deploys and plan steps only share a heading. */
-const ordered = (step: BoardStep): boolean => step.group !== DEPLOY_GROUP && step.group !== OPERATOR_GROUP && !step.planTask && !step.deploys?.length;
+/** Hand-written groups are ordered lists. Deploys, plan steps and the operator's own additions only share a heading. */
+const ordered = (step: BoardStep): boolean => step.group !== DEPLOY_GROUP && step.group !== OPERATOR_GROUP && !step.own && !step.planTask && !step.deploys?.length;
 const allTicked = (step: BoardStep): boolean => !!step.instructions?.length && step.instructions.every((_, index) => step.checked?.includes(index));
 
 /** Put off with no day to come back: the group goes on without it. */
@@ -108,6 +113,8 @@ const WRITTEN_OUT = 3;
 
 /** Nothing was prepared for the operator: no time or recommendation, its own or estimated, no links or words, and not written out or begun. */
 function unprepared(step: BoardStep): boolean {
+  // What the operator wrote themselves, they know how to do.
+  if (step.own) return false;
   if (step.checked?.length || (step.instructions?.length ?? 0) >= WRITTEN_OUT) return false;
   return step.kind === "you" && stepMinutes(step) === null && !step.estimate?.minutes && !step.estimate?.recommendation &&
     !hasRecommendation(step.instructions ?? []) && !(step.instructions ?? []).some((line) => line.command || line.link || line.message);
@@ -142,6 +149,29 @@ export function stillYours(steps: readonly BoardStep[], projects: readonly Aside
   });
 }
 
+/** What nothing waits for comes back this much later each time it is put off, and never later than the longest. */
+const QUIET_BACK_DAYS = 7;
+const LONGEST_BACK_DAYS = 28;
+
+/**
+ * When a step that is put off comes back: sooner the more it matters. Harm or
+ * a time that is here brings it back tomorrow, a date ahead of time, work that
+ * waits for it in two days, a project that is moving in three, and the rest in
+ * a week, twice as long each time it was put off before.
+ */
+export function comesBack({ reason, opens = 0, due = Infinity, moving = false, times = 0, now }: { reason: NextReason; /** Later steps that start after it. */ opens?: number; /** When delay starts to cost, in ms. */ due?: number; moving?: boolean; /** How often it was put off before. */ times?: number; now: Date }): ComesBack {
+  const left = (due - now.getTime()) / DAY_MS;
+  if (reason === "harm") return { days: 1, why: "Customers or money are affected." };
+  if (reason === "due" || left < 2) return { days: 1, why: "Its time is nearly up." };
+  const quiet = Math.min(LONGEST_BACK_DAYS, QUIET_BACK_DAYS * 2 ** Math.min(times, 2));
+  const back = reason === "chosen" ? { days: 2, why: "You had put it first." }
+    : reason === "unblocks" || opens > 0 ? { days: 2, why: "Other work waits for it." }
+    : moving && times === 0 ? { days: 3, why: "Its project is moving now." }
+    : { days: quiet, why: times ? "Nothing waits for it, and you put it off before." : "Nothing waits for it." };
+  const before = Math.floor(left) - 1;
+  return before < back.days ? { days: Math.max(1, before), why: "That's ahead of its date." } : back;
+}
+
 const RANK: Record<NextReason, number> = { chosen: -1, harm: 0, due: 1, unblocks: 2, waited: 3, opens: 4, ready: 5 };
 const pieces = (n: number, one: string, many: string) => (n === 1 ? `One ${one}` : `${n} ${many}`);
 
@@ -162,12 +192,14 @@ export interface NextInput {
   /** Since when each item has been the operator's to act on, by its id (triage.ts operatorSince). */
   since: ReadonlyMap<string, string>;
   answers?: readonly AsideAnswer[];
+  /** Projects with an agent at work now. */
+  moving?: ReadonlySet<string>;
   /** The item the operator chose to keep first (focusCommitment.ts), which nothing here outranks. */
   choice?: string | null;
   now: Date;
 }
 
-export function nextSteps({ ranked, steps, done = new Set(), held = new Set(), starts = new Set(), started = new Set(), projects, since, answers = [], choice, now }: NextInput): NextSteps {
+export function nextSteps({ ranked, steps, done = new Set(), held = new Set(), starts = new Set(), started = new Set(), projects, since, answers = [], moving = new Set(), choice, now }: NextInput): NextSteps {
   const out: NextSteps = { order: [], hand: [], prepare: [], finished: [], still: stillYours(steps, projects, since, answers, now), behind: [] };
   // One that is about to carry on is told once, as starting.
   const recent = steps.filter(({ code }) => started.has(code) && !starts.has(code));
@@ -215,14 +247,16 @@ export function nextSteps({ ranked, steps, done = new Set(), held = new Set(), s
       opens: opening,
       ready: "It's ready, and nothing else is waiting on it."
     }[reason];
+    const back = step && comesBack({ reason, opens, due, moving: moving.has(step.project), times: step.parkedTimes ?? 0, now });
     // Urgent things are shown as they are. Anything else that arrived bare goes to an agent first.
     if (named && !pressing && unprepared(step)) {
-      out.prepare.push(named);
+      out.prepare.push({ ...named, ...(back ? { back } : {}) });
       continue;
     }
     out.order.push({
       id: work.id, project: work.project, title: work.title, target: work.target, reason, why,
       minutes: step ? stepMinutes(step) ?? step.estimate?.minutes?.value ?? null : work.effortMinutes, since: from, opens, desk: step ? stepNeedsDesk(step) : false,
+      ...(back ? { back } : {}),
       ...(named?.revision ? { revision: named.revision } : {})
     });
   }

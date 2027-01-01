@@ -80,8 +80,10 @@ export interface PrFlowView {
   autoMerge?: boolean;
   /** Repositories it sweeps. */
   repos: string[];
-  /** Why the last sweep fell short, e.g. a repository gh couldn't read. */
+  /** Warnings from the last sweep, including checkout, GitHub and notification failures. */
   problems: string[];
+  /** Repositories whose open PRs couldn't be listed. A partial sweep only returns PRs from readable repositories. Absent from older hosts. */
+  unreadRepos?: string[];
   /** What merged in the last week, newest first. Absent from older hosts. */
   landed?: FlowLanded[];
 }

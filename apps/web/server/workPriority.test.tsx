@@ -103,7 +103,7 @@ it("applies the same host revision in Zen, Focus and Project, while holding an o
   const scope = (el: HTMLElement) => el.querySelector<HTMLElement>("[data-work-revision]")!;
   expect(scope(focus.el).textContent).toContain(critical.title);
   expect(scope(project.el).textContent).toContain("Review Alpha");
-  expect(scope(project.el).textContent).toContain(`Unblock more work elsewhere · ${critical.title}`);
+  expect(scope(project.el).textContent).toContain(`Another project's step frees more work: ${critical.title}`);
   expect(scope(project.el).dataset.workRevision).toBe(scope(focus.el).dataset.workRevision);
   expect((await ROUTES.workPriority.call(zen.source))?.ranked.some((item) => item.target.id === release.id)).toBe(false);
 

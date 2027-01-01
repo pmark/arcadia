@@ -287,6 +287,7 @@ describe("morning delivery", () => {
     expect(built).toEqual(["2026-11-23"]);
     // 8:00 and 8:01 AM: the night of 11-24, once.
     const first = await runOvernightTimerStep({ workspace: root }, at("2026-11-25T16:00:00Z"));
+    expect(sent[0]).toMatchObject({ kind: "fyi", report: true });
     const second = await runOvernightTimerStep({ workspace: root }, at("2026-11-25T16:01:00Z"));
     const later = await runOvernightTimerStep({ workspace: root }, at("2026-11-26T02:00:00Z"));
     expect(built).toEqual(["2026-11-23", "2026-11-24"]);

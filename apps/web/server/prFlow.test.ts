@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { DraftAuthor, FlowLedger, FlowPing, OpenPr, PrFile } from "../../../src/loop/prFlow.ts";
+import type { DraftAuthor, FlowLedger, FlowPing, MergePings, OpenPr, PrFile } from "../../../src/loop/prFlow.ts";
 import type { PullState } from "./coordinatorActions.ts";
 import type { SyncResult } from "../../../src/loop/syncMain.ts";
 import { createPrFlow, type PrFlowApiLike, type PrFlowOptions } from "./prFlow.ts";
@@ -30,7 +30,7 @@ function open(over: Partial<OpenPr> = {}): OpenPr {
   };
 }
 
-function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error; base?: Record<string, string> | Error; sync?: SyncResult[]; way?: { slug: string | null; line: string }[]; project?: string | null; fixing?: boolean; author?: DraftAuthor; gaps?: string[]; refuseFix?: boolean; refuseReady?: number; quietNow?: () => boolean; holdFocusNotices?: PrFlowApiLike["holdFocusNotices"]; list?: () => "ok" | "down"; during?: () => Promise<void> } = {}) {
+function harness(opts: { prs?: OpenPr[]; repos?: string[]; verdicts?: Record<string, ReviewReceipt["verdict"] | "running">; pull?: Partial<PullState>; launch?: boolean; autoFix?: boolean; afterRepublish?: string; republishSends?: boolean; autoMerge?: boolean; files?: PrFile[] | Error; base?: Record<string, string> | Error; sync?: SyncResult[]; way?: { slug: string | null; line: string }[]; project?: string | null; fixing?: boolean; author?: DraftAuthor; gaps?: string[]; refuseFix?: boolean; refuseReady?: number; quietNow?: () => boolean; mergePings?: () => MergePings; holdFocusNotices?: PrFlowApiLike["holdFocusNotices"]; list?: (repo: string) => "ok" | "down"; during?: () => Promise<void> } = {}) {
   const verdicts = opts.verdicts ?? { abc1234: "pass" };
   const started: ReviewRequest[] = [];
   const republished: string[] = [];
@@ -79,15 +79,16 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
   const dir = mkdtempSync(join(tmpdir(), "pr-flow-"));
   let clock = NOW;
   let badReads = 0;
+  let failPings = 0;
   const make = () => createPrFlow({
     api,
-    list: async () => {
-      if (opts.list?.() === "down") throw new Error("HTTP 502");
-      const prs = [...(opts.prs ?? [open()])];
+    list: async (repo) => {
+      if (opts.list?.(repo) === "down") throw new Error("HTTP 502");
+      const prs = (opts.prs ?? [open()]).filter((pr) => pr.repo === repo);
       await opts.during?.();
       return prs;
     },
-    repos: async () => ["acme/storefront"],
+    repos: async () => opts.repos ?? ["acme/storefront"],
     projectOf: async (repo) => (opts.project !== undefined ? opts.project : repo === "acme/storefront" ? "storefront" : null),
     reviews,
     pulls: {
@@ -129,16 +130,18 @@ function harness(opts: { prs?: OpenPr[]; verdicts?: Record<string, ReviewReceipt
     settleMs: 1,
     resweepMs: 60 * 60_000,
     ping: (p) => {
+      if (failPings-- > 0) throw new Error("no channel answered");
       pings.push(p);
     },
     quietNow: opts.quietNow,
+    mergePings: opts.mergePings,
     appUrl: "http://mac.local:3031",
     logFile: join(dir, "log.jsonl"),
     log: { read: () => [], append: async (message: unknown) => void notes.push(JSON.stringify(message)) } as unknown as PrFlowOptions["log"],
     now: () => clock
   });
   const flow = make();
-  return { flow, restart: make, failReads: (n: number) => void (badReads = n), pull, notes, calls, started, queued, republished, pings, fixes, logFile: join(dir, "log.jsonl"), setClock: (d: Date) => (clock = d), getLedger: () => ledger };
+  return { flow, restart: make, failReads: (n: number) => void (badReads = n), failPings: (n: number) => void (failPings = n), pull, notes, calls, started, queued, republished, pings, fixes, logFile: join(dir, "log.jsonl"), setClock: (d: Date) => (clock = d), getLedger: () => ledger };
 }
 
 describe("PR flow sweep", () => {
@@ -196,6 +199,33 @@ describe("PR flow sweep", () => {
     expect(h.pings).toHaveLength(1);
   });
 
+  it("says it at the next sweep when the one mention reached nobody", async () => {
+    const h = harness({ mergePings: () => ({ merge: true, reminders: false }) });
+    const after = async (minutes: number) => { h.setClock(new Date(NOW.getTime() + minutes * 60_000)); await h.flow.sweep(); };
+    await h.flow.sweep();
+    h.failPings(1);
+    await after(20);
+    expect(h.pings).toEqual([]);
+    await after(25);
+    await after(400);
+    expect(h.pings).toHaveLength(1);
+  });
+
+  it("mentions a ready pull request once when reminders are off, and never when merges are", async () => {
+    let choice = { merge: true, reminders: false };
+    const h = harness({ mergePings: () => choice });
+    const after = async (minutes: number) => { h.setClock(new Date(NOW.getTime() + minutes * 60_000)); await h.flow.sweep(); };
+    await h.flow.sweep();
+    await after(20);
+    expect(h.pings.map((p) => p.message)).toEqual([expect.stringMatching(/^Ready for you to merge: /)]);
+    await after(400);
+    await after(1500);
+    expect(h.pings).toHaveLength(1);
+    choice = { merge: false, reminders: true };
+    await after(3000);
+    expect(h.pings).toHaveLength(1);
+  });
+
   it("starts a review of a head that needs one, once per head", async () => {
     const h = harness({ verdicts: {} });
     const view = await h.flow.sweep();
@@ -236,6 +266,23 @@ describe("PR flow sweep", () => {
     const view = await h.flow.sweep();
     expect(readFileSync(h.logFile, "utf8")).toContain('"move":"pull"');
     expect(view.problems).toEqual(["storefront: local main wasn't updated, because main is checked out with uncommitted changes."]);
+    expect(view.unreadRepos).toEqual([]);
+    expect(view.prs).toMatchObject([{ stage: "ready", owner: "operator", move: "merge" }]);
+  });
+
+  it("reports an unread repository without reusing its previous PR or hiding another repository's ready PR", async () => {
+    const garden = "acme/garden";
+    let fail = false;
+    const h = harness({
+      repos: ["acme/storefront", garden], prs: [open(), open({ repo: garden, headRepo: garden })],
+      list: (repo) => fail && repo === garden ? "down" : "ok",
+    });
+    expect((await h.flow.sweep()).prs.map(({ repo }) => repo).sort()).toEqual([garden, "acme/storefront"]);
+    fail = true;
+    const view = await h.flow.sweep();
+    expect(view.unreadRepos).toEqual([garden]);
+    expect(view.problems).toEqual([`${garden}: HTTP 502`]);
+    expect(view.prs).toMatchObject([{ repo: "acme/storefront", stage: "ready", owner: "operator", move: "merge" }]);
   });
 
   it("tells GitHub a head waits for a reviewer when the review slots are full, once per head", async () => {

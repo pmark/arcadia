@@ -49,6 +49,8 @@ import { digestFor, markSeen } from "../design/digest.ts";
 import { briefSince, composeBrief } from "../design/brief.ts";
 import { projectHealth } from "../design/status.ts";
 import { needsYouNow } from "../design/attention.ts";
+import { ownStep } from "../../../../src/loop/ownStep.ts";
+import { DEFAULT_PINGS } from "../../../../src/loop/pingKinds.ts";
 import { bringBack, followWait, letGo, park, planPark, planWaiting, wakeParked, type ParkFacts } from "../../../../src/loop/backBurner.ts";
 import { asideAsks, asideGroups, asideKey, asideLabel, asideMembers, asideStepsOf, bringBackAside, resolveAsideScope, setAside, type AsideAnswer } from "../../../../src/loop/setAside.ts";
 import { keepMessages, missingAction, missingDetails, nextCheckedAt, prepareInstruction, ticksAfterRewrite } from "../../../../src/loop/instructions.ts";
@@ -132,6 +134,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     quietNights: true,
     triage: true,
     startSteps: true,
+    pings: { ...DEFAULT_PINGS },
     appUrl: null,
     push: { ntfy: { enabled: false, server: "https://ntfy.sh", topic: null, keySet: false }, pushover: { enabled: false, keysSet: false }, discord: { enabled: true, channel: null } },
     secretsFile: "~/.config/arcadia/secrets.env",
@@ -881,6 +884,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       if (patch.quietNights !== undefined) next.quietNights = patch.quietNights;
       if (patch.triage !== undefined) next.triage = patch.triage;
       if (patch.startSteps !== undefined) next.startSteps = patch.startSteps;
+      if (patch.pings) next.pings = { ...DEFAULT_PINGS, ...next.pings, ...patch.pings };
       if (patch.appUrl !== undefined) {
         const url = patch.appUrl?.trim() ?? "";
         if (url && !/^https?:\/\/[^\s/?#]+[^\s?#]*$/.test(url)) return Promise.reject(new OperatorError("invalid", "The app address must be a plain http(s) URL with no query or fragment."));
@@ -1218,6 +1222,12 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       entry.registered = true;
       const where = folder ?? `/Users/you/Dev/${slug}`;
       return wait({ state: "registered" as const, slug, title: entry.title, path: where, shown: where.replace(/^\/Users\/you/, "~"), already: false });
+    },
+    addOwnStep: (input) => {
+      const step = ownStep(input);
+      const made = board.steps.find(({ code }) => code === step.code);
+      if (!made) board.steps.push(step);
+      return wait(stepView(made ?? step));
     },
     markStep: (code, patch) => {
       const step = findStep(code);

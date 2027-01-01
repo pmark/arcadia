@@ -528,7 +528,7 @@ export function fixtureDocs(slug: string): DocEntry[] {
 export function fixtureDesigns(slug: string): DesignEntry[] {
   if (slug === "arcadia")
     return [
-      { slug: "zen-mode", path: "docs/design/zen-mode/design.md", title: "Zen Mode", state: "choosing", summary: "A calm layer of the app that even a nontechnical operator can use: plain words, a safe pick on every ask.", image: null, planId: null, updatedAt: t(2) },
+      { slug: "zen-mode", path: "docs/design/zen-mode/design.md", title: "Calm mode", state: "choosing", summary: "A calm layer of the app that even a nontechnical operator can use: plain words, a safe pick on every ask.", image: null, planId: null, updatedAt: t(2) },
       { slug: "learning", path: "docs/design/learning/design.md", title: "How Arcadia learns", state: "built", summary: "One store for what Arcadia learns, per project and portfolio, with marks you can undo.", image: null, planId: null, updatedAt: t(30) }
     ];
   if (slug === "ppn")

@@ -28,21 +28,22 @@ up when you need it.
   end stays ended while the agent saves its final reply. A new report can
   reopen it immediately, or a file change can reopen it after 15 minutes.
   See [session tracking and privacy](docs/loop.md#sessions-opened-directly-in-coding-agents).
-- **Seeing every agent session.** Zen shows who is at work right now and what
+- **Seeing every agent session.** The calm view shows who is at work right now and what
   stopped last; tap one for its details, or **All sessions**. Everywhere else,
   **Sessions** is in the menu or the header, and in Activity. Its Overview
   says what needs you, what is stuck, what got done, where the time and tokens
   went, and which sessions took over from which. The List finds, sorts and
   groups sessions; the Map draws them by the work they share. There is nothing
   to manage there. See [every agent session](docs/loop.md#every-agent-session).
-- **Talking with Arcadia in Zen.** Open **Talk with Arcadia** in Zen or
-  **Something else → Talk with Arcadia** from the rovers. Zen offers a few
-  current topics, such as a waiting question, a step to review, or pull
-  requests ready for your merge. Choose a topic to start with its context,
-  open the item to act on it, or speak or type about something else.
+- **Talking with Arcadia in the calm view.** Open **Talk with Arcadia** in the calm view or
+  **Something else → Talk with Arcadia** from the rovers. The calm view shows waiting
+  questions ahead of routine work and keeps a spot for any pull requests
+  ready for your merge. Choose a question to talk about it, or use **Open this
+  item** to see the choices and answer. The pull request topic opens the
+  review sheet. You can also speak or type about something else.
 - **Publishing a project's site.** Set the site up once in the project's
   **Site** view. After that, each merge builds a fresh preview by itself, and
-  Zen shows a card when it is ready. Press **Look at it**, then **Publish**.
+  The calm view shows a card when it is ready. Press **Look at it**, then **Publish**.
   The card says how many changes the live site is behind. Nothing is published
   without your press. See [a project's site](docs/loop.md#a-projects-site-preview-and-publish).
 - **Keeping a diary of your Operator visits.** From the rover home, open
@@ -206,11 +207,11 @@ Share a passing idea in conversation and the coordinator keeps it in its own thr
 
 When the coordinator hands out work from a project conversation, its reply shows who took each task and the status the host recorded when it replied. Tap an assignment to open the task thread from the room or History. Read-back includes those same assignments. If a task needs approval, answer its decision card in the task thread.
 
-To open on Zen instead, open **Settings → Home on this device** and choose **Zen**, or open Operator once with `?world=0` at the end of its address, before any `#`. In Zen, **My next best step** opens one step to do now and why. **Look at them** above it shows what can leave your list first: work an agent can start, steps Arcadia should prepare, steps you already finished, old groups that may not be yours any more, and requests from agents nobody answered for a week. Tick the requests you no longer want and press **Turn down** once for all of them. **Show me another** offers a different step, and **How long do you have?** lists what fits in 5 to 60 minutes. When something is asked of you, **Show me what's asked** opens it. On an older host, **Show me** opens the recommended step or request instead, and **Other choices** the alternatives. **Catch me up** shows the recap and reads it aloud if speech is available. **Start something** writes a request for a plan. The plan still needs its own approval before it starts.
+To open on the calm view instead, open **Settings → Home on this device** and choose **Calm view**, or open Operator once with `?world=0` at the end of its address, before any `#`. In the calm view, **My next best step** opens one step to do now and why. **Look at them** above it shows what can leave your list first: work an agent can start, steps Arcadia should prepare, steps you already finished, old groups that may not be yours any more, and requests from agents nobody answered for a week. Tick the requests you no longer want and press **Turn down** once for all of them. **Show me another** offers a different step, and **How long do you have?** lists what fits in 5 to 60 minutes. When something is asked of you, **Show me what's asked** opens it. On an older host, **Show me** opens the recommended step or request instead, and **Other choices** the alternatives. **Catch me up** shows the recap and reads it aloud if speech is available. **Start something** writes a request for a plan. The plan still needs its own approval before it starts.
 
-Use **Full view** for the Focus Board and **Back to Zen** to return. To choose where ordinary home visits open on this device, open **Settings → Home on this device** and choose **Rovers**, **Zen** or **Full view**. A temporary visit to either view leaves that setting alone. An old `?zen=0` link still selects Full view, and `?zen=1` leaves it. Project, card, step and pairing links open their own destinations.
+Use **Full view** for the Focus Board and **Calm view** to return. To choose where ordinary home visits open on this device, open **Settings → Home on this device** and choose **Rovers**, **Calm view** or **Full view**. A temporary visit to either view leaves that setting alone. An old `?zen=0` link still selects Full view, and `?zen=1` leaves it. Project, card, step and pairing links open their own destinations.
 
-To use the one calm screen in place of Zen on this device, choose Zen as above, then open Operator with `?one=1` at the end of its address, before any `#`. It keeps one thing in front, everything else Arcadia is holding in a list, and one box for anything you want to say. **Not now** puts the thing in front back in the list. Open Operator with `?one=0` to go back to Zen.
+To use the one calm screen in place of the calm view on this device, choose **Calm view** as above, then open Operator with `?one=1` at the end of its address, before any `#`. It keeps one thing in front, everything else Arcadia is holding in a list, and one box for anything you want to say. **Not now** puts the thing in front back in the list. Open Operator with `?one=0` to go back to the calm view.
 
 On a desktop, open **More** on the calm screen and choose **Pair a phone**. A playing recap keeps going when you move to another place in Operator. During the group answer's Undo window, open any listed request to undo the whole group from its card page.
 
@@ -222,7 +223,7 @@ After you answer a request on the calm screen, it says who has the work now and 
 
 While you type or dictate in the calm screen's box, nothing new moves in front of you. Requests that arrive wait behind a small count above the box, such as **2 new requests**; tap it to see them, and your words stay where they are. They also come forward once you send or leave the box. Only an urgent request is named there, beside your message and never over it. A request counts as urgent when Arcadia's triage says harm is happening now, or its deadline is within 12 hours. What you write stays with the thing it is about, so two open tabs about different things never swap words, and a reload, a dropped connection or an app update brings your words back.
 
-When you return to an open tab or reload, Operator keeps its address and restores the text you were writing there. **Resume draft** reopens a saved Zen planning request from home. If the host goes away, an already cached app opens on secure HTTPS with saved status and keeps the draft on this device. Zen waits for current host reads before offering **Show me** again. Reopen a request to confirm it if the connection was interrupted.
+When you return to an open tab or reload, Operator keeps its address and restores the text you were writing there. **Resume draft** reopens a saved calm view planning request from home. If the host goes away, an already cached app opens on secure HTTPS with saved status and keeps the draft on this device. The calm view waits for current host reads before offering **Show me** again. Reopen a request to confirm it if the connection was interrupted.
 
 Choose **Off duty** in the header or under **More** to review what is still
 open, set a return time and choose any exceptions. Both exceptions start off.
@@ -321,9 +322,9 @@ Add `ARCADIA_BOARD_REFRESH=1` to keep each step's pull requests fresh from GitHu
 
 While the service runs, it checks the sites and apps in your release watches every five minutes. Run `arcadia loop releases health` on the host to see confirmed problems, when each was first seen, and when it ended.
 
-**Finding the next step.** Focus shows the host's suggestion, and Zen starts from the same list. Zen's **My next best step** leaves out what can go without you first, such as work an agent can start, so it can name a later one. A Project shows the first suggestion for its own work and points out when another Project can unblock more. An open request or Focus step stays selected as suggestions change. If the request or step changes while you have it open, review the new version before answering or marking progress.
+**Finding the next step.** Focus shows the host's suggestion, and the calm view starts from the same list. The calm view's **My next best step** leaves out what can go without you first, such as work an agent can start, so it can name a later one. A Project shows the first suggestion for its own work and points out when another Project can unblock more. An open request or Focus step stays selected as suggestions change. If the request or step changes while you have it open, review the new version before answering or marking progress.
 
-Focus and each Project page open with the same **Do this next** panel, on a phone or a desk. It shows the current milestone and how many of its steps are done, what is running, then the top action as one large button, with **Wait**, **Effort** and **Consequence** as separate values. **Why first?** explains the order and why this step comes before the next one. Up to three **Next steps** follow, with links to the Conversation and Vision, and on Focus a Pause button for that project. The Project page keeps Pause in its header.
+Focus and each Project page open with the same **Do this next** panel, on a phone or a desk. It shows the current milestone and how many of its steps are done, what is running, then the top action as one large button, with **Wait**, **Effort** and **Consequence** as separate values. On Focus, **Why first?** explains the order and why this step comes before the next one. On a Project page, that reason, the separate values and the next steps are behind **Why this, and what comes next**. Up to three **Next steps** follow, with links to the Conversation and Vision, and on Focus a Pause button for that project. The Project page keeps Pause in its header.
 
 The Effort line says **Under a minute** for a simple yes/no request. A timed step shows the estimate from its instructions. The line is omitted when the estimate is unknown.
 
@@ -335,7 +336,7 @@ When nothing needs you, the panel says why, and its one button is a move you may
 - **Waiting for a pull request to merge**: **Open the pull request**. Arcadia merges nothing.
 - **At capacity** (the daily cap, or every worker slot in use): **Check again**. It starts when capacity frees.
 - **A worker failed**: the failed step is the top action. Open it to start it again or set it aside. Nothing restarts by itself.
-- **Arcadia couldn't verify the host's records**, or the last refresh failed: **Check again** only reads again. Nothing starts or restarts on old evidence. That project's work drops out of the suggestions on Zen, Focus and the Project page, while other projects keep theirs. Resume waits for a fresh read.
+- **Arcadia couldn't verify the host's records**, or the last refresh failed: **Check again** only reads again. Nothing starts or restarts on old evidence. That project's work drops out of the suggestions in the calm view, Focus and the Project page, while other projects keep theirs. Resume waits for a fresh read.
 
 What was demonstrated (the MIDI example, `tests/e2e/project-focus-shared.spec.ts`): an import is running, and a release test is waiting on a phone check due in seven hours. The phone check comes before a store wording choice due in three days, on Focus and the Project page at 360 and 1280 pixels. **I can't do this now** › **Tomorrow** puts the phone check off, and both screens move to the wording choice. Marking that done updates the other screen within one refresh, without a reload. Neither screen moves on until the host has saved the completion.
 

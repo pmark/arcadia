@@ -128,8 +128,9 @@
   background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
   box-shadow: var(--elevation-overlay-shadow);
 }
+/* The box has a line of its own, under the ways on, so its words never share one with a button. */
 .one-box .ask-box {
-  flex: 1;
+  flex: 1 1 100%;
   min-width: 0;
 }
 .one-box .companion-composer {

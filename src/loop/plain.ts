@@ -1309,6 +1309,10 @@ const AWK_PRINT = new RegExp(`^(?: *(?:${AWK_TEST}(?: ?(?:&&|\\|\\|) ?${AWK_TEST
 /** "awk 'NR>=5 && NR<=9' file": a condition alone prints the lines that meet it. */
 const AWK_LINES = new RegExp(`^ *${AWK_TEST}(?: ?(?:&&|\\|\\|) ?${AWK_TEST})* *$`);
 
+/** awk that adds up one column and prints sums of it: no quote, call, pipe or redirect, so it can write, run or open nothing. */
+const AWK_COLUMN = String.raw`\$\d{1,2} ?(?:~ ?\/\^\[[\w-]{1,20}\]\+\$\/|[=!<>]= ?\d{1,9}|[<>] ?\d{1,9})`;
+const AWK_SUM = new RegExp(String.raw`^ *(?:${AWK_COLUMN}(?: ?&& ?${AWK_COLUMN})* ?)?\{ ?([a-z]{1,12}) ?\+= ?\$\d{1,2} ?;? ?\} ?END ?\{ ?print (?:\1|\d{1,12})(?:(?: ?[-+*/,] ?)(?:\1|\d{1,12}))* ?;? ?\} *$`);
+
 /** Programs that only read the files they are given, so a pattern may stand for them. */
 const STAR_READERS = new Set(["rg", "ls", "wc", "head", "tail", "cat"]);
 /** More names than this are not worth reading one by one: the pattern is left unread. */
@@ -1606,6 +1610,8 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   if (name === "arcadia-app" && args.length === 1 && args[0] === "status") return { kind: "look", routine: true };
   // "awk '/^---$/{n++} {print} n==2{exit}' PROJECT.md": prints lines of its own files, and nothing else.
   if (name === "awk" && args.length > 1 && (AWK_PRINT.test(args[0]) || AWK_LINES.test(args[0])) && args.slice(1).every((file) => !/^-|=/.test(file))) return routineRead(args.slice(1), where);
+  // "… | awk '{total += $4} END {print total}'": adds up what comes in, and opens nothing.
+  if (name === "awk" && args.length === 1 && AWK_SUM.test(args[0])) return { kind: "look", routine: true };
   // "mise which node": where a program is installed.
   if (name === "mise" && args.length === 2 && args[0] === "which" && /^[a-z][\w-]{0,40}$/.test(args[1])) return { kind: "look", routine: true };
   // What kind of computer this is, never its name.
@@ -1905,6 +1911,15 @@ function arcadiaRead(args: string[], where: Where): boolean {
     }
     return true;
   }
+  // Whether a run could cost money, which AGENTS.md makes a worker check first: it reads the sign-in state, prints no key and spends nothing.
+  if (args[0] === "spend" && args[1] === "check") {
+    const rest = args.slice(2).filter((arg) => arg !== "--json");
+    return rest.length % 2 === 0 && rest.every((arg, index) => {
+      if (index % 2 === 0) return /^--(provider|launch-env|model)$/.test(arg);
+      const flag = rest[index - 1];
+      return flag === "--provider" ? /^(claude|codex|opencode|all)$/.test(arg) : flag === "--launch-env" ? /^(current|stripped)$/.test(arg) : /^[A-Za-z0-9][\w.:/-]{0,80}$/.test(arg);
+    });
+  }
   // The name every agent must look up before it commits (AGENTS.md): it prints an identity and never writes Git's settings.
   if (args[0] === "identity" && (args[1] === "resolve" || args[1] === "roster")) {
     const rest = args.slice(2).filter((arg) => arg !== "--json");
@@ -2176,7 +2191,10 @@ function gitPiece(args: string[], where: Where): Piece {
       return rest[0] === "--write-tree" && rest.slice(1).filter((arg) => arg !== "--name-only").length === 2 && rest.slice(1).every((arg) => arg === "--name-only" || gitRef(arg)) ? { kind: "look", routine: true } : { kind: "unknown" };
     case "reflog":
       // Where its own copy has been, newest first: "expire" and "delete" are words, so they ask.
-      return rest.every((arg) => /^-\d{1,4}$/.test(arg)) ? { kind: "look", routine: true } : { kind: "unknown" };
+      return rest.every((arg) => /^-\d{1,4}$|^--format=[%\w :|,.-]{1,60}$/.test(arg)) ? { kind: "look", routine: true } : { kind: "unknown" };
+    case "ls-tree":
+      // The names and sizes of its own files at a version, never what they hold.
+      return flags.every((flag) => /^-[rltd]{1,4}$|^--(name-only|long|full-tree)$/.test(flag)) && rest.length > flags.length && rest.filter((arg) => !arg.startsWith("-")).every((arg, index) => index === 0 ? gitRef(arg) : insideWord(arg)) ? { kind: "look", routine: true } : { kind: "unknown" };
     case "worktree":
       // Which copies there are; any other word makes, moves or removes one.
       return rest[0] === "list" && rest.slice(1).every((arg) => arg === "--porcelain") ? { kind: "look", routine: true } : { kind: "unknown" };
@@ -3344,6 +3362,8 @@ function namedSetting(name: string): boolean {
   if (SECRET_SETTING.test(name) || /URL|URI|DSN|HOOK|CONN/.test(name)) return false;
   // How long an unanswered request waits: a number.
   if (name === "ARCADIA_PERMIT_WAIT_MINUTES") return true;
+  // Which app started the command: a name.
+  if (name === "ARCADIA_INVOKED_FROM") return true;
   // Arcadia's own folders and names (ARCADIA_ARTIFACTS_DIR, ARCADIA_PROJECT): places, never keys.
   return /^ARCADIA_[A-Z0-9_]*(DIR|PATH|ROOT|HOME|STATE|WORKSPACE|PROJECT|SLUG)$/.test(name);
 }

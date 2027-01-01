@@ -36,7 +36,8 @@ import { STANDING_OPTION, addStanding, readStanding, standingMatch, standingShap
 import { answerForOption, ASK_DETAIL_MAX, askOptions, describeAsk, readAsks, permitWaitMinutes, recordAskCard, sameAsk, sameRequest, workerAutoMode, writeAskAnswer, type PermitAsk } from "./permit.js";
 import { parseFrontmatter } from "../timeline/collectors/governed.js";
 import { neverAutoApproved, plainForPermit, worthAnotherWay, type PlainAsk } from "./plain.js";
-import { chooseScope, type BriefFallback, type BriefVariant } from "./briefScope.js";
+import { chooseScope, LEAN_BRIEF_ENV, type BriefFallback, type BriefVariant } from "./briefScope.js";
+import { sampleAttempt, sampleVariant } from "./startupSample.js";
 import { buildPersonaBrief, personaName, readMemoryIndex } from "./personas.js";
 import { listProjectSkills } from "./skills.js";
 import { activePlugins } from "./plugins.js";
@@ -48,6 +49,7 @@ import { recordTriagePass, triageOn } from "./triage.js";
 import { defaultSpendCheck, localDay, loopGate, projectCap, type SpendCheck } from "./rails.js";
 import { queueScheduled, reconcileScheduleQuestions } from "./recurring.js";
 import { nextOccurrence } from "./recurringTime.js";
+import { KEPT_IN_APP, pingChoices, pingsFor } from "./pingKinds.js";
 import { quietNow } from "./quietNights.js";
 import { operatorPort } from "./serveLock.js";
 import type { CardsFile, LoopStore } from "./store.js";
@@ -56,6 +58,8 @@ import type { VisionCheckpoints } from "./visionCheckpoint.js";
 import { beginDispatch } from "./startupTelemetry.js";
 
 export interface TickDeps {
+  /** Host-only inputs for one locked startup benchmark launch. */
+  startupSample?: { taskId: string; requestKey: string; choice: ModelChoice; request: string };
   deployHost?: DeployHost;
   deployApp?: DeployApp | null;
   store: LoopStore;
@@ -746,6 +750,7 @@ async function restartAttempt(deps: TickDeps, slug: string, taskId: string, stal
   if (!task || !stalled || task.status !== "running") return { ok: false, reason: "the task changed meanwhile." };
   // Help over time's grant covers exactly one attempt; a replacement would need its own authority.
   if (stalled.launchedBy === "help") return { ok: false, reason: "it was help over time's one authorized attempt, which is never restarted." };
+  if (sampleAttempt(stalled)) return { ok: false, reason: "startup sample attempts are never restarted." };
   if (task.withdrawn) return { ok: false, reason: "the task was withdrawn from its plan." };
   if (task.scheduleId && scheduledHeld(deps, at)) return { ok: false, reason: "scheduled work is paused by the loop or an attention setting." };
   if (deps.store.isKilled()) return { ok: false, reason: "the loop's OFF switch is set." };
@@ -848,7 +853,7 @@ interface BriefChoice {
   reason?: BriefFallback;
 }
 
-function briefFor(deps: TickDeps, project: LoopProject, plan: LoopPlan, task: LoopTask, attemptId: string, suffix = ""): BriefChoice {
+function briefFor(deps: TickDeps, project: LoopProject, plan: LoopPlan, task: LoopTask, attemptId: string, suffix = "", sample?: BriefVariant): BriefChoice {
   const history = [
     ...task.attempts.filter((attempt) => attempt.summary).map((attempt) => `Attempt by ${attempt.persona} ended ${attempt.outcome}: ${attempt.summary}`),
     ...answersForTask(deps.store.readCards(), project.slug, task.id, task.askedKeys)
@@ -860,14 +865,15 @@ function briefFor(deps: TickDeps, project: LoopProject, plan: LoopPlan, task: Lo
   const previous = job && project.tasks.filter((item) => item.scheduleId === job.id && item.id !== task.id)
     .reverse().map((item) => item.attempts.at(-1)?.summary).find((summary) => summary && summary !== "No change.");
   const scheduled = job ? `\n\nThis is one scheduled run. Use read-only tools for checks. Deploying, publishing, spending, deleting, and sending messages each need fresh approval. If you verified there is nothing new to report, return a done outcome with summary exactly "No change." and no links or artifacts.\nPrevious result: ${previous ?? "No previous run."}` : "";
-  const input = { project, plan, task, attemptId, history, artifacts: artifactsEnabled(deps.env), plugins };
+  const input = { project, plan, task, attemptId, history, artifacts: artifactsEnabled(deps.env), plugins, startupSample: sample !== undefined };
   // The vision checkpoint is observed once per dispatch, whichever brief goes out.
   const vision = deps.visionCheckpoints?.observe("handoff", { kind: "worker", project: project.slug, task: task.id })?.lines;
   const finish = (brief: string): string => `${brief}${scheduled}${vision?.length ? `\n\n${vision.join("\n")}` : ""}${suffix}`;
   const current = finish(buildPersonaBrief(input));
   // Selection runs after dispatch chose the task, persona and agent; it changes none of them.
+  const scopeEnv = sample ? { [LEAN_BRIEF_ENV]: sample === "lean" ? "1" : "0" } : deps.env;
   const choice = chooseScope({
-    project, task, stateDir: deps.store.stateDir, env: deps.env, skills: listProjectSkills(project.repoPath),
+    project, task, stateDir: deps.store.stateDir, env: scopeEnv, skills: listProjectSkills(project.repoPath),
     memoryIndex: readMemoryIndex(project, Number.MAX_SAFE_INTEGER), planWords: [plan.title, plan.outcome]
   });
   if (choice.variant === "current") return { brief: current, variant: "current", reason: choice.fallback };
@@ -1396,12 +1402,23 @@ export async function startTask(
     report.skipped = "Deployments wait for Launch on the Focus Board.";
     return null;
   }
+  const readCards = () => deps.store.readCards();
+  const variant = sampleVariant(project, plan, task, readCards, requestKey);
+  const sample = variant ? deps.startupSample : undefined;
+  if (variant && (sample?.taskId !== task.id || sample.requestKey !== requestKey || launchedBy !== "operator" || recovery || retry || fixTarget(task))) {
+    throw new Error("Startup samples can only be launched explicitly as fresh benchmark tasks.");
+  }
+  const workerTask = sample ? { ...task, modelChoice: sample.choice, ask: sample.request } : task;
+  // The ordinary request reader resolves the task in its project. The short,
+  // synthetic request is provided in full for this sample and never persisted.
+  const briefProject = sample ? { ...project, tasks: project.tasks.map((item) => item.id === taskId ? workerTask : item) } : project;
   const attemptId = newId("att");
   // Dispatch is timed from here, before the brief's context is selected (startupTelemetry.ts).
   const dispatch = beginDispatch();
-  const chosen = briefFor(deps, project, plan, task, attemptId, recovery ? `\n\n${recoveryNote(recovery)}` : "");
+  const suffix = recovery ? `\n\n${recoveryNote(recovery)}` : "";
+  const chosen = briefFor(deps, briefProject, plan, workerTask, attemptId, suffix, variant);
   const brief = chosen.brief;
-  const startup = dispatch.end(project, task, launchedBy, chosen);
+  const startup = dispatch.end(project, workerTask, launchedBy, chosen);
   const prior = priorOf(task, attemptId);
   // One worker per task: an earlier worker that is somehow still running blocks a new one.
   if (prior?.workerId) {
@@ -1444,6 +1461,14 @@ export async function startTask(
       }
       // A caller's own final check (a hand launch's reviewed revision, help over time's live request); ticks pass none.
       recheck?.(fresh, at);
+      if (variant) {
+        const freshTask = fresh.tasks.find((item) => item.id === taskId);
+        const freshPlan = fresh.plans.find((item) => item.id === planId);
+        if (!freshTask || !freshPlan || !isDeepStrictEqual(task, freshTask) || !isDeepStrictEqual(plan, freshPlan)) {
+          throw new Error("The startup sample changed before its attempt could be claimed.");
+        }
+        sampleVariant(fresh, freshPlan, freshTask, readCards, requestKey);
+      }
       if (retry) {
         const stopped = fresh.tasks.find((item) => item.id === taskId);
         if (!stopped || !isDeepStrictEqual(stopped, retry)) throw new Error(`"${retry.title}" changed meanwhile, so nothing was started.`);
@@ -1488,7 +1513,7 @@ export async function startTask(
       return { taskId: task.id, attemptId, persona: task.persona };
     }
     preparingRelease = false;
-    handle = await deps.launcher.start({ agent, project, plan, task, attemptId, brief, prior, startup, ...(chosen.fallback ? { fallback: chosen.fallback } : {}) });
+    handle = await deps.launcher.start({ agent, project, plan, task: workerTask, attemptId, brief, prior, startup, ...(chosen.fallback ? { fallback: chosen.fallback } : {}) });
   } catch (error) {
     const summary = `${preparingRelease ? "Deployment did not start" : "The worker did not start"}: ${(error as Error).message}`;
     const starts = startsBeforeRetry;
@@ -1723,6 +1748,8 @@ function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
   const window = deps.store.readConfig().digestEveryMinutes;
   const at = now();
   const quiet = deps.quietNow?.(at) === true;
+  const pings = pingsFor(deps.store);
+  const { broken, setup } = pingChoices(deps.store.readConfig());
   const before = deps.store.readCards();
   const focus = activeFocus(before.focus, at);
   let order: ReturnType<typeof focusOrder> | null = null;
@@ -1738,28 +1765,30 @@ function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
     const currentFocus = activeFocus(file.focus, at);
     const offDuty = activeOffDuty(file, at);
     // Off duty decides, with or without a focus: an exception the operator allowed isn't silenced by a creative block reserved for the same time.
-    if (offDuty) return claimOffDutyException(file, offDuty, at, (card) => offDutyAllows(offDuty, card, quiet));
+    if (offDuty) return claimOffDutyException(file, offDuty, at, (card) => offDutyAllows(offDuty, card, quiet) && (setup || card.kind !== "fix-it") && (broken || card.kind !== "product-outage"));
     // A met goal ends the day's asks, but a live product outage is customer harm now.
     if (currentFocus?.kind !== "creative" && dailyGoalHolds(file, at)) {
-      if (quiet || !deps.notify || !(deps.notifyOn?.() ?? true)) return null;
+      if (quiet || !broken || !deps.notify || !(deps.notifyOn?.() ?? true)) return null;
       return claimOutage(file, at);
     }
     if (currentFocus) {
       const alerts = currentFocus.id === focus?.id && currentFocus.since === focus.since ? focusAlerts(currentFocus, order ?? [], file.cards) : [];
       // Outages keep quiet nights, as they do outside a focus; a decision with a cost before the return doesn't wait.
-      const outages = new Set(quiet ? file.cards.filter((card) => card.kind === "product-outage").map(({ id }) => id) : []);
+      const outages = new Set(quiet || !broken ? file.cards.filter((card) => card.kind === "product-outage").map(({ id }) => id) : []);
       const alert = alerts.find((entry) => !outages.has(entry.cardId) && undelivered(file)(entry));
       holdFocusCards(file, at, alert?.cardId);
       if (!alert || !deps.notify || !(deps.notifyOn?.() ?? true)) return null;
       return claimFocusAlert(file, currentFocus, alert, at);
     }
     // At night only a broken setup pings; every other card waits, undelivered, for the first check after it.
-    if (quiet) return batchPending(file, now(), (card) => card.kind === "fix-it");
+    if (quiet) return batchPending(file, now(), (card) => card.kind === "fix-it" && pings.may(card));
     // Ordinary decisions that were waiting at return belong to the unread catch-up.
     // Keep new decisions and urgent work on their usual notification path.
     const returnAt = file.offDuty?.returnAt;
     const urgent = new Set(order?.flatMap(({ customerHarm, target }) => customerHarm && target.kind === "card" ? [target.id] : []));
-    const eligible = (card: DecisionCard) => !returnAt || !order || card.createdAt > returnAt || !openDecision(card) || urgent.has(card.id);
+    // News the operator keeps off their phone is in the app already, unless customers are harmed meanwhile.
+    for (const card of file.cards) if (card.batchId === null && pings.never(card) && !urgent.has(card.id)) card.batchId = KEPT_IN_APP;
+    const eligible = (card: DecisionCard) => (pings.may(card) || urgent.has(card.id)) && (!returnAt || !order || card.createdAt > returnAt || !openDecision(card) || urgent.has(card.id));
     const last = file.batches.at(-1);
     // A broken setup pings like a question: at once, not at the window.
     const asks = file.cards.some((card) => card.batchId === null && eligible(card) && (card.kind === "needs-you" || card.kind === "fix-it" || card.kind === "product-outage") && card.answer === null);
@@ -1809,6 +1838,7 @@ function takeReturns(deps: TickDeps, now: () => Date): ReturnPing[] {
     const file = deps.store.readCards();
     const at = now();
     if (activeOffDuty(file, at) || activeFocus(file.focus, at) || dailyGoalHolds(file, at)) return [];
+    if (!pingChoices(deps.store.readConfig()).dates) return [];
     return takeReturnPings(deps.store, now(), deps.store.readConfig().appUrl);
   } catch (error) {
     // The back burner never stops a tick.
@@ -1849,7 +1879,7 @@ function claimOutage(file: CardsFile, at: Date, tried: ReadonlySet<string> = new
 
 /** Outages use the same batch claim even on a host that does not watch workers. */
 export async function notifyProductOutages(deps: Pick<TickDeps, "store" | "notify" | "notifyOn" | "quietNow">, now: Date): Promise<void> {
-  if (!deps.notify || deps.notifyOn?.() === false || deps.quietNow?.(now)) return;
+  if (!deps.notify || deps.notifyOn?.() === false || deps.quietNow?.(now) || !pingChoices(deps.store.readConfig()).broken) return;
   if (!deps.store.readCards().cards.some((card) => isOutage(card) && card.batchId === null)) return;
   // Each is claimed just before its own send, so a stop part-way leaves the rest to a later check.
   const tried = new Set<string>();
@@ -1953,6 +1983,7 @@ export function resumableAttempt(task: LoopTask): TaskAttempt | null {
 
 /** Why the operator can't resume this task's session right now, or null. */
 export function resumeRefusal(task: LoopTask): string | null {
+  if (task.attempts.some(sampleAttempt)) return "Startup sample attempts cannot be resumed.";
   if (task.withdrawn) return `"${task.title}" was withdrawn from its plan.`;
   if (task.status === "running") return `${task.title} is running; wait for it to finish, then resume.`;
   if (task.status === "ready") return task.attempts.length ? `"${task.title}" is queued for a fresh worker already.` : `"${task.title}" hasn't run yet; launch it instead.`;
