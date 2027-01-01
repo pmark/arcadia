@@ -672,7 +672,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         const schedule = opts.source.captureSchedule && readSchedule(text, now(), zone);
         // A reminder or repeating job inside a longer message ("1) fix X 3) remind me Friday at 3 pm to Y"):
         // saved through the same captureSchedule, while Rowan still takes the message's other asks.
-        const inside = intent !== "idea" && opts.source.captureSchedule && !schedule && !skin ? scheduleAsks(text, now(), zone) : [];
+        const inside = (intent === "request" || intent === "question") && opts.source.captureSchedule && !schedule && !skin ? scheduleAsks(text, now(), zone) : [];
         const currentThread = about ?? { kind: "topic" as const, id: GENERAL_TOPIC };
         const prior = thread.filter((message) => threadKey(message.about ?? { kind: "topic", id: GENERAL_TOPIC }) === threadKey(currentThread) && message.from.kind !== "system").slice(-2);
         const [original, question] = prior;
@@ -683,15 +683,18 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         const followUp = asked && originalWords ? scheduleFollowUp(asked, originalWords, text, now(), zone) : null;
         const followsSchedule = !!followUp;
         const routed = about || skin || schedule || followsSchedule ? null : await routeTurn(slug, text);
+        const contextual = routed?.route.by === "follow-up" || routed?.route.by === "reply";
         let turnThread: About = about ?? routed?.about ?? { kind: "topic", id: GENERAL_TOPIC };
         const offerInThread = (threadAbout: About) => [...thread].reverse().find((message) =>
           (message.thread?.key ?? (message.about && threadKey(message.about))) === threadKey(threadAbout) && message.parts.some((part) => part.kind === "start-idea")
         )?.parts.find((part) => part.kind === "start-idea");
         const earlierOffer = opts.actions && !routed?.route.question ? offerInThread(turnThread) : undefined;
-        const explicitTopic = about?.kind === "topic" && about.id !== GENERAL_TOPIC;
-        const previousOffer = earlierOffer && (confirmation || (explicitTopic && !project.tasks.some((task) => task.conversationIdea?.messageId === earlierOffer.messageId))) ? earlierOffer : undefined;
-        const keepIdea = !!opts.actions && !!opts.source.addThread && intent === "idea" && !skin && !schedule && !followsSchedule && !routed?.route.question && !confirmation;
-        if (keepIdea && !explicitTopic && !routed?.newTopic) {
+        const inTopic = turnThread.kind === "topic" && turnThread.id !== GENERAL_TOPIC;
+        const previousOffer = earlierOffer && (confirmation || (inTopic && !project.tasks.some((task) => task.conversationIdea?.messageId === earlierOffer.messageId))) ? earlierOffer : undefined;
+        const continuesWork = intent === "unclear" && contextual && threadKey(turnThread) !== GENERAL_KEY && !previousOffer;
+        const isIdea = intent === "idea" || (intent === "unclear" && !continuesWork);
+        const keepIdea = !!opts.actions && !!opts.source.addThread && isIdea && !skin && !schedule && !followsSchedule && !routed?.route.question && !confirmation;
+        if (keepIdea && !inTopic) {
           turnThread = (await opts.source.addThread!(slug, { title: ideaTitle(text) })).about;
         }
         /** The tasks verbs started this turn, in order: one takes the turn over; several each get a thread of their own under the reply. */
@@ -755,9 +758,8 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         const accepted = !previousOffer && latest?.from.kind === "persona" && latest.from.persona === persona
           ? acceptedWorkOffer(text, latest.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n")) : null;
         if (accepted) extras.push(`The operator accepted your latest offer in this thread: “${accepted}”. Use their answer as the quote when starting this work.`);
-        const verbs = !skin && (intent === "request" || accepted) ? opts.actions?.({ slug, operatorWords: text, messageId: said.id, stepCode: aboutRead?.stepCode, about: turnThread, scheduled: savedInside, onLearned: (mark) => void marks.push(mark), onStarted: (taskId) => void (began.includes(taskId) || began.push(taskId)), followUpTaskId: routed?.relay?.taskId }) : undefined;
+        const verbs = !skin && (intent === "request" || continuesWork || accepted) ? opts.actions?.({ slug, operatorWords: text, messageId: said.id, stepCode: aboutRead?.stepCode, about: turnThread, scheduled: savedInside, onLearned: (mark) => void marks.push(mark), onStarted: (taskId) => void (began.includes(taskId) || began.push(taskId)), followUpTaskId: routed?.relay?.taskId }) : undefined;
         const actions = accepted ? verbs?.filter((verb) => verb.name === "start_task") : verbs;
-        const contextual = routed?.route.by === "follow-up";
         const turn: CoordinatorTurnInput = {
           slug,
           projectTitle: project.title,

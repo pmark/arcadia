@@ -256,7 +256,8 @@ describe.each([claudeDriver, codexDriver])("Rowan on $name", (driver) => {
         "How is billing doing?", "Why does the build fail?", "Is the update ready?", "Which checks passed?",
         "Could you tell me what changed?", "Do we support uploads?", "When will the next reminder run?",
         "What would it take to add a map?", "Hey, can you show me where the build failed?",
-        "Who owns invoicing?", "Um, does this work on a phone?", "Would it fit at 390 pixels?"
+        "Who owns invoicing?", "Um, does this work on a phone?", "Would it fit at 390 pixels?",
+        "The build is red. Can you tell me what changed?"
       ],
       request: [
         "Fix the receipt footer", "Please build a CSV export, don't change PDF exports.", "Can you update the billing copy?",
@@ -264,7 +265,9 @@ describe.each([claudeDriver, codexDriver])("Rowan on $name", (driver) => {
         "Investigate the slow opening screen", "Run the unit tests.", "Draft a plan for billing cleanup.",
         "Okay, make that simpler", "The reminder uses the wrong name. Can you fix it?",
         "I want you to implement the search box.", "Go ahead and change the label.",
-        "@Ellis update the report header", "Check the phone layout, please.", "Please fix the receipt. What if the banner caused it?"
+        "@Ellis update the report header", "Check the phone layout, please.", "Please fix the receipt. What if the banner caused it?",
+        "Fix the build, or maybe revert", "Why is CI red? Please fix it.", "Can we fix the label?",
+        "Fix the footer. Can you tell me what changed?"
       ]
     };
     let append: (message: ConversationMessage) => void = () => {};
