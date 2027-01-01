@@ -9,7 +9,7 @@ import { useBump, useOverHttp, useRead, useSourceWithRefresh, useWrite } from ".
 import { launchRefusal } from "../client/launchProgress.ts";
 import { newLaunch, sendLaunch } from "../client/launchStep.ts";
 import { homeReadsLive, useHomeReadRetry, useHomeReadsLive } from "../client/network.ts";
-import { useNextVisit } from "../client/nextVisit.ts";
+import { endVisit, useNextVisit } from "../client/nextVisit.ts";
 import { href } from "../client/router.ts";
 import { useSitesWaiting } from "../client/siteWaiting.ts";
 import { useTalk } from "../client/talk.tsx";
@@ -85,12 +85,7 @@ export function NextStepView({ next, projects, board, live, requests = 0 }: { ne
       {(canClear(next) || pruning) && <Shorter next={next} projectOf={projectOf} board={board} live={live} open={pruning} onOpen={setPruning} />}
       {left && <Left did={left} live={live} onUndone={() => setLeft(null)} />}
       {run && going.length === 0 ? (
-        <div className="panel zen-panel stack">
-          <h1 className="t-title row zen-sentence"><StatusGlyph status="done" size="lg" /><span>That's your {run.minutes} minutes.</span></h1>
-          <p className="zen-line">{run.ids.length === 1 ? "The step you picked is off your list." : `All ${run.ids.length} steps you picked are off your list.`}{next.order.length > 0 ? " The rest can wait." : ""}</p>
-          <a className="btn btn-primary btn-large" href={href({ name: "board", step: null, home: "zen" })}>Back to calm</a>
-          {next.order.length > 0 && <button type="button" className="btn btn-quiet" onClick={() => setVisit({ run: null, skipped: [] })}>Keep going</button>}
-        </div>
+        <Finished minutes={run.minutes} more={next.order.length > 0} onMore={() => setVisit({ run: null, skipped: [] })} />
       ) : current ? (
         <Best key={`${run ? "run:" : ""}${current.id}`} step={current} lead={run ? null : index === 0 ? "Your next best step" : "You could also do this"} only={list.length === 1} project={projectOf(current.project)} board={board} live={live} quiet={pruning} onPass={pass} onLeft={setLeft}>
           {run && (
@@ -107,11 +102,20 @@ export function NextStepView({ next, projects, board, live, requests = 0 }: { ne
         </div>
       )}
       {!run && next.order.length > 1 && <Sitting order={next.order} phone={phone} live={live} projectOf={projectOf} onStart={(steps, minutes) => setVisit({ run: { ids: steps.map(({ id }) => id), minutes }, skipped: [] })} />}
-      <p className="t-small panel next-rest">
-        {next.behind.length > 0 && `${next.behind.length === 1 ? "One later step comes up" : `${next.behind.length} later steps come up`} once what's before ${next.behind.length === 1 ? "it" : "them"} is done. `}
-        {requests > 0 && `${requests === 1 ? "One plan or idea" : `${requests} plans and ideas`} from agents can wait for a quiet moment. `}
-        <a href={href({ name: "board", step: null, home: "full" })}>See the whole list</a>
-      </p>
+      <div className="t-small panel next-rest">
+        {next.behind.length > 0 && (
+          <details className="record">
+            <summary>{next.behind.length === 1 ? "One later step waits its turn" : `${next.behind.length} later steps wait their turn`}</summary>
+            <ul className="next-list">
+              {next.behind.map((step) => <li key={step.code}><a href={href({ name: "board", step: step.code })}>{plainTitle(step.title)}</a></li>)}
+            </ul>
+          </details>
+        )}
+        <p>
+          {requests > 0 && `${requests === 1 ? "One plan or idea" : `${requests} plans and ideas`} from agents can wait for a quiet moment. `}
+          <a href={href({ name: "board", step: null, home: "full" })}>See the whole list</a>
+        </p>
+      </div>
     </>
   );
 }
@@ -122,6 +126,19 @@ function Where({ project }: { project: ProjectSummary | null }) {
       <Mark brand={project.brand} size="md" fallback={project.title} project={project.slug} decorative />
       <span>{project.title}</span>
     </p>
+  );
+}
+
+/** The end of a sitting. Once said, it isn't said again on the next visit. */
+function Finished({ minutes, more, onMore }: { minutes: number; more: boolean; onMore: () => void }) {
+  useEffect(endVisit, []);
+  return (
+    <div className="panel zen-panel stack">
+      <h1 className="t-title row zen-sentence"><StatusGlyph status="done" size="lg" /><span>That's your {minutes} minutes.</span></h1>
+      <p className="zen-line">Nothing you picked is left to do.{more ? " The rest can wait." : ""}</p>
+      <a className="btn btn-primary btn-large" href={href({ name: "board", step: null, home: "zen" })}>Back to calm</a>
+      {more && <button type="button" className="btn btn-quiet" onClick={onMore}>Keep going</button>}
+    </div>
   );
 }
 
@@ -301,14 +318,14 @@ function Shorter({ next, projectOf, board, live, open, onOpen }: { next: NextSte
             </div>
           </div>
         ))}
-        {next.still.map((group) => <Still key={group.key} group={group} name={named(group.project)} off={off} act={act} />)}
+        {next.still.map((group) => <Still key={group.key} group={group} name={named(group.project)} off={off} act={act} earlier={!!board?.asides?.some(({ key }) => key === group.key)} />)}
         <Failed error={error} />
       </>}
     </section>
   );
 }
 
-function Still({ group, name, off, act }: { group: StillYours; name: string; off: boolean; act: (fn: (source: OperatorSource) => Promise<unknown>, line: string, undo: Undo["undo"]) => void }) {
+function Still({ group, name, off, act, earlier }: { /** Steps of this group were set aside before: bringing the group back would bring those too, so no Undo is offered for these alone. */ earlier: boolean; group: StillYours; name: string; off: boolean; act: (fn: (source: OperatorSource) => Promise<unknown>, line: string, undo: Undo["undo"]) => void }) {
   const days = Math.floor((Date.now() - Date.parse(group.since)) / 86_400_000);
   const many = group.codes.length > 1;
   return (
@@ -317,7 +334,7 @@ function Still({ group, name, off, act }: { group: StillYours; name: string; off
       <ul className="next-list t-small">{group.titles.map((title, index) => <li key={group.codes[index]}>{plainTitle(title)}</li>)}</ul>
       <div className="row">
         <button type="button" className="btn" disabled={off} onClick={() => act((source) => source.answerAsideAsk!(group.key, "keep"), "Kept on your list.", null)}>{many ? "Keep them" : "Keep it"}</button>
-        <button type="button" className="btn" disabled={off} onClick={() => act((source) => source.answerAsideAsk!(group.key, "set-aside"), "Set aside. Nothing is deleted.", (source) => source.bringBackSteps!(group.key))}>{many ? "Set them aside" : "Set it aside"}</button>
+        <button type="button" className="btn" disabled={off} onClick={() => act((source) => source.answerAsideAsk!(group.key, "set-aside"), earlier ? "Set aside. Nothing is deleted. Focus can bring the group back." : "Set aside. Nothing is deleted.", earlier ? null : (source) => source.bringBackSteps!(group.key))}>{many ? "Set them aside" : "Set it aside"}</button>
       </div>
     </div>
   );
@@ -326,7 +343,8 @@ function Still({ group, name, off, act }: { group: StillYours; name: string; off
 /** Agents' work that only waits for a press. One press starts what is ticked, one after another, and each refusal stays beside its own step. */
 function Hand({ hand, named, board, live }: { hand: HandOver[]; named: (slug: string) => string; board: Board | null; live: boolean }) {
   const { source, refresh } = useSourceWithRefresh();
-  const [out, setOut] = useState<ReadonlySet<string>>(new Set());
+  // What the operator chose to leave for now starts unticked.
+  const [out, setOut] = useState<ReadonlySet<string>>(() => new Set(hand.filter(({ held }) => held).map(({ code }) => code)));
   const [sending, setSending] = useState(false);
   const [said, setSaid] = useState("");
   const blocked = board && (!board.launch.on ? board.launch.reason ?? "Starting agents is off on this computer." : board.killed ? "The OFF switch is set, so nothing starts." : null);
@@ -334,15 +352,20 @@ function Hand({ hand, named, board, live }: { hand: HandOver[]; named: (slug: st
   const start = async () => {
     if (!board) return;
     setSending(true);
-    const count = { started: 0, refused: 0, unknown: 0 };
-    for (const { code } of chosen) {
+    const count = { started: 0, refused: 0, unknown: 0, changed: 0 };
+    for (const { code, revision } of chosen) {
       const step = board.steps.find((other) => other.code === code);
-      const entry = step && newLaunch(step);
-      if (!step || !entry) continue;
+      // Only what was read on screen starts: a step reworded since waits for another look.
+      if (!step || step.selectionRevision !== revision) {
+        count.changed++;
+        continue;
+      }
+      const entry = newLaunch(step);
+      if (!entry) continue;
       const answer = await sendLaunch(source, step, entry);
       if (answer) count[answer.kind === "saved" ? "started" : answer.kind === "refused" ? "refused" : "unknown"]++;
     }
-    setSaid(startedWords(count) || "These changed since you looked. Here is the newest list.");
+    setSaid(startedWords(count) || "Nothing new started. Here is the newest list.");
     setSending(false);
     refresh();
   };
@@ -360,7 +383,7 @@ function Hand({ hand, named, board, live }: { hand: HandOver[]; named: (slug: st
                   if (!now.delete(step.code)) now.add(step.code);
                   return now;
                 })} />
-                <span className="grow">{handTitle(step)}<span className="t-small next-where">{named(step.project)}</span></span>
+                <span className="grow">{handTitle(step)}<span className="t-small next-where">{named(step.project)}{step.held ? ". You left this for now." : ""}</span></span>
               </label>
               {why && <p className="t-small"><StatusGlyph status="waiting" size="sm" /> {why}</p>}
             </li>

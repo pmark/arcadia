@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { calculatePriority } from "../apps/web/server/priority.ts";
 import { timeBox } from "../apps/web/src/design/timeBox.ts";
 import { LONG_WAIT_DAYS, nextSteps, type NextInput, type NextStep } from "../src/loop/nextStep.js";
+import { operatorSince, type TriageEntry } from "../src/loop/triage.js";
 import { nextStepState } from "./e2e/fixtures/nextStep.ts";
 
 const dirs: string[] = [];
@@ -41,11 +42,35 @@ describe("the next best step", () => {
     expect(ids(sort(rows, { choice: "step:p:MINE" }).order)).toEqual(["MINE", "HARM"]);
   });
 
-  it("holds a later step back until the earlier one of its group is done, even when that one is parked", () => {
-    const rows = (step: object) => [{ code: "ONE", group: "G", step }, { code: "TWO", group: "G" }];
-    expect(sort(rows({})).behind).toEqual([{ code: "TWO", after: "ONE" }]);
-    expect(sort(rows({ parked: { at: days(1), wake: { kind: "someday" } } })).behind).toEqual([{ code: "TWO", after: "ONE" }]);
-    expect(sort(rows({ doneAt: days(1) })).behind).toEqual([]);
+  it("holds a later step back until the earlier one of its group is done, or put off with no day to come back", () => {
+    const behind = (step: object, more?: Partial<NextInput>) => sort([{ code: "ONE", group: "G", step }, { code: "TWO", group: "G" }], more).behind.map(({ code, after }) => [code, after]);
+    expect(behind({})).toEqual([["TWO", "ONE"]]);
+    expect(behind({ parked: { at: days(1), wake: { kind: "date", on: days(-3) } } })).toEqual([["TWO", "ONE"]]);
+    expect(behind({ parked: { at: days(1), wake: { kind: "someday" } } })).toEqual([]);
+    expect(behind({ doneAt: days(1) })).toEqual([]);
+    // An agent's task that finished with nothing to merge leaves no mark on its step.
+    expect(behind({ kind: "agent" }, { done: new Set(["ONE"]) })).toEqual([]);
+  });
+
+  it("never keeps a first choice, harm or a deadline waiting behind its group, and puts the soonest deadline first", () => {
+    const first = { code: "ONE", group: "G" };
+    expect(ids(sort([first, { code: "TWO", group: "G", work: { customerHarm: "Customers can't pay." } }]).order)).toEqual(["TWO", "ONE"]);
+    expect(ids(sort([first, { code: "TWO", group: "G" }], { choice: "step:p:TWO" }).order)).toEqual(["TWO", "ONE"]);
+    const due = (hours: number) => ({ consequenceAt: new Date(now.getTime() + hours * 3_600_000).toISOString() });
+    expect(ids(sort([{ code: "LATE", group: "G", work: due(11) }, { code: "NEXT", group: "G" }, { code: "SOON", work: due(0.2) }]).order)).toEqual(["SOON", "LATE"]);
+  });
+
+  it("counts a wait from when the step became the operator's or came back, whichever is later", () => {
+    const waits = (row: object) => sort([{ code: "A", group: "G", seen: 9, ...row }]);
+    expect(waits({}).order[0].why).toBe("It has waited 9 days.");
+    expect(waits({ work: { actionableAt: days(0) } }).order[0].reason).toBe("ready");
+    const back = waits({ step: { cameBack: { at: days(1), why: "Its day came." } } });
+    expect([back.order[0].reason, back.still]).toEqual(["ready", []]);
+    const entry = (verdict: TriageEntry["verdict"], ...earlier: TriageEntry["earlier"]) => operatorSince({ verdict, earlier, firstSeenAt: days(9), endedAt: null });
+    expect(entry("tell-brief")).toBe(days(9));
+    expect(entry("tell-brief", { verdict: "watch", until: days(2) }, { verdict: "tell-now", until: days(1) })).toBe(days(2));
+    expect(entry("tell-brief", { verdict: "unread", until: days(1) })).toBe(days(9));
+    expect(entry("watch")).toBeNull();
   });
 
   it("sends a bare step to be prepared first, unless it is urgent", () => {

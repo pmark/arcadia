@@ -136,7 +136,7 @@ import { endHold, holdChoice } from "./hold.js";
 import { recoveryFor, recoveryOn } from "./recovery.js";
 import { nextSteps, stillYours, type NextSteps } from "./nextStep.js";
 import type { RankedWork } from "./workPriority.js";
-import { HANDLED_SHOWN, handledSince, readTriageRecord, triage, triageFacts, triageOn, type Triage, type TriageView } from "./triage.js";
+import { HANDLED_SHOWN, handledSince, operatorSince, readTriageRecord, triage, triageFacts, triageOn, type Triage, type TriageView } from "./triage.js";
 import { troublesOf } from "./trouble.js";
 import { changeTaskNote, LaunchClaimedError, type CommitHold, launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, taskNotes, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
 import type {
@@ -837,10 +837,13 @@ export class LoopApi {
     return triage(work, { ...triageFacts(work), launch });
   }
 
-  /** When each open item was first seen waiting, by its id, from the triage record. Empty when it can't be read: then no age is claimed. */
-  private firstSeen(): Map<string, string> {
+  /** Since when each open item has been the operator's to act on, by its id, from the triage record. Empty when it can't be read: then no age is claimed. */
+  private waitingSince(): Map<string, string> {
     try {
-      return new Map(readTriageRecord(this.store.stateDir).entries.filter((entry) => !entry.endedAt).map((entry) => [entry.key, entry.firstSeenAt]));
+      return new Map(readTriageRecord(this.store.stateDir).entries.flatMap((entry) => {
+        const at = operatorSince(entry);
+        return at ? [[entry.key, at] as const] : [];
+      }));
     } catch {
       return new Map();
     }
@@ -851,7 +854,9 @@ export class LoopApi {
     const { projects, damaged } = this.focusProjects();
     const answers = readWorkBoard(this.store.stateDir).board?.asideAnswers ?? [];
     const steps = this.boardOf(projects, damaged, false).steps.filter((step) => !damaged.has(step.project));
-    return nextSteps({ ranked, steps, projects: [...projects.values()], since: this.firstSeen(), answers, choice: this.focusChoice()?.id, now: this.clock() });
+    const codes = (is: (step: BoardStep) => boolean) => new Set(steps.filter(is).map(({ code }) => code));
+    return nextSteps({ ranked, steps, done: codes((step) => this.boardStepDone(step)), held: codes((step) => !!this.boardTaskOf(step)?.onHold),
+      projects: [...projects.values()], since: this.waitingSince(), answers, choice: this.focusChoice()?.id, now: this.clock() });
   }
 
   observeRequestWaits(): void {
@@ -2599,7 +2604,7 @@ export class LoopApi {
       const answers = board.asideAnswers ?? [];
       // Arcadia's own suspicion, or the "Still yours?" question on the next step screen (nextStep.ts): one answer each.
       const ask = asideAsks(board.steps, known, answers).find((entry) => entry.key === key) ??
-        stillYours(board.steps, known, this.firstSeen(), answers, now).find((entry) => entry.key === key);
+        stillYours(board.steps, known, this.waitingSince(), answers, now).find((entry) => entry.key === key);
       if (!ask) throw new Error("That question is already answered, or no longer applies.");
       const at = now.toISOString();
       board.asideAnswers = [...(board.asideAnswers ?? []).filter((entry) => entry.key !== key), { key, codes: ask.codes, answer, at }].slice(-200);

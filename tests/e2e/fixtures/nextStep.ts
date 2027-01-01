@@ -37,7 +37,7 @@ export function nextStepState(root: string, now = () => NEXT_AT) {
   api.markBoardStep("CB-2", { checked: [0] });
   const seen: Record<string, string> = { "garden:GP-1": SEEN, "garden:GP-3": SEEN, "tuner:PT-1": SEEN, "tuner:PT-2": YESTERDAY };
   writeFileSync(triagePath(state), JSON.stringify({ schema: 1, updatedAt: NEXT_AT.toISOString(), entries: Object.entries(seen).map(([key, firstSeenAt]) => ({
-    key: `step:${key}`, projects: [key.split(":")[0]], title: key, firstSeenAt, verdict: "ask", level: 3, why: "", changedAt: firstSeenAt, earlier: [], reachedOperator: true, endedAt: null, ending: null
+    key: `step:${key}`, projects: [key.split(":")[0]], title: key, firstSeenAt, verdict: "tell-brief", level: 4, why: "", changedAt: firstSeenAt, earlier: [], reachedOperator: true, endedAt: null, ending: null
   })) }));
   return { api, state };
 }

@@ -58,6 +58,8 @@ export interface HandOver {
   title: string;
   /** Finished changes it puts live; 0 when it isn't a deploy. */
   deploys: number;
+  /** The operator chose to leave it for now (task.onHold): offered, never ticked for them. */
+  held?: true;
   /** The step as read, so a press on words that changed is refused (board.ts stepSelectionRevision). */
   revision?: string;
 }
@@ -74,21 +76,23 @@ export interface NextSteps {
   prepare: NamedStep[];
   finished: NamedStep[];
   still: StillYours[];
-  /** Later steps of an ordered group, by code, each with the code it waits for. */
-  behind: { code: string; after: string }[];
+  /** Later steps of an ordered group, each with the code it waits for. */
+  behind: (NamedStep & { after: string })[];
 }
 
 type Step = BoardStep & { selectionRevision?: string };
 
 /** Hand-written groups are ordered lists. Deploys and plan steps only share a heading. */
 const ordered = (step: BoardStep): boolean => step.group !== DEPLOY_GROUP && step.group !== OPERATOR_GROUP && !step.planTask && !step.deploys?.length;
-const isOpen = (step: BoardStep): boolean => !step.doneAt && !step.letGo;
 const allTicked = (step: BoardStep): boolean => !!step.instructions?.length && step.instructions.every((_, index) => step.checked?.includes(index));
 
-/** The first open step of this step's group that comes before it, or null. A parked one still holds what follows it. */
-function before(step: BoardStep, steps: readonly BoardStep[]): BoardStep | null {
+/** Put off with no day to come back: the group goes on without it. */
+const putOff = (step: BoardStep): boolean => !!step.parked && step.parked.wake.kind !== "date" && step.parked.wake.kind !== "after";
+
+/** The first open step of this step's group that comes before it, or null. One parked until a day still holds what follows it. */
+function before(step: BoardStep, steps: readonly BoardStep[], isOpen: (step: BoardStep) => boolean): BoardStep | null {
   if (!ordered(step)) return null;
-  const first = steps.find((other) => other.project === step.project && other.group === step.group && isOpen(other) && !allTicked(other));
+  const first = steps.find((other) => other.project === step.project && other.group === step.group && isOpen(other) && !allTicked(other) && !putOff(other));
   return first && first !== step && steps.indexOf(first) < steps.indexOf(step) ? first : null;
 }
 
@@ -102,17 +106,26 @@ function unprepared(step: BoardStep): boolean {
     !hasRecommendation(step.instructions ?? []) && !(step.instructions ?? []).some((line) => line.command || line.link || line.message);
 }
 
+const later = (...times: (string | null | undefined)[]): string | null =>
+  times.filter((at): at is string => !!at && Number.isFinite(Date.parse(at))).reduce<string | null>((a, b) => (a && Date.parse(a) >= Date.parse(b) ? a : b), null);
+
+/** Since when this step has waited, or null when no record says. Coming back from the back burner starts it again. */
+function waiting(step: BoardStep, since: ReadonlyMap<string, string>): string | null {
+  const at = since.get(`step:${step.project}:${step.code}`);
+  return at ? later(at, step.cameBack?.at) : null;
+}
+
 /** A group is a question only while it is hand-written, untouched and every waiting step of it was seen days ago. */
 export function stillYours(steps: readonly BoardStep[], projects: readonly AsideProject[], since: ReadonlyMap<string, string>, answers: readonly AsideAnswer[], now: Date): StillYours[] {
   const known = new Set(projects.map(({ slug }) => slug));
   const groups = new Map<string, BoardStep[]>();
   for (const step of steps) {
-    if (step.kind !== "you" || !ordered(step) || !isOpen(step) || step.parked || !known.has(step.project) || allTicked(step)) continue;
+    if (step.kind !== "you" || !ordered(step) || step.doneAt || step.letGo || step.parked || !known.has(step.project) || allTicked(step)) continue;
     const key = asideKey(step.project, { kind: "launch", group: step.group });
     groups.set(key, [...(groups.get(key) ?? []), step]);
   }
   return [...groups].flatMap(([key, members]) => {
-    const seen = members.map((step) => since.get(`step:${step.project}:${step.code}`));
+    const seen = members.map((step) => waiting(step, since));
     if (members.some((step) => step.checked?.length) || seen.some((at) => !at || now.getTime() - Date.parse(at) < LONG_WAIT_DAYS * DAY_MS)) return [];
     const codes = members.map(({ code }) => code);
     if (answers.some((entry) => entry.key === key && codes.every((code) => entry.codes.includes(code)))) return [];
@@ -130,8 +143,12 @@ export interface NextInput {
   ranked: readonly RankedWork[];
   /** The Focus Board's steps, in its order. */
   steps: readonly Step[];
+  /** Codes of steps that are finished by the loop's own rule, an agent's finished task with nothing to merge included. */
+  done?: ReadonlySet<string>;
+  /** Codes of agents' steps the operator chose to leave for now. */
+  held?: ReadonlySet<string>;
   projects: readonly AsideProject[];
-  /** When each item was first seen open, by its id (the triage record). */
+  /** Since when each item has been the operator's to act on, by its id (triage.ts operatorSince). */
   since: ReadonlyMap<string, string>;
   answers?: readonly AsideAnswer[];
   /** The item the operator chose to keep first (focusCommitment.ts), which nothing here outranks. */
@@ -139,28 +156,39 @@ export interface NextInput {
   now: Date;
 }
 
-export function nextSteps({ ranked, steps, projects, since, answers = [], choice, now }: NextInput): NextSteps {
+export function nextSteps({ ranked, steps, done = new Set(), held = new Set(), projects, since, answers = [], choice, now }: NextInput): NextSteps {
   const out: NextSteps = { order: [], hand: [], prepare: [], finished: [], still: stillYours(steps, projects, since, answers, now), behind: [] };
   const byCode = new Map(steps.map((step) => [step.code, step]));
-  const placed = new Map<string, number>();
-  ranked.forEach((work, index) => {
+  const placed = new Map(ranked.map((work, index) => [work.id, { index, impact: work.waitsOn?.length || work.impact || 0, due: work.consequenceAt ? Date.parse(work.consequenceAt) : Infinity }]));
+  const isOpen = (step: BoardStep) => !step.doneAt && !step.letGo && !done.has(step.code);
+  for (const work of ranked) {
     const step = work.target.kind === "step" ? byCode.get(work.target.id) : undefined;
     const named = step && { code: step.code, project: step.project, title: step.title, ...(step.selectionRevision ? { revision: step.selectionRevision } : {}) };
-    if (step && named) {
-      const first = before(step, steps);
-      if (first) return void out.behind.push({ code: step.code, after: first.code });
-      if (step.kind !== "you") return void out.hand.push({ ...named, deploys: step.deploys?.length || step.group === DEPLOY_GROUP ? Math.max(1, stepDeploys(step).length) : 0 });
-      if (allTicked(step)) return void out.finished.push(named);
-    } else if (work.launchUnchecked) return;
-    const seen = [work.actionableAt, since.get(work.id)].filter((at): at is string => !!at && Number.isFinite(Date.parse(at)) && Date.parse(at) <= now.getTime());
-    const first = seen.length ? seen.reduce((a, b) => (Date.parse(b) < Date.parse(a) ? b : a)) : null;
-    const opens = step && ordered(step) ? steps.filter((other) => other !== step && isOpen(other) && before(other, steps) === step).length : 0;
-    const due = work.consequenceAt ? Date.parse(work.consequenceAt) : NaN;
-    const waits = work.waitsOn?.length || work.impact || 0;
-    const days = first ? Math.floor((now.getTime() - Date.parse(first)) / DAY_MS) : 0;
+    const { impact: waits, due } = placed.get(work.id)!;
     const harm = work.outage || work.customerHarm;
-    const reason: NextReason = work.id === choice ? "chosen" : harm || work.level === 1 ? "harm" : Number.isFinite(due) && due - now.getTime() <= URGENT_MS ? "due" :
-      waits ? "unblocks" : days >= LONG_WAIT_DAYS ? "waited" : opens ? "opens" : "ready";
+    const pressing: NextReason | null = work.id === choice ? "chosen" : harm || work.level === 1 ? "harm" : due - now.getTime() <= URGENT_MS ? "due" : null;
+    if (step && named) {
+      // What the operator put first, and what is urgent, is never kept waiting by the order of its group.
+      const first = pressing ? null : before(step, steps, isOpen);
+      if (first) {
+        out.behind.push({ ...named, after: first.code });
+        continue;
+      }
+      if (step.kind !== "you") {
+        out.hand.push({ ...named, deploys: step.deploys?.length || step.group === DEPLOY_GROUP ? Math.max(1, stepDeploys(step).length) : 0, ...(held.has(step.code) ? { held: true as const } : {}) });
+        continue;
+      }
+      if (allTicked(step)) {
+        out.finished.push(named);
+        continue;
+      }
+    } else if (work.launchUnchecked) continue;
+    // The later of what the records say: a step counts from when it became the operator's, never from before.
+    const known = later(work.actionableAt, step ? waiting(step, since) : since.get(work.id));
+    const from = known && Date.parse(known) <= now.getTime() ? known : null;
+    const opens = step && ordered(step) ? steps.filter((other) => other !== step && isOpen(other) && before(other, steps, isOpen) === step).length : 0;
+    const days = from ? Math.floor((now.getTime() - Date.parse(from)) / DAY_MS) : 0;
+    const reason: NextReason = pressing ?? (waits ? "unblocks" : days >= LONG_WAIT_DAYS ? "waited" : opens ? "opens" : "ready");
     const waited = days >= LONG_WAIT_DAYS ? `It has waited ${days} days.` : "";
     const opening = opens ? `${pieces(opens, "later step starts", "later steps start")} after it.` : "";
     const why = {
@@ -173,17 +201,21 @@ export function nextSteps({ ranked, steps, projects, since, answers = [], choice
       ready: "It's ready, and nothing else is waiting on it."
     }[reason];
     // Urgent things are shown as they are. Anything else that arrived bare goes to an agent first.
-    if (step && named && RANK[reason] > RANK.due && unprepared(step)) return void out.prepare.push(named);
-    placed.set(work.id, index);
+    if (named && !pressing && unprepared(step)) {
+      out.prepare.push(named);
+      continue;
+    }
     out.order.push({
       id: work.id, project: work.project, title: work.title, target: work.target, reason, why,
-      minutes: step ? stepMinutes(step) ?? step.estimate?.minutes?.value ?? null : work.effortMinutes, since: first, opens, desk: step ? stepNeedsDesk(step) : false
+      minutes: step ? stepMinutes(step) ?? step.estimate?.minutes?.value ?? null : work.effortMinutes, since: from, opens, desk: step ? stepNeedsDesk(step) : false
     });
-  });
-  const at = (step: NextStep) => (step.since ? Date.parse(step.since) : Infinity);
+  }
+  const day = (step: NextStep) => (step.since ? Math.floor(Date.parse(step.since) / DAY_MS) : Infinity);
   const byNumber = (a: number, b: number) => (a === b ? 0 : a < b ? -1 : 1);
-  const impact = new Map(ranked.map((work) => [work.id, work.waitsOn?.length || work.impact || 0]));
-  out.order.sort((a, b) => RANK[a.reason] - RANK[b.reason] || impact.get(b.id)! - impact.get(a.id)! || b.opens - a.opens ||
-    byNumber(Math.floor(at(a) / DAY_MS), Math.floor(at(b) / DAY_MS)) || byNumber(a.minutes ?? Infinity, b.minutes ?? Infinity) || placed.get(a.id)! - placed.get(b.id)!);
+  out.order.sort((a, b) => {
+    const [x, y] = [placed.get(a.id)!, placed.get(b.id)!];
+    return RANK[a.reason] - RANK[b.reason] || (a.reason === "due" ? byNumber(x.due, y.due) : 0) || y.impact - x.impact || b.opens - a.opens ||
+      byNumber(day(a), day(b)) || byNumber(a.minutes ?? Infinity, b.minutes ?? Infinity) || x.index - y.index;
+  });
   return out;
 }

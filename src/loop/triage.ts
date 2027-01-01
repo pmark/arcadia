@@ -364,6 +364,13 @@ export function readTriageRecord(stateDir: string): TriageRecord {
 
 const told = (verdict: TriageVerdict) => verdict === "tell-now" || verdict === "tell-brief" || verdict === "let-go";
 
+/** Since when this item has been the operator's to act on without a break: never counted from before its turn came, or from while it was parked. Null while it isn't theirs. */
+export function operatorSince(entry: Pick<TriageEntry, "verdict" | "earlier" | "firstSeenAt" | "endedAt">): string | null {
+  if (entry.endedAt || !told(entry.verdict)) return null;
+  // A read that failed in between says nothing about whose turn it was.
+  return entry.earlier.filter(({ verdict }) => !told(verdict) && verdict !== "unread").at(-1)?.until ?? entry.firstSeenAt;
+}
+
 /** Older records appended a second entry when a key returned. Keep its latest state and earlier operator involvement. */
 function entriesByKey(entries: readonly TriageEntry[]): Map<string, TriageEntry> {
   const byKey = new Map<string, TriageEntry>();

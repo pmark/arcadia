@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
+import type { NextSteps } from "../../../src/loop/nextStep.ts";
 import { NEXT_AT, nextStepState } from "../../../tests/e2e/fixtures/nextStep.ts";
 import { resetPendingLaunchesForTests } from "../src/client/launchProgress.ts";
 import { SourceProvider } from "../src/client/data.tsx";
@@ -25,11 +26,15 @@ afterEach(() => {
 
 const LAUNCH = { on: true, reason: null, launch: async () => { throw new Error("Not in this test"); } } as unknown as BoardLauncher;
 
-async function open(node: ReactNode = <NextStepPage />) {
+async function open(node: ReactNode = <NextStepPage />, only?: (next: NextSteps) => NextSteps) {
   const dir = mkdtempSync(join(tmpdir(), "arcadia-next-"));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   const { api } = nextStepState(dir);
   const source = createLoopSource(api, { now: () => NEXT_AT, conversationsDir: join(dir, "conversations"), launch: LAUNCH });
+  if (only) {
+    const answer = calculatePriority(api, true)!;
+    source.workPriority = async () => ({ ...answer, ranked: [], next: only(answer.next!) });
+  }
   const el = document.body.appendChild(document.createElement("div"));
   const root = createRoot(el);
   cleanups.push(() => { act(() => root.unmount()); el.remove(); });
@@ -126,6 +131,8 @@ it("fills the time there is, goes through it, and says when it is over", async (
   await press("Look at them");
   await press("Yes, it's done");
   expect(title()).toBe("DoneThat's your 5 minutes.");
+  // Said once: the next visit starts from the best step again.
+  expect(JSON.parse(sessionStorage.getItem("arcadia.next-step")!).run).toBeNull();
 });
 
 it("leaves the order alone when the next step can't be worked out", () => {
@@ -138,4 +145,32 @@ it("leaves the order alone when the next step can't be worked out", () => {
   const answer = calculatePriority(api, true)!;
   expect(answer.next).toBeUndefined();
   expect(answer.ranked.length).toBeGreaterThan(0);
+});
+
+it("starts a step only as it reads on screen, and leaves what the operator put off unticked", async () => {
+  const { source, el, press, api } = await open();
+  const launchStep = vi.fn();
+  source.launchStep = launchStep;
+  const answer = calculatePriority(api, true)!;
+  const [first, ...rest] = answer.next!.hand;
+  source.workPriority = async () => ({ ...answer, next: { ...answer.next!, hand: [{ ...first, revision: "older words" }, ...rest.map((step) => ({ ...step, held: true as const }))] } });
+  await press(/^Show me another/);
+  await press("Look at them");
+  // Any write rereads the list.
+  await press("Yes, it's done");
+  await press("Close");
+  await press(/^Look at/);
+  expect(el.textContent).toContain("You left this for now.");
+  await press("Start this one");
+  expect(launchStep).not.toHaveBeenCalled();
+  expect(el.textContent).toContain("One changed since you looked, so it waits. Look again and press once more.");
+});
+
+it("says so when everything left waits its turn, rather than calling it calm", async () => {
+  const only = (next: NextSteps): NextSteps => ({ order: [], hand: [], prepare: [], finished: [], still: [], behind: [{ ...next.order[0], code: next.order[0].target.id, after: "AN-EARLIER-ONE" }] });
+  const zen = await open(<Zen />, only);
+  expect(zen.title()).not.toContain("All calm");
+  expect(zen.find("See what's next")?.getAttribute("href")).toBe("#/zen/next");
+  const page = await open(<NextStepPage />, only);
+  expect(page.find("One later step waits its turn")).toBeDefined();
 });

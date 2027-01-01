@@ -17,7 +17,7 @@ Operator's job here is to keep the list small and honest, then make starting eas
    - old groups nobody has touched: "still yours to do?", with **Keep** beside **Set aside**.
 2. **One step**, with why now, how long it takes, and whether it needs the Mac. **Show me another** passes it over for this visit only. **Not now, or not me** asks Arcadia to do it, brings it back Monday, or drops it; the last two have Undo.
 3. **How long do you have?** 5, 15, 30 or 60 minutes lists what fits, best first. Starting goes through those steps one at a time and ends with "That's your 15 minutes", not with the rest of the list.
-4. **What waits its turn**, as a count, and a link to the whole list.
+4. **What waits its turn**, by name, and a link to the whole list.
 
 ## The order
 
@@ -27,17 +27,17 @@ Operator's job here is to keep the list small and honest, then make starting eas
 | --- | --- |
 | The operator's own first choice | They said so on Focus |
 | Harm to customers or money | It costs now |
-| A time within 12 hours | It is lost otherwise |
+| A time within 12 hours, soonest first | It is lost otherwise |
 | Work that waits for it, most first | It frees agents |
 | Waited 5 days or more | It should not be put off again |
 | Opens later steps of its group, most first | It moves a launch along |
 | Everything else | Oldest, then shortest |
 
-Groups written by hand are lists in order, so a later step waits for the first open one. Deploys and plan steps only share a heading and never hold each other back.
+Groups written by hand are lists in order, so a later step waits for the first open one, unless that one was put off with no day to come back. The first three rows never wait for their group. Deploys and plan steps only share a heading and never hold each other back.
 
 ## Rules
 
-- **Age asks, it never decides.** An old group gets a question with no recommendation, once for the same steps (`setAside.ts` keeps the answer). It needs a record of when each step was first seen; without one nothing is called old.
+- **Age asks, it never decides.** An old group gets a question with no recommendation, once for the same steps (`setAside.ts` keeps the answer). A step's age counts from when it became the operator's, or came back from the back burner; without that record nothing is called old.
 - **Nothing starts, leaves or is sent without a press.**
 - **An untimed step is never said to fit**, and on a phone neither is one that needs the Mac.
 - **Plans and ideas sent by agents are counted, not ranked.** They can wait for a quiet moment.

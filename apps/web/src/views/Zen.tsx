@@ -10,7 +10,7 @@ import { homeReadGeneration, homeReadsLive, useHomeReadRetry, useHomeReadsLive, 
 import { useSitesWaiting } from "../client/siteWaiting.ts";
 import type { SiteWaiting } from "../contract/projectSite.ts";
 import { SiteCard } from "./ProjectSite.tsx";
-import { canLeave } from "../design/nextWords.ts";
+import { canClear, canLeave } from "../design/nextWords.ts";
 import { withoutCovered } from "./NextStep.tsx";
 import { askForPlan } from "../client/zenPlan.ts";
 import { Mark } from "../components/Mark.tsx";
@@ -168,7 +168,7 @@ export function Zen() {
   return (
     <ZenHome
       sentence={!live ? connected ? "Checking for current work." : "Arcadia can't be reached right now."
-        : recommendation && recommendation.target.kind !== "card" && counted === 0 ? "There’s a next step." : !recommendation && leaving > 0 && counted === 0 && state.sentence === "All calm." ? "Your list can get shorter." : awaiting ? heldLine : sites.length > 0 && state.sentence === "All calm." ? !sites.every((site) => site.state === "ready") ? "A site needs a look." : sites.length === 1 ? "A site is ready for you." : "Some sites are ready for you." : state.sentence}
+        : recommendation && recommendation.target.kind !== "card" && counted === 0 ? "There’s a next step." : !recommendation && leaving > 0 && counted === 0 && state.sentence === "All calm." ? "Your list can get shorter." : !recommendation && !!next?.behind.length && !awaiting && sites.length === 0 && state.sentence === "All calm." ? "Nothing for you right now." : awaiting ? heldLine : sites.length > 0 && state.sentence === "All calm." ? !sites.every((site) => site.state === "ready") ? "A site needs a look." : sites.length === 1 ? "A site is ready for you." : "Some sites are ready for you." : state.sentence}
       // What was calm when it was last read says nothing about now.
       line={!live && !recommendation && state.asks.length === 0 ? "" : recommendation && recommendation.target.kind !== "card" ? zenWords(recommendation.title, p.projects) ?? "There’s work ready to review." : awaiting || (sites.length > 0 && state.sentence === "All calm.") ? "" : state.line}
       heldLine={awaiting && !recommendation ? "" : heldLine}
@@ -187,7 +187,8 @@ export function Zen() {
       alternatives={next ? [] : choices.slice(1)}
       askHref={askHref}
       why={next?.order[0]?.why}
-      nextStep={!!next && (choices.length > 0 || leaving > 0)}
+      leaving={leaving}
+      nextStep={!!next && (choices.length > 0 || canClear(next) || next.behind.length > 0)}
       backHome={back}
       recommendation={recommendation}
       showHref={showHref}
@@ -208,6 +209,7 @@ function ZenHome({
   live,
   alternatives,
   nextStep,
+  leaving,
   askHref,
   why,
   backHome,
@@ -230,6 +232,8 @@ function ZenHome({
   alternatives: RankedWork[];
   /** The host sorted out a next best step: its screen leads, and holds the other choices. */
   nextStep: boolean;
+  /** How many steps can leave the list without the operator doing them. */
+  leaving: number;
   /** Where the first request opens when it can't be answered on this home. */
   askHref: string | null;
   /** Why the next best step is next, in one sentence. */
@@ -288,7 +292,7 @@ function ZenHome({
         {finished && <p className="zen-line zen-finished">{finished}</p>}
         <HandledByItself handled={handled} now={now} className="t-small zen-handled" />
         <div className="stack zen-choices">
-          {live && nextStep && <a className="btn btn-primary btn-large" href={href({ name: "next" })}>{recommendation ? "My next best step" : "Shorten my list"}</a>}
+          {live && nextStep && <a className="btn btn-primary btn-large" href={href({ name: "next" })}>{recommendation ? "My next best step" : leaving > 0 ? "Shorten my list" : "See what's next"}</a>}
           {live && nextStep ? asks.length > 0 && (askHref ? <a className="btn btn-large zen-show" href={askHref}>Show me what's asked</a> : (
             <button type="button" className="btn btn-large zen-show" onClick={onShow}>Show me what's asked</button>
           )) : live && (showHref ? (
