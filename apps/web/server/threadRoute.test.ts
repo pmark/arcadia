@@ -334,8 +334,11 @@ describe("8. follow-ups use the latest exchange", () => {
     { text: "make it bigger", reply: "I started Ellis on a Back button.", by: "follow-up" },
     { text: "Bigger, please", reply: "I started Ellis on a Back button.", by: "follow-up" },
     { text: "The settings page", reply: "Which page should the button go on?", by: "reply" },
-    { text: "The settings page", reply: "I started Ellis on a Back button.", by: null }
-  ])("passes '$text' to the running worker in its thread", async ({ text, reply, by }) => {
+    { text: "The settings page", reply: "I started Ellis on a Back button.", by: null },
+    { text: "Don't move it to Settings.", reply: "I started Ellis on a Back button.", by: "follow-up", noteOnly: true },
+    { text: `Don't move the ${BACK_TITLE} to Settings.`, reply: "I started Ellis on a Back button.", by: "plain", noteOnly: true },
+    { text: "Could we keep the previous label?", reply: "I started Ellis on a Back button.", by: null, noteOnly: true }
+  ])("passes '$text' to the running worker in its thread", async ({ text, reply, by, noteOnly }) => {
     const pulls: PullRequests = { read: async () => ({ state: "open", merged: false, draft: false, mergeableState: "clean", headSha: "a", title: "x" }), markReady: async () => {}, merge: async () => {} };
     const reviews: ReviewGate = { status: () => ({ state: "none" }) as never, start: () => ({ state: "running", startedAt: "t0" }), republish: async () => true };
     let append: (m: ConversationMessage) => void = () => {};
@@ -353,7 +356,7 @@ describe("8. follow-ups use the latest exchange", () => {
           yield { kind: "done", text: reply };
         } else {
           const taskId = input.about!.join(" ").match(/task (task_[0-9a-f]+)/)![1];
-          expect(input.actions!.map((a) => a.name)).toEqual(expect.arrayContaining(["tell_worker", "start_task", "stop_task", "raise_card"]));
+          expect(input.actions!.map((a) => a.name)).toEqual(noteOnly ? ["tell_worker"] : expect.arrayContaining(["tell_worker", "start_task", "stop_task", "raise_card"]));
           const tell = input.actions!.find((a) => a.name === "tell_worker")!;
           expect(await tell.run({ taskId: "older-task", message: text, quote: text })).toMatch(/belongs to another thread/);
           told.push(await tell.run({ taskId, message: text, quote: text }));
@@ -430,7 +433,7 @@ describe("8. follow-ups use the latest exchange", () => {
     expect(reply.parts.some((part) => part.kind === "start-idea")).toBe(saved);
   });
 
-  it.each(["yes, do that", "yes", "yep", "sure"])("starts work after the operator answers %s to an explicit offer", async (answer) => {
+  it.each(["yes, do that", "yes", "yep", "sure", "yes please", "sounds good"])("starts work after the operator answers %s to an explicit offer", async (answer) => {
     const pulls: PullRequests = { read: async () => ({ state: "open", merged: false, draft: false, mergeableState: "clean", headSha: "a", title: "x" }), markReady: async () => {}, merge: async () => {} };
     const reviews: ReviewGate = { status: () => ({ state: "none" }) as never, start: () => ({ state: "running", startedAt: "t0" }), republish: async () => true };
     let append: (m: ConversationMessage) => void = () => {};
@@ -457,6 +460,34 @@ describe("8. follow-ups use the latest exchange", () => {
     const all = await source.conversation(SLUG);
     expect(all.filter((m) => m.from.kind === "operator").at(-1)!.route).toMatchObject({ by: answer === "yes, do that" ? "follow-up" : "reply" });
     expect((await source.project(SLUG)).tasks.some((t) => t.title === BACK_TITLE)).toBe(true);
+  });
+
+  it("accepts a fresh work offer in a thread whose saved idea already started", async () => {
+    let append: (message: ConversationMessage) => void = () => {};
+    const source = createFixtureSource({ exposeLog: (fn) => (append = fn) });
+    const { about } = await source.addThread!(SLUG, { title: "Billing copy" });
+    let accepted = 0;
+    const coordinator = createCoordinatorChat({
+      source, log: { append: (message) => append(message) },
+      actions: () => [{ name: "start_task", description: "Start work", params: {}, run: async () => { accepted += 1; return "Started"; } }],
+      runtime: { async *turn(input) {
+        if (input.text === "go ahead") {
+          await input.actions!.find((action) => action.name === "start_task")!.run({});
+          yield { kind: "done", text: "Started." };
+        } else if (input.text === "What else should we do?") {
+          yield { kind: "done", text: "Should I review the billing summary?" };
+        } else {
+          yield { kind: "done", text: "That could help." };
+        }
+      } }
+    });
+    await stream(coordinator, { text: "Maybe add a sample invoice", about });
+    const saved = (await source.conversation(SLUG)).at(-1)?.parts.find((part) => part.kind === "start-idea");
+    expect(saved).toBeDefined();
+    await coordinator.startIdea!(SLUG, saved!.messageId);
+    await stream(coordinator, { text: "What else should we do?", about });
+    await stream(coordinator, { text: "go ahead", about });
+    expect(accepted).toBe(1);
   });
 });
 

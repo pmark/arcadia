@@ -685,16 +685,23 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         const routed = about || skin || schedule || followsSchedule ? null : await routeTurn(slug, text);
         const contextual = routed?.route.by === "follow-up" || routed?.route.by === "reply";
         const selectedWork = about && about.kind !== "topic";
-        const relay = about ? workerRelay(about, project.tasks) : routed?.relay;
+        const feedback = intent === "correction" || intent === "suggestion";
+        const relayTarget = about ?? (feedback && routed?.route.sure ? routed.about : undefined);
+        const relay = routed?.relay ?? (relayTarget ? workerRelay(relayTarget, project.tasks) : undefined);
         let turnThread: About = about ?? routed?.about ?? { kind: "topic", id: GENERAL_TOPIC };
         const offerInThread = (threadAbout: About) => [...thread].reverse().find((message) =>
           (message.thread?.key ?? (message.about && threadKey(message.about))) === threadKey(threadAbout) && message.parts.some((part) => part.kind === "start-idea")
         )?.parts.find((part) => part.kind === "start-idea");
         const earlierOffer = opts.actions && !routed?.route.question ? offerInThread(turnThread) : undefined;
         const hasThread = threadKey(turnThread) !== GENERAL_KEY;
-        const previousOffer = earlierOffer && (confirmation || (hasThread && !project.tasks.some((task) => task.conversationIdea?.messageId === earlierOffer.messageId))) ? earlierOffer : undefined;
+        const openOffer = earlierOffer && !project.tasks.some((task) => task.conversationIdea?.messageId === earlierOffer.messageId);
+        const previousOffer = earlierOffer && (confirmation || (hasThread && openOffer)) ? earlierOffer : undefined;
+        const latest = thread.filter((message) => message.from.kind !== "system" && (message.thread?.key ?? threadKey(message.about ?? { kind: "topic", id: GENERAL_TOPIC })) === threadKey(turnThread)).at(-1);
+        const accepted = (!previousOffer || (confirmation && !openOffer)) && latest?.from.kind === "persona" && latest.from.persona === persona
+          ? acceptedWorkOffer(text, latest.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n")) : null;
         const continuesWork = intent === "unclear" && hasThread && (contextual || selectedWork) && !previousOffer;
-        const isIdea = intent === "idea" || (intent === "unclear" && !continuesWork);
+        const workerNote = feedback && !!relay;
+        const isIdea = intent === "idea" || (intent === "suggestion" && !workerNote) || (intent === "unclear" && !!pictures.length && !continuesWork);
         const keepIdea = !!opts.actions && !!opts.source.addThread && isIdea && !skin && !schedule && !followsSchedule && !routed?.route.question && !confirmation;
         if (keepIdea && !hasThread) {
           turnThread = (await opts.source.addThread!(slug, { title: ideaTitle(text) })).about;
@@ -720,7 +727,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           return;
         }
 
-        if (confirmation && previousOffer) {
+        if (confirmation && previousOffer && !accepted) {
           let part: MessagePart;
           let result: string;
           try {
@@ -756,12 +763,9 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           emit(res, { kind: "delta", text: `${savedInside.join("\n")}\n\n` });
         }
         if (keepIdea) extras.push("This turn is a saved idea. Reply briefly to the idea. Arcadia will offer Start, so don't promise work or mention a task as started.");
-        const latest = thread.filter((message) => message.from.kind !== "system" && (message.thread?.key ?? threadKey(message.about ?? { kind: "topic", id: GENERAL_TOPIC })) === threadKey(turnThread)).at(-1);
-        const accepted = !previousOffer && latest?.from.kind === "persona" && latest.from.persona === persona
-          ? acceptedWorkOffer(text, latest.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n")) : null;
         if (accepted) extras.push(`The operator accepted your latest offer in this thread: “${accepted}”. Use their answer as the quote when starting this work.`);
-        const verbs = !skin && (intent === "request" || continuesWork || accepted) ? opts.actions?.({ slug, operatorWords: text, messageId: said.id, stepCode: aboutRead?.stepCode, about: turnThread, scheduled: savedInside, onLearned: (mark) => void marks.push(mark), onStarted: (taskId) => void (began.includes(taskId) || began.push(taskId)), followUpTaskId: relay?.taskId }) : undefined;
-        const actions = accepted ? verbs?.filter((verb) => verb.name === "start_task") : verbs;
+        const verbs = !skin && (intent === "request" || continuesWork || workerNote || accepted) ? opts.actions?.({ slug, operatorWords: text, messageId: said.id, stepCode: aboutRead?.stepCode, about: turnThread, scheduled: savedInside, onLearned: (mark) => void marks.push(mark), onStarted: (taskId) => void (began.includes(taskId) || began.push(taskId)), followUpTaskId: relay?.taskId }) : undefined;
+        const actions = workerNote ? verbs?.filter((verb) => verb.name === "tell_worker") : accepted ? verbs?.filter((verb) => verb.name === "start_task") : verbs;
         const turn: CoordinatorTurnInput = {
           slug,
           projectTitle: project.title,

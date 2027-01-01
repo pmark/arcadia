@@ -200,16 +200,16 @@ it("saves a reminder said inside a longer message through the same path, and Row
     expect(api.scheduledWork()).toContainEqual(expect.objectContaining({ title: "review the drafts", reminder: true, nextAt: "2026-12-29T17:00:00.000Z" }));
     expect(modelTurns).toHaveLength(4);
 
-    for (const [idea, reminder] of [
-      ["Someday maybe add dark mode", "call Bob"],
-      ["A quieter layout", "send the mockup"]
+    for (const [context, reminder, offersStart] of [
+      ["Someday maybe add dark mode", "call Bob", true],
+      ["The dashboard is blank", "send the mockup", false]
     ]) {
-      await turn(`${idea}. Also remind me Friday at 4pm to ${reminder}.`);
+      await turn(`${context}. Also remind me Friday at 4pm to ${reminder}.`);
       expect(api.scheduledWork()).toContainEqual(expect.objectContaining({ title: reminder, reminder: true, nextAt: "2027-01-02T00:00:00.000Z" }));
       expect(modelTurns.at(-1)?.scheduled).toBeUndefined();
       const mixedReply = (await source.conversation("shop")).at(-1)!;
       expect(mixedReply.parts[0]).toMatchObject({ text: expect.stringContaining(`Saved a reminder for “${reminder}”`) });
-      expect(mixedReply.parts.some((part) => part.kind === "start-idea")).toBe(true);
+      expect(mixedReply.parts.some((part) => part.kind === "start-idea")).toBe(offersStart);
     }
     expect(api.getProject("shop")).toMatchObject({ tasks: [], plans: [] });
     expect(await turn("Tomorrow at 3pm, remind me.")).toContain(REMINDER_SUBJECT_QUESTION);
