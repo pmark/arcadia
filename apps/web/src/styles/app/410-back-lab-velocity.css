@@ -253,6 +253,8 @@
 }
 .velocity-chart svg {
   display: block;
+  /* The top number stands a little above the tallest bar. */
+  overflow: visible;
   width: 100%;
   height: auto;
 }
@@ -367,9 +369,7 @@
 }
 .velocity-name {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .velocity-num {
   min-width: 2.2ch;
