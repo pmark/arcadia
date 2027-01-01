@@ -120,7 +120,7 @@ export function skillLines(report: WorkReport | undefined): string[] {
 
 export function blockedOptions(resumeConsequence: string, recovers = false): CardOption[] {
   return [
-    { id: "escalate", label: "Escalate the blocker", consequence: recovers ? "Arcadia puts a fresh worker on the blocker itself, and comes back only with a step that is really yours." : "Save a proposal to fix the blocker. This task and its dependents wait until you restart it." },
+    { id: "escalate", label: "Ask Arcadia to fix the blocker", consequence: recovers ? "Arcadia works on the blocker itself, and comes back only with a step that is really yours." : "Save a proposal to fix the blocker. This task and its dependents wait until you restart it." },
     { id: "unblocked", label: "Try again", consequence: `You confirm the blocker is fixed. ${resumeConsequence}` },
     { id: "skip", label: "Skip it", consequence: "The task is set aside and the plan moves on without it." }
   ];
@@ -134,7 +134,7 @@ export function causeWords(cause: FailureCause | undefined, title: string): { ti
     case "intent":
       return { title: `Rethink: ${title}`, line: "The worker says this step asks for the wrong thing. The plan needs rethinking before more work goes in." };
     case "blocked":
-      return { title: `Blocked: ${title}`, line: "Work is on hold. Escalate the problem or confirm it’s fixed before resuming." };
+      return { title: `Blocked: ${title}`, line: "Work is on hold. Ask Arcadia to fix it, or say it’s already fixed." };
     default:
       return { title: `Failed: ${title}`, line: "" };
   }

@@ -87,8 +87,8 @@ describe("one Decision reply in Focus and the room", () => {
     const [focus, room] = Array.from(document.querySelectorAll("article"));
     for (const surface of [focus, room]) {
       expect(surface.textContent).toContain("five seconds");
-      expect(surface.textContent).toContain("If you leave or reload this page, Arcadia tries to send it right away.");
-      expect(surface.textContent).toContain("work it starts needs to be reversed separately");
+      expect(surface.textContent).toContain("Leaving this page sends it right away.");
+      expect(surface.textContent).toContain("Work it has started isn't undone with it.");
       for (const option of card.options) expect(surface.textContent).toContain(option.consequence);
     }
 

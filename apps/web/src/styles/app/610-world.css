@@ -483,6 +483,7 @@
   padding-block: var(--space-gap-related);
 }
 .world-requests li + li,
+.world-requests > details,
 .world-projects > li + li {
   border-block-start: 1px solid var(--color-line-subtle);
 }

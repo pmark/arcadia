@@ -343,8 +343,8 @@ export function ReplyTiming({ deliberate }: { deliberate: boolean }) {
     <p className="t-small">
       {deliberate
         ? "Confirming sends your choice immediately."
-        : "You have five seconds to undo a reply. If you leave or reload this page, Arcadia tries to send it right away."}
-      {" Once sent, any work it starts needs to be reversed separately."}
+        : "You can undo a reply for five seconds. Leaving this page sends it right away."}
+      {" Work it has started isn't undone with it."}
     </p>
   );
 }

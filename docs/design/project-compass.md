@@ -27,10 +27,11 @@ With a host that serves the shared status, the compass shows the **Do this next*
 
 The operator, 2027-01-01, on this page: "mediocre at best". It now opens on one thing (`components/ProjectNext.tsx`):
 
-1. **The step**, set large, with one line on why, its time and one press. "Why this, and what comes next" holds the wait, the consequence, the order and the next steps.
+1. **The step**, the same one the opening list and the to-do list put first for this project, set large, with one line on why, its time and one press. "Why this, and what comes next" holds the wait, the consequence, the order and the next steps.
 2. **The goal**: the milestone, its progress and what is running.
-3. **What Arcadia sees**: the read, its evidence and its other moves, behind one row.
-4. **Also here**: talk to the coordinator, catch me up, the conversation and the vision, a row each.
+3. **Also here**: what Arcadia sees (the read, its evidence and its other moves), talk to the coordinator, catch me up, the conversation and the vision, a row each.
+
+A request the page already leads with is a row in the conversation below, so nothing is asked twice.
 
 The facts are the ones Focus shows, from the same read. On a phone nothing floats over the page while it has nothing to say: the companion, an idle Catch me up and a merge button with nothing ready are hidden, since the page has a row for each.
 

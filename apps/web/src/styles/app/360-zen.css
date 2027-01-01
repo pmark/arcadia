@@ -198,8 +198,29 @@
   margin: 0;
 }
 /* It starts where the opening list does, so nothing jumps between them. */
-.zen.next-step {
+.zen.next-step,
+.ask-page .zen {
   padding-block-start: 0;
+}
+/* One request by itself (views/Ask.tsx). */
+.ask-page {
+  max-width: var(--space-measure);
+  margin: 0 auto;
+  gap: var(--space-gap-group);
+}
+.zen-choices .btn {
+  text-align: center;
+}
+.zen-does {
+  margin: 0;
+  color: var(--color-ink-secondary);
+}
+.ask-short {
+  align-self: center;
+}
+.ask-page .zen {
+  width: 100%;
+  padding-block-end: 0;
 }
 .next-step .panel {
   padding: var(--space-gap-group);

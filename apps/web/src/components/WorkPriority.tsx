@@ -8,9 +8,12 @@ export function useWorkPriority() {
   return useRead("work-priority", async (source) => withoutCodes(await (source.workPriority?.() ?? Promise.resolve(null))));
 }
 
+/** A request by itself, to answer: every "Answer it" goes there. */
+export const askHref = (card: string): string => href({ name: "ask", card });
+
 export function priorityHref({ target, project }: RankedWork): string {
   if (target.kind === "step") return href({ name: "board", step: target.id });
-  if (target.kind === "card") return href({ name: "board", step: null, focus: { kind: "card", id: target.id } });
+  if (target.kind === "card") return askHref(target.id);
   return href({ name: "project", slug: project, tab: "map", sheet: { kind: "task", id: target.id } });
 }
 

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ProjectGroups } from "../components/ProjectGroups.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { useSourceWithRefresh } from "../client/data.tsx";
-import { href } from "../client/router.ts";
+import { askHref } from "../components/WorkPriority.tsx";
 import type { DecisionCard, ProjectSummary } from "../contract/operator.ts";
 import { turnedDownWords } from "../design/nextWords.ts";
 import { Part } from "./NextPart.tsx";
@@ -57,7 +57,7 @@ export function OldAsks({ asks, projectOf, live }: { asks: DecisionCard[]; proje
                 })} />
                 <span className="grow next-title">{card.title}</span>
               </label>
-              <a className="btn btn-quiet" href={href({ name: "board", step: null, focus: { kind: "card", id: card.id } })} aria-label={`Read “${card.title}”`}>Read it</a>
+              <a className="btn btn-quiet" href={askHref(card.id)} aria-label={`Read “${card.title}”`}>Read it</a>
             </div>
             {failed[card.id] && <p className="t-small" role="alert"><StatusGlyph status="failed" size="sm" /> {failed[card.id]}</p>}
           </>}

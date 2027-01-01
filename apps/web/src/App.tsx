@@ -56,6 +56,7 @@ import { isZenHome, useSavedHome } from "./client/zen.ts";
 import { Ambient } from "./views/Ambient.tsx";
 import { Zen } from "./views/Zen.tsx";
 import { NextStepPage } from "./views/NextStep.tsx";
+import { AskPage } from "./views/Ask.tsx";
 import { TodoPage } from "./views/Todo.tsx";
 import { ZenTalk } from "./views/ZenTalk.tsx";
 import { One } from "./views/One.tsx";
@@ -203,7 +204,7 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
   const asRemote = handoff.side === "remote";
   const diary = place.name === "diary";
   /** These show one thing at a time, and nothing floats over it. */
-  const oneThing = place.name === "next" || place.name === "todo" || place.name === "brief";
+  const oneThing = place.name === "next" || place.name === "todo" || place.name === "brief" || place.name === "ask";
   const zenTalk = place.name === "zen-talk";
   const recapActive = recap.phase === "writing" || recap.phase === "voicing" || recap.phase === "playing";
   const { phase: recapPhase, stop: stopRecap } = recap;
@@ -234,6 +235,8 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
               <NextStepPage />
             ) : place.name === "todo" ? (
               <TodoPage />
+            ) : place.name === "ask" ? (
+              <AskPage key={place.card} id={place.card} />
             ) : one ? (
               world ? <World recap={<CatchUpFab recap={recap} />} recapOn={recapActive} /> : <One recap={<CatchUpFab recap={recap} />} />
             ) : calm ? (
