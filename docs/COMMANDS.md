@@ -2699,7 +2699,6 @@ shape, rails, personas and dry run, read [loop.md](loop.md).
 | `plan <slug> <planId> <status>` | Set a plan's status: `draft`, `approved`, `paused` or `done`. |
 | `save-plan <slug> <plan>` | Save a plan from any chat and place it in one write: `plan` is JSON (inline, a file, or `-`) with agents' and operator steps; `--to draft\|queued\|first\|back-burner` (`--wake`, `--comes-back-as`, `--why` for the back burner). Queueing needs `--words "<the operator's own words>"`, else it is saved as a draft. A title that exists updates that draft or is refused. Replies with the link, steps by owner and times in Pacific. See [loop.md](loop.md). |
 | `task <slug> <planId> <title>` | Add a task to a plan (`--accept` criteria, required; `--persona`, `--after`). |
-| `request <slug> <taskId>` | Print the operator's whole request for a task, before its brief's 4,000-character clip. A worker reads only its own project's; another project's is refused. See [design/worker-startup/README.md](design/worker-startup/README.md) "Task-scoped brief". |
 | `cards` | List open decision cards (`--all` includes answered and informational ones; `--project`). |
 | `answer <cardId> [optionId]` | Answer a decision card (`--note`). |
 | `attach <cardId> <spec>` | Show pictures on a card; `spec` is a JSON file `{ "artifacts": [...] }` whose files sit beside it. |

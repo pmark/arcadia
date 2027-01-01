@@ -276,6 +276,7 @@ describe("command classification", () => {
   });
 
   it.each([
+    "loop request",
     "loop releases usage",
     "loop releases counting",
     "loop sessions list", "loop sessions watch", "loop sessions report", "loop sessions link",
