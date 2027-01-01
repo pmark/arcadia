@@ -20,6 +20,15 @@ Operator's job here is to keep the list small and honest, then make starting eas
 3. **How long do you have?** 5, 15, 30 or 60 minutes lists what fits, best first. Starting goes through those steps one at a time and ends with "That's your 15 minutes", not with the rest of the list.
 4. **What Arcadia started, or will start, by itself**, by name, with the setting. **What waits its turn**, by name, and a link to the whole list.
 
+## How it looks
+
+pmark, 2027-01-01: "more white space, better font size/weight variation and typography all around. Always use project logos and names on steps, or group items by card so that I know the context".
+
+- **Every step shows its project's logo and name.** A single step carries them above its title, a row carries them beside it, and a list shows each project once as a card with its steps beneath (`components/ProjectGroups.tsx`). Zen's home does the same for the step it names.
+- **One thing is large.** The step's title is the display size, or the title size when it is long. Card titles are the title size, the reason is body text, and the time is bold.
+- **Each kind of thing has its own card** (`views/NextPart.tsx`): a title, one plain line, its projects, then its press. Space separates, not rules.
+- What is rarely needed sits behind one quiet row with a chevron.
+
 ## The order
 
 `src/loop/nextStep.ts` sorts the shared order (`GET /work-priority`, which carries the result as `next`). It is pure and is worked out on every read.

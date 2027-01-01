@@ -95,55 +95,159 @@
   resize: vertical;
 }
 
-/* The next step screen (views/NextStep.tsx): the same calm column, with short lists inside its panels. */
-.next-step p {
+/* The step Zen's home names, under its project's logo. */
+.zen-step {
+  gap: var(--space-inset-control);
+}
+.zen-step p {
   margin: 0;
 }
-.next-lead,
-.next-where {
+
+/* Things from several projects, each project's under its logo and name (components/ProjectGroups.tsx). */
+.project-name {
+  margin: 0;
+}
+.project-name[data-size="lg"] {
+  gap: var(--space-inset-control);
+}
+.project-groups {
+  display: grid;
+  gap: var(--space-inset-control);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.project-group {
+  display: grid;
+  gap: var(--space-inset-control);
+  min-width: 0;
+  padding: var(--space-inset-card);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-sunken);
+}
+
+/*
+ * The next step screen (views/NextStep.tsx): the same calm column. One step is set large; each thing that
+ * can go is a card of its own with a title, a plain line and its projects. Space separates, not rules.
+ */
+.next-step,
+.next-shorter {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-group);
+}
+.next-step p,
+.next-shorter h3 {
+  margin: 0;
+}
+.next-step .panel {
+  padding: var(--space-gap-group);
+}
+.next-step .zen-panel > .stack {
+  gap: var(--space-inset-control);
+}
+.next-step .next-what {
+  gap: var(--space-inset-card);
+}
+.next-facts {
   color: var(--color-ink-secondary);
+  gap: var(--space-gap-group);
+}
+.next-facts .t-heading {
+  color: var(--color-ink-primary);
 }
 .next-where {
   display: block;
+  color: var(--color-ink-secondary);
 }
-.next-list {
+.next-title {
+  font-family: var(--type-heading-family);
+  line-height: var(--type-small-line-height);
+}
+.next-list,
+.next-inside {
   display: grid;
-  gap: var(--space-gap-related);
+  gap: var(--space-inset-control);
   margin: 0;
   padding: 0;
   list-style: none;
   overflow-wrap: anywhere;
 }
-.next-list .row,
+.next-list > li {
+  display: grid;
+  gap: var(--space-gap-related);
+  min-width: 0;
+}
+.next-list > .next-fits {
+  display: flex;
+  gap: var(--space-inset-control);
+  padding-block: var(--space-gap-related);
+}
+.next-list .row:not(.next-answers),
 .next-run {
   flex-wrap: nowrap;
 }
-.next-list .grow,
-.next-shorter .grow {
-  min-width: 0;
+.next-inside {
+  gap: var(--space-gap-tight);
+  color: var(--color-ink-secondary);
 }
 .next-pick {
+  gap: var(--space-inset-control);
   min-height: var(--size-target-min);
   cursor: pointer;
 }
-.next-part {
-  padding-top: var(--space-gap-group);
-  border-top: 1px solid var(--color-line-subtle);
+.next-name {
+  min-height: var(--size-target-min);
+  color: var(--color-ink-primary);
+  text-decoration: none;
+}
+.next-name:hover {
+  text-decoration: underline;
 }
 .next-boxes {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
+.next-boxes > .btn {
+  padding-inline: var(--space-gap-tight);
+}
+/* The answer's place stays in the page so it is read out, and takes no room while it is empty. */
+.next-boxes + [role="status"]:empty {
+  margin-top: calc(-1 * var(--space-gap-group));
+}
 .next-boxes [aria-pressed="true"] {
   border-color: var(--color-ink-primary);
   font-weight: var(--type-heading-weight);
 }
-.next-open {
+.next-open,
+.next-rest > .btn {
   align-self: flex-start;
+}
+.next-rest {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-inset-control);
+}
+.next-fold > summary {
+  min-height: var(--size-target-min);
+  list-style: none;
+  cursor: pointer;
+  color: var(--color-ink-secondary);
+}
+.next-fold > summary::-webkit-details-marker {
+  display: none;
+}
+.next-fold > .stack {
+  gap: var(--space-inset-control);
+  padding-block: var(--space-gap-related);
 }
 .next-ways {
   align-items: flex-start;
-  padding: var(--space-gap-related) 0;
+}
+@media (min-width: 901px) {
+  .next-step .panel {
+    padding: calc(var(--space-gap-group) * 1.5);
+  }
 }
 
 /* The plan queue: up and down on Up next's rows (Reorder) and on the plan sheet, each a full target. */

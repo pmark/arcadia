@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { HandOver, NamedStep, NextStep, NextSteps, StillYours } from "../../../../src/loop/nextStep.ts";
 import { dateChoices } from "../components/BackBurner.tsx";
 import { Mark } from "../components/Mark.tsx";
+import { ProjectGroups, ProjectName } from "../components/ProjectGroups.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { PRIORITY_STALE, priorityHref, useWorkPriority } from "../components/WorkPriority.tsx";
@@ -20,10 +21,14 @@ import { needsYouNow } from "../design/attention.ts";
 import { byItselfWords, canClear, canLeave, clearTitle, clearWords, handTitle, minutesWords, oldAsks, startedWords, toPress } from "../design/nextWords.ts";
 import { portfolioSettingsHref } from "../design/settingsRows.ts";
 import { timeBox } from "../design/timeBox.ts";
+import { Part } from "./NextPart.tsx";
 import { OldAsks } from "./OldAsks.tsx";
+import { Chevron } from "./Settings.tsx";
 import { plainTitle } from "./one.ts";
 
 const BOXES = [5, 15, 30, 60];
+/** A title longer than this is set a size smaller, so it stays a few lines. */
+const LONG_TITLE = 48;
 const ASKED_KEY = "arcadia.next-step.asked";
 const PREPARE_WORDS = "Please get this step ready for me: work out how long it takes, what you recommend and why, and the exact links or words I need. Then write that into the step.";
 const DO_IT_WORDS = "Can Arcadia do this step instead of me? If it can, please take it over. If only I can do part of it, make the step just that part.";
@@ -105,39 +110,42 @@ export function NextStepView({ next, projects, board, live, requests = [] }: { n
         </div>
       )}
       {!run && next.order.length > 1 && <Sitting order={next.order} phone={phone} live={live} projectOf={projectOf} onStart={(steps, minutes) => setVisit({ run: { ids: steps.map(({ id }) => id), minutes }, skipped: [] })} />}
-      <div className="t-small panel next-rest">
+      <section className="panel next-rest" aria-label="The rest">
         {byItselfWords(next) && (
-          <details className="record">
-            <summary>{byItselfWords(next)}</summary>
-            <ul className="next-list">
-              {[...(next.started ?? []), ...next.hand.filter(({ starts }) => starts)].map((step) => <li key={step.code}><a href={href({ name: "board", step: step.code })}>{plainTitle(step.title)}</a></li>)}
-            </ul>
-            <p><a href={portfolioSettingsHref("starts")}>Change this in Settings</a></p>
-          </details>
+          <Fold title={byItselfWords(next)!}>
+            <Names steps={[...(next.started ?? []), ...next.hand.filter(({ starts }) => starts)]} projectOf={projectOf} />
+            <a className="btn btn-quiet" href={portfolioSettingsHref("starts")}>Change this in Settings</a>
+          </Fold>
         )}
         {next.behind.length > 0 && (
-          <details className="record">
-            <summary>{next.behind.length === 1 ? "One later step waits its turn" : `${next.behind.length} later steps wait their turn`}</summary>
-            <ul className="next-list">
-              {next.behind.map((step) => <li key={step.code}><a href={href({ name: "board", step: step.code })}>{plainTitle(step.title)}</a></li>)}
-            </ul>
-          </details>
+          <Fold title={next.behind.length === 1 ? "One later step waits its turn" : `${next.behind.length} later steps wait their turn`}>
+            <Names steps={next.behind} projectOf={projectOf} />
+          </Fold>
         )}
-        <p>
-          {quiet > 0 && `${quiet === 1 ? "One plan or idea" : `${quiet} plans and ideas`} from agents can wait for a quiet moment. `}
-          <a href={href({ name: "board", step: null, home: "full" })}>See the whole list</a>
-        </p>
-      </div>
+        {quiet > 0 && <p className="t-small">{quiet === 1 ? "One plan or idea" : `${quiet} plans and ideas`} from agents can wait for a quiet moment.</p>}
+        <a className="btn" href={href({ name: "board", step: null, home: "full" })}>See the whole list</a>
+      </section>
     </>
   );
 }
 
-function Where({ project }: { project: ProjectSummary | null }) {
-  return project && (
-    <p className="t-heading row zen-where">
-      <Mark brand={project.brand} size="md" fallback={project.title} project={project.slug} decorative />
-      <span>{project.title}</span>
-    </p>
+/** What matters less, one row until it's wanted (DESIGN.md §5a, Folds). */
+function Fold({ title, children }: { title: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="next-fold" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="row"><span className="grow">{title}</span><Chevron open={open} /></summary>
+      <div className="stack">{children}</div>
+    </details>
+  );
+}
+
+/** Steps by name under their project, each opening on the list. */
+function Names({ steps, projectOf }: { steps: NamedStep[]; projectOf: (slug: string) => ProjectSummary | null }) {
+  return (
+    <ProjectGroups items={steps} projectOf={projectOf} keyOf={({ code }) => code}>
+      {(step) => <a className="row next-name" href={href({ name: "board", step: step.code })}><span className="grow">{plainTitle(step.title)}</span><Chevron open={false} /></a>}
+    </ProjectGroups>
   );
 }
 
@@ -166,19 +174,22 @@ function Best({ step, lead, only, project, board, live, quiet, onPass, onLeft, c
     if (first.current && document.activeElement === document.body) heading.current?.focus();
     first.current = false;
   }, []);
-  const facts = [
-    step.minutes === null ? "" : minutesWords(step.minutes),
-    step.desk ? "Needs your Mac" : ""
-  ].filter(Boolean).join(" · ");
   return (
     <Scope kind="project" brand={project?.brand ?? null}>
       <div className="panel zen-panel stack" aria-labelledby="next-title" role="group">
         {children}
-        {lead && <p className="t-small next-lead">{lead}</p>}
-        <Where project={project} />
-        <h1 id="next-title" className="t-title zen-sentence" ref={heading} tabIndex={-1}>{plainTitle(step.title)}</h1>
-        <p className="zen-line">{step.why}</p>
-        {facts && <p className="t-small">{facts}</p>}
+        {lead && <p className="sr-only">{lead}</p>}
+        <ProjectName project={project} size="lg" />
+        <div className="stack next-what">
+          <h1 id="next-title" className={`${plainTitle(step.title).length > LONG_TITLE ? "t-title" : "t-display"} zen-sentence`} ref={heading} tabIndex={-1}>{plainTitle(step.title)}</h1>
+          <p className="zen-line">{step.why}</p>
+        </div>
+        {(step.minutes !== null || step.desk) && (
+          <p className="row next-facts">
+            {step.minutes !== null && <span className="t-heading">{minutesWords(step.minutes)}</span>}
+            {step.desk && <span>Needs your Mac</span>}
+          </p>
+        )}
         <div className="stack zen-choices">
           <a className={`btn btn-large${quiet ? "" : " btn-primary"}`} href={hrefOf(step)} onClick={(event) => {
             if (overHttp && !homeReadsLive()) event.preventDefault();
@@ -210,8 +221,7 @@ function NotForMe({ step, board, live, onLeft }: { step: NextStep; board: Board 
   if (!row) return null;
   const off = busy || !live;
   return (
-    <details className="record">
-      <summary>Not now, or not me</summary>
+    <Fold title="Not now, or not me">
       <div className="stack next-ways">
         <button type="button" className="btn" disabled={off || asked === "asking" || !!pending[step.project]} onClick={() => void ask()}>Ask Arcadia to do it</button>
         {week && <button type="button" className="btn" disabled={off} onClick={() => mark({ park: { wake: { kind: "date", on: week.on.toISOString() } } }, `“${plainTitle(step.title)}” comes back ${week.label}.`, { park: null })}>{`Bring it back ${week.label}`}</button>}
@@ -220,7 +230,7 @@ function NotForMe({ step, board, live, onLeft }: { step: NextStep; board: Board 
       <p className="t-small">The last two take it off your list. Nothing is deleted.</p>
       {asked && <p className="t-small" role="status">{asked === "asking" ? "Asking now. You can carry on." : asked === "failed" ? "That didn't go through. Try again." : SENT[asked]}</p>}
       <Failed error={error} />
-    </details>
+    </Fold>
   );
 }
 
@@ -248,7 +258,7 @@ function Sitting({ order, phone, live, projectOf, onStart }: { order: NextStep[]
   const atDesk = phone && order.some(({ desk }) => desk);
   return (
     <section className="panel zen-panel stack" aria-labelledby="next-sitting">
-      <h2 id="next-sitting" className="t-heading">How long do you have?</h2>
+      <h2 id="next-sitting" className="t-title">How long do you have?</h2>
       <div className="row next-boxes">
         {BOXES.map((each) => <button key={each} type="button" className="btn" aria-pressed={minutes === each} onClick={() => setMinutes(minutes === each ? null : each)}>{each} min</button>)}
       </div>
@@ -257,10 +267,11 @@ function Sitting({ order, phone, live, projectOf, onStart }: { order: NextStep[]
         {box && box.steps.length > 0 && (
           <ul className="next-list">
             {box.steps.map((step) => (
-              <li key={step.id} className="row">
-                <span className="grow">{plainTitle(step.title)}<span className="t-small next-where">{projectOf(step.project)?.title}</span></span>
-                <span className="t-small">{step.minutes! < 1 ? "1 min" : `${step.minutes} min`}</span>
-              </li>
+              <Scope key={step.id} as="li" kind="project" brand={projectOf(step.project)?.brand ?? null} className="row next-fits">
+                <Mark brand={projectOf(step.project)?.brand ?? null} size="lg" fallback={projectOf(step.project)?.title ?? "Project"} project={step.project} decorative />
+                <span className="grow"><span className="next-title">{plainTitle(step.title)}</span><span className="t-small next-where">{projectOf(step.project)?.title ?? "A project"}</span></span>
+                <span className="t-heading">{step.minutes! < 1 ? "1 min" : `${step.minutes} min`}</span>
+              </Scope>
             ))}
           </ul>
         )}
@@ -302,50 +313,61 @@ type Undo = { line: string; undo: ((source: OperatorSource) => Promise<unknown>)
 function Shorter({ next, old, projectOf, board, live, open, onOpen }: { next: NextSteps; old: DecisionCard[]; projectOf: (slug: string) => ProjectSummary | null; board: Board | null; live: boolean; open: boolean; onOpen: (open: boolean) => void }) {
   const { run, busy, error } = useWrite();
   const [did, setDid] = useState<Undo | null>(null);
-  const named = (slug: string) => projectOf(slug)?.title ?? "A project";
   const act = (fn: (source: OperatorSource) => Promise<unknown>, line: string, undo: Undo["undo"]) => void run(fn).then((value) => value !== undefined && setDid({ line, undo }));
   const off = busy || !live;
   return (
-    <section className="panel zen-panel stack next-shorter" aria-labelledby="next-shorter">
-      <div>
-        <h2 id="next-shorter" className="t-heading">{clearTitle(next, old.length)}</h2>
-        <p className="t-small">{clearWords(next, old.length)}</p>
-      </div>
-      <button type="button" className="btn next-open" aria-expanded={open} onClick={() => onOpen(!open)}>{open ? "Close" : canLeave(next) + next.still.length + old.length === 1 ? "Look at it" : "Look at them"}</button>
-      {open && <>
-        {did && (
-          <p className="row t-small" role="status">
+    <section className="next-shorter" aria-labelledby="next-shorter">
+      <div className="panel zen-panel stack">
+        <div className="stack">
+          <h2 id="next-shorter" className="t-title">{clearTitle(next, old.length)}</h2>
+          <p className="zen-line">{clearWords(next, old.length)}</p>
+        </div>
+        <button type="button" className="btn next-open" aria-expanded={open} onClick={() => onOpen(!open)}>{open ? "Close" : canLeave(next) + next.still.length + old.length === 1 ? "Look at it" : "Look at them"}</button>
+        {open && did && (
+          <p className="row" role="status">
             <span className="grow">{did.line}</span>
             {did.undo && <button type="button" className="btn" disabled={off} onClick={() => void run(did.undo!).then((value) => value !== undefined && setDid(null))}>Undo</button>}
           </p>
         )}
-        {toPress(next).length > 0 && <Hand hand={toPress(next)} named={named} board={board} live={live} />}
-        {next.prepare.length > 0 && <Prepare steps={next.prepare} named={named} live={live} />}
-        {next.finished.map((step) => (
-          <div key={step.code} className="stack next-part">
-            <p>{`You ticked every part of “${plainTitle(step.title)}” for ${named(step.project)}. Is it done?`}</p>
-            <div className="row">
-              <button type="button" className="btn" disabled={off} onClick={() => act((source) => source.markStep(step.code, { done: true, ...(step.revision ? { expectedRevision: step.revision } : {}) }), "Marked done.", (source) => source.markStep(step.code, { done: false }))}>Yes, it's done</button>
-              <a className="btn btn-quiet" href={href({ name: "board", step: step.code })}>Look at it</a>
-            </div>
-          </div>
-        ))}
-        {next.still.map((group) => <Still key={group.key} group={group} name={named(group.project)} off={off} act={act} earlier={!!board?.asides?.some(({ key }) => key === group.key)} />)}
-        <OldAsks asks={old} named={named} live={live} />
-        <Failed error={error} />
+        {open && <Failed error={error} />}
+      </div>
+      {open && <>
+        {toPress(next).length > 0 && <Hand hand={toPress(next)} projectOf={projectOf} board={board} live={live} />}
+        {next.prepare.length > 0 && <Prepare steps={next.prepare} projectOf={projectOf} live={live} />}
+        {next.finished.length > 0 && (
+          <Part title={next.finished.length === 1 ? "Is this done?" : "Are these done?"} line={`You ticked every part of ${next.finished.length === 1 ? "it" : "them"}.`}>
+            <ProjectGroups items={next.finished} projectOf={projectOf} keyOf={({ code }) => code}>
+              {(step) => <>
+                <p className="next-title">{plainTitle(step.title)}</p>
+                <div className="row next-answers">
+                  <button type="button" className="btn" disabled={off} onClick={() => act((source) => source.markStep(step.code, { done: true, ...(step.revision ? { expectedRevision: step.revision } : {}) }), "Marked done.", (source) => source.markStep(step.code, { done: false }))}>Yes, it's done</button>
+                  <a className="btn btn-quiet" href={href({ name: "board", step: step.code })}>Look at it</a>
+                </div>
+              </>}
+            </ProjectGroups>
+          </Part>
+        )}
+        {next.still.length > 0 && (
+          <Part title="Still yours to do?" line="Nobody has touched these for days.">
+            <ProjectGroups items={next.still} projectOf={projectOf} keyOf={({ key }) => key}>
+              {(group) => <Still group={group} off={off} act={act} earlier={!!board?.asides?.some(({ key }) => key === group.key)} />}
+            </ProjectGroups>
+          </Part>
+        )}
+        <OldAsks asks={old} projectOf={projectOf} live={live} />
       </>}
     </section>
   );
 }
 
-function Still({ group, name, off, act, earlier }: { /** Steps of this group were set aside before: bringing the group back would bring those too, so no Undo is offered for these alone. */ earlier: boolean; group: StillYours; name: string; off: boolean; act: (fn: (source: OperatorSource) => Promise<unknown>, line: string, undo: Undo["undo"]) => void }) {
+function Still({ group, off, act, earlier }: { /** Steps of this group were set aside before: bringing the group back would bring those too, so no Undo is offered for these alone. */ earlier: boolean; group: StillYours; off: boolean; act: (fn: (source: OperatorSource) => Promise<unknown>, line: string, undo: Undo["undo"]) => void }) {
   const days = Math.floor((Date.now() - Date.parse(group.since)) / 86_400_000);
   const many = group.codes.length > 1;
   return (
-    <div className="stack next-part">
-      <p>{`Nobody has touched “${group.label}” for ${name} in ${days} days. ${many ? `Are its ${group.codes.length} steps` : "Is its step"} still yours to do?`}</p>
-      <ul className="next-list t-small">{group.titles.map((title, index) => <li key={group.codes[index]}>{plainTitle(title)}</li>)}</ul>
-      <div className="row">
+    <div className="stack">
+      <p className="next-title">{group.label}<span className="t-small next-where">{`Untouched for ${days} days`}</span></p>
+      <ul className="next-inside">{group.titles.map((title, index) => <li key={group.codes[index]}>{plainTitle(title)}</li>)}</ul>
+      <div className="row next-answers">
         <button type="button" className="btn" disabled={off} onClick={() => act((source) => source.answerAsideAsk!(group.key, "keep"), "Kept on your list.", null)}>{many ? "Keep them" : "Keep it"}</button>
         <button type="button" className="btn" disabled={off} onClick={() => act((source) => source.answerAsideAsk!(group.key, "set-aside"), earlier ? "Set aside. Nothing is deleted. Focus can bring the group back." : "Set aside. Nothing is deleted.", earlier ? null : (source) => source.bringBackSteps!(group.key))}>{many ? "Set them aside" : "Set it aside"}</button>
       </div>
@@ -354,7 +376,7 @@ function Still({ group, name, off, act, earlier }: { /** Steps of this group wer
 }
 
 /** Agents' work that only waits for a press. One press starts what is ticked, one after another, and each refusal stays beside its own step. */
-function Hand({ hand, named, board, live }: { hand: HandOver[]; named: (slug: string) => string; board: Board | null; live: boolean }) {
+function Hand({ hand, projectOf, board, live }: { hand: HandOver[]; projectOf: (slug: string) => ProjectSummary | null; board: Board | null; live: boolean }) {
   const { source, refresh } = useSourceWithRefresh();
   // What the operator chose to leave for now starts unticked.
   const [ticks, setTicks] = useState<Readonly<Record<string, boolean>>>({});
@@ -388,35 +410,32 @@ function Hand({ hand, named, board, live }: { hand: HandOver[]; named: (slug: st
     refresh();
   };
   return (
-    <div className="stack next-part">
-      <p>An agent can do {hand.length === 1 ? "this" : "these"}. {hand.length === 1 ? "It only needs" : "They only need"} your OK to start.</p>
-      <ul className="next-list">
-        {hand.map((step) => {
+    <Part title={hand.length === 1 ? "An agent can do this" : "Agents can do these"} line={`${hand.length === 1 ? "It only needs" : "They only need"} your OK to start.`}>
+      <ProjectGroups items={hand} projectOf={projectOf} keyOf={({ code }) => code}>
+        {(step) => {
           const why = launchRefusal(step.code);
-          return (
-            <li key={step.code}>
-              <label className="row next-pick">
-                <input type="checkbox" checked={ticked(step)} disabled={sending} onChange={({ target }) => setTicks((was) => ({ ...was, [tickOf(step)]: target.checked }))} />
-                <span className="grow">{handTitle(step)}<span className="t-small next-where">{named(step.project)}{step.held ? ". You left this for now." : ""}</span></span>
-              </label>
-              {why && <p className="t-small"><StatusGlyph status="waiting" size="sm" /> {why}</p>}
-            </li>
-          );
-        })}
-      </ul>
+          return <>
+            <label className="row next-pick">
+              <input type="checkbox" checked={ticked(step)} disabled={sending} onChange={({ target }) => setTicks((was) => ({ ...was, [tickOf(step)]: target.checked }))} />
+              <span className="grow"><span className="next-title">{handTitle(step)}</span>{step.held && <span className="t-small next-where">You left this for now.</span>}</span>
+            </label>
+            {why && <p className="t-small"><StatusGlyph status="waiting" size="sm" /> {why}</p>}
+          </>;
+        }}
+      </ProjectGroups>
       {hand.some(({ deploys }) => deploys > 0) && <p className="t-small">Going live still asks you first: you see the exact command and press Allow.</p>}
       {blocked ? <p className="t-small">{blocked}</p> : (
         <button type="button" className="btn btn-primary btn-large" disabled={sending || !live || !board || chosen.length === 0} onClick={() => void start()}>
           {sending ? "Starting" : chosen.length === 1 ? "Start this one" : `Start these ${chosen.length}`}
         </button>
       )}
-      {said && <p className="t-small" role="status">{said}</p>}
-    </div>
+      {said && <p role="status">{said}</p>}
+    </Part>
   );
 }
 
 /** Steps that arrived bare: the project's coordinator works out the time, the recommendation and the links first. */
-function Prepare({ steps, named, live }: { steps: NamedStep[]; named: (slug: string) => string; live: boolean }) {
+function Prepare({ steps, projectOf, live }: { steps: NamedStep[]; projectOf: (slug: string) => ProjectSummary | null; live: boolean }) {
   const { send } = useTalk();
   const [asked, remember] = useAsked();
   const [sending, setSending] = useState(false);
@@ -440,18 +459,17 @@ function Prepare({ steps, named, live }: { steps: NamedStep[]; named: (slug: str
     setSaid(failed ? `${failed === 1 ? "One" : failed} didn't go through. Try again.` : unread ? "Saved. Nobody has read it yet, because the coordinator is off." : sent === 1 ? "Asked. It comes back to you when it's ready." : "Asked. They come back to you when they're ready.");
   };
   return (
-    <div className="stack next-part">
-      <p>{steps.length === 1 ? "This came" : "These came"} to you with no time and no recommendation. Arcadia should do that part first.</p>
-      <ul className="next-list">
-        {steps.map((step) => (
-          <li key={step.code} className="row">
-            <span className="grow">{plainTitle(step.title)}<span className="t-small next-where">{named(step.project)}</span></span>
+    <Part title={steps.length === 1 ? "This isn't ready for you" : "These aren't ready for you"} line={`${steps.length === 1 ? "It came" : "They came"} with no time and no recommendation. Arcadia should do that part first.`}>
+      <ProjectGroups items={steps} projectOf={projectOf} keyOf={({ code }) => code}>
+        {(step) => (
+          <div className="row">
+            <span className="grow next-title">{plainTitle(step.title)}</span>
             {asked[step.code] === (step.revision ?? "") && <span className="t-small">Asked</span>}
-          </li>
-        ))}
-      </ul>
+          </div>
+        )}
+      </ProjectGroups>
       {(left.length > 0 || sending) && <button type="button" className="btn btn-large" disabled={sending || !live} onClick={() => void ask()}>{sending ? "Asking now" : left.length === 1 ? "Get it ready for me" : "Get them ready for me"}</button>}
-      {said && <p className="t-small" role="status">{said}</p>}
-    </div>
+      {said && <p role="status">{said}</p>}
+    </Part>
   );
 }
