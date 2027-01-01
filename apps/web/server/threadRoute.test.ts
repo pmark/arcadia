@@ -344,7 +344,7 @@ describe("8. follow-ups use the latest exchange", () => {
         inputs.push(input);
         yield { kind: "session", id: "s1" };
         if (inputs.length === 1) {
-          await input.actions!.find((a) => a.name === "start_task")!.run({ title: BACK_TITLE, acceptance: "A Back button on every view", persona: "ellis", quote: "We need a Back button" });
+          await input.actions!.find((a) => a.name === "start_task")!.run({ title: BACK_TITLE, acceptance: "A Back button on every view", persona: "ellis", quote: "Build a Back button" });
           yield { kind: "done", text: "I started Ellis on a Back button." };
         } else {
           const taskId = input.about!.join(" ").match(/task (task_[0-9a-f]+)/)![1];
@@ -357,7 +357,7 @@ describe("8. follow-ups use the latest exchange", () => {
       }
     };
     const coordinator = createCoordinatorChat({ source, log, runtime: rowan, actions, router: createThreadRouter({ source }) });
-    await stream(coordinator, { text: "Urgent: We need a Back button to return to the previous view" });
+    await stream(coordinator, { text: "Urgent: Build a Back button to return to the previous view" });
     const started = (await source.project(SLUG)).tasks.find((t) => t.title === BACK_TITLE)!;
     expect(started.status).toBe("running");
 
