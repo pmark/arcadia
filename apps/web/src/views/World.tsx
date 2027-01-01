@@ -522,6 +522,7 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
       {roster && world && <BotList world={world} projects={projects} maybeMore={sessionRead.state === "error" || !!sessionRead.data?.gaps.length} onGo={(to) => goTo(to.slug, to.part, { play: !isBot(to.part), among: isBot(to.part) })} onClose={() => setRoster(false)} />}
       {elsewhere && (
         <SomethingElse decision={decision} projects={projects} writing={elsewhere === "write"} onWrite={() => setElsewhere("write")} onSay={answer} onLater={() => decision && putOff(decision.key)} onOpen={() => decision && open(decision.key)} onClose={() => setElsewhere(false)}>
+          <a className="btn" href={href({ name: "zen-talk" })}>Talk with Arcadia</a>
           <a className="btn" href={href({ name: "diary" })}>Operator diary</a>
           {!undrawn && (
             <button type="button" className="btn" onClick={() => {

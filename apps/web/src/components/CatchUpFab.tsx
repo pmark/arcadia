@@ -168,7 +168,7 @@ export function useCatchUp() {
   // The other scope, one tap away: inside a Project, just that Project; after a recap of one, all of them again.
   const other: { scope: RecapScope; title: string } | null = atRest || phase === "ready" ? (here && !(phase === "ready" && covers?.scope === "project" && covers.slug === here.slug) ? { scope: "project", title: here.title } : phase === "ready" && covers?.scope === "project" ? { scope: "all", title: ALL } : null) : null;
 
-  return { phase, note, covers: mainCovers, other, shown, hide: () => setShown(null), press };
+  return { phase, note, covers: mainCovers, other, shown, hide: () => setShown(null), press, stop };
 }
 
 export type CatchUp = ReturnType<typeof useCatchUp>;
