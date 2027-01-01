@@ -56,7 +56,8 @@ import type { ConversationMessage, FocusRecap } from "../src/contract/operator.t
 import { onHold, PR_FLOW_OFF, type PrActInput, type PrActResult, type PrFlowView } from "../src/contract/prFlow.ts";
 import { FixAlreadyOver } from "../../../src/loop/prCustody.ts";
 import type { ConversationLog } from "./coordinator.ts";
-import { reviewBlocks, type PullRequests } from "./coordinatorActions.ts";
+import { mergeAfterHold, parseMergeAfter } from "../../../src/loop/mergeAfter.ts";
+import { reviewBlocks, type PullRequests, type PullState } from "./coordinatorActions.ts";
 import type { ReviewGate, ReviewRequest, ReviewStatus } from "./reviewGate.ts";
 
 /** The slice of LoopApi the PR flow needs. */
@@ -78,6 +79,8 @@ export interface PrFlowApiLike {
 const UNSAID_TRIES = 10;
 /** How often GitHub is asked to run checks it refused to start. */
 const RERUN_REFUSED_MS = 60 * 60_000;
+/** How many sweeps in a row may fail to read a pull request named in a "Merge after" line before the operator decides. */
+const ORDER_TRIES = 3;
 
 export interface PrFlowOptions {
   api: PrFlowApiLike;
@@ -167,6 +170,8 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
   const unsaid = new Map<string, number>();
   /** When the sweep last asked GitHub to run a head's refused checks again. */
   const reran = new Map<string, number>();
+  /** Sweeps in a row that couldn't read what a pull request waits for. */
+  const orderUnread = new Map<string, number>();
   /** Drafts the sweep has marked ready, and quiet ones it has mentioned, by head. */
   const drafted = new Set<string>();
   /** Refusals to mark a head ready; after three it is mentioned once and left. */
@@ -311,6 +316,25 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
         problems.push(`${repo}#${number} left the list, and GitHub couldn't say whether it merged: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
+    // Whose turn to merge hasn't come. Each named pull request is read once a sweep.
+    const named = new Map<string, Promise<PullState>>();
+    const readNamed = (repo: string, number: number) => {
+      const key = prKey({ repo, number });
+      if (!named.has(key)) named.set(key, opts.pulls.read(repo, number));
+      return named.get(key)!;
+    };
+    const orderAsks = new Map<string, string>();
+    for (const one of found) {
+      const key = prKey(one.pr);
+      const hold = await mergeAfterHold(one.pr, one.pr.mergeAfter, readNamed);
+      const tries = hold?.kind === "unread" ? (orderUnread.get(key) ?? 0) + 1 : 0;
+      if (tries) orderUnread.set(key, tries);
+      else orderUnread.delete(key);
+      if (!hold) continue;
+      // One that can't be read for a while, such as a mistyped number, would otherwise wait for good.
+      if (hold.kind === "ask" || tries >= ORDER_TRIES) orderAsks.set(key, hold.line);
+      else one.pr = { ...one.pr, waitsFor: hold.line };
+    }
     const ledger = opts.api.prFlowLedger();
     const asked = Object.entries(ledger.prs).filter(([key]) => askAgain.has(key));
     let resweepSoon = false;
@@ -393,6 +417,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
 
     const holdsOf = (slug: string | null | undefined, pr: FlowPr, files: PrFile[] | null | undefined) => [
       ...(fromFork(pr) ? [FORK_HOLD] : []),
+      ...(orderAsks.has(prKey(pr)) ? [orderAsks.get(prKey(pr))!] : []),
       ...((slug && opts.api.prGapHolds?.(slug, pr, files?.flatMap((file) => file.addsOpenGaps ?? []))) || []),
       ...(ledger.leftDrafts?.includes(prKey(pr)) ? [LEFT_DRAFT_HOLD] : []),
       ...(pr.partial ?? []).map((line) => `it may leave out part of what you asked for: “${line}”`)
@@ -462,7 +487,7 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
         if (!slug) continue;
         merges += 1;
         const once = `${prKey(pr)}@${pr.headSha}`;
-        const outcome = await mergeAt(slug, pr.repo, pr.number, pr.headSha).catch((error: unknown) => ({ ok: false, line: error instanceof Error ? error.message : String(error) }));
+        const outcome = await mergeAt(slug, pr.repo, pr.number, pr.headSha, "arcadia").catch((error: unknown) => ({ ok: false, line: error instanceof Error ? error.message : String(error) }));
         if (outcome.ok) {
           prs = prs.filter((p) => p !== pr);
           noteLanded(ledger, { repo: pr.repo, number: pr.number, title: pr.title, project: slug, at: now().toISOString() });
@@ -591,12 +616,15 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
    * Merges at exactly headSha through every gate: still open at that head, not a draft, a passing
    * independent review of that head, and GitHub's clean mergeability (republishing an old pass first).
    */
-  async function mergeAt(slug: string, repo: string, number: number, headSha: string): Promise<{ ok: boolean; line: string }> {
+  async function mergeAt(slug: string, repo: string, number: number, headSha: string, by: "arcadia" | "operator" = "operator"): Promise<{ ok: boolean; line: string }> {
     const pr = await opts.pulls.read(repo, number);
     if (pr.merged) return { ok: false, line: `#${number} is already merged.` };
     if (pr.state !== "open") return { ok: false, line: `#${number} is closed.` };
     if (pr.headSha !== headSha && !pr.headSha.startsWith(headSha)) return { ok: false, line: `#${number} changed since you looked (now ${pr.headSha.slice(0, 7)}). Its new head needs its own review; nothing merged.` };
     if (pr.draft) return { ok: false, line: `#${number} is still a draft.` };
+    // Read again here: the description or the other pull request may have changed since the sweep. What only a person can settle, their press settles.
+    const hold = await mergeAfterHold({ repo, number }, parseMergeAfter(repo, pr.body), (at, n) => opts.pulls.read(at, n));
+    if (hold && (by === "arcadia" || hold.kind === "open")) return { ok: false, line: `#${number} can't merge yet: ${hold.line}. To merge it sooner, take the “Merge after” line out of its description.` };
     const reviewed = requestFor(slug, { repo, number, headSha: pr.headSha, title: pr.title, baseRef: pr.baseRef ?? "" });
     const unreviewed = reviewBlocks(opts.reviews, reviewed);
     if (unreviewed) return { ok: false, line: unreviewed };

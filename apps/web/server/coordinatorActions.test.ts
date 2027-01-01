@@ -141,6 +141,12 @@ describe("merge_pull_request", () => {
     expect(JSON.stringify(s.notes[0].parts)).toContain("on your words");
   });
 
+  it("won't merge one before the pull request it says it comes after", async () => {
+    const s = setup("merge #1009", { draft: true, body: "Merge after: acme/reports#13" });
+    await expect(s.verb("merge_pull_request").run({ url: "https://github.com/acme/ppn/pull/1009", quote: "merge #1009" }).then((out) => { throw new Error(String(out)); })).rejects.toThrow("it merges after acme/reports#13");
+    expect(s.calls).toEqual(["read acme/ppn#1009", "read acme/reports#13"]);
+  });
+
   it("counts a merge that lost a race to another merge of the same head as done", async () => {
     const s = setup("merge #1009");
     const real = s.pulls.merge.bind(s.pulls);

@@ -30,6 +30,7 @@ import { OperatorError, isOpenCard, TASK_WORKERS, type About, type BoardInstruct
 import type { ConversationLog } from "./coordinator.ts";
 import { describeReceipt, type ReviewGate, type ReviewRequest } from "./reviewGate.ts";
 import { guessKind, placeUrl, PLACE_KIND_WORD, PLACE_KINDS, withScheme, type PlaceKind, type PlaceLink } from "../src/contract/places.ts";
+import { mergeAfterHold, parseMergeAfter } from "../../../src/loop/mergeAfter.ts";
 import { parsePlanWakeArg } from "../../../src/loop/planBurner.ts";
 import { DraftRefusal, type DraftItemKind, type DraftOp, type DraftView, type ProjectDrafts } from "../../../src/loop/drafts.ts";
 import { parseStepMessage, prepareInstruction } from "../../../src/loop/instructions.ts";
@@ -83,6 +84,8 @@ export interface PullState {
   title: string;
   /** The base branch it merges into. */
   baseRef?: string;
+  /** Its description: a "Merge after" line in it holds the merge (src/loop/mergeAfter.ts). */
+  body?: string;
 }
 
 /** GitHub, behind an interface so tests need no network. */
@@ -303,6 +306,8 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
           let pr = await opts.pulls.read(repo, number);
           if (pr.merged) return { done: `#${number} was already merged.`, noteText: `#${number} in ${repo} was already merged`, about: await prThread(url) };
           if (pr.state !== "open") throw new Error(`#${number} is closed.`);
+          const turnHold = await mergeAfterHold({ repo, number }, parseMergeAfter(repo, pr.body), (at, n) => opts.pulls.read(at, n));
+          if (turnHold?.kind === "open") throw new Error(`#${number} can't merge yet: ${turnHold.line}. Merge that one first, or take the "Merge after" line out of #${number}'s description.`);
           let readied = false;
           if (pr.draft) {
             await opts.pulls.markReady(repo, number);
@@ -1086,9 +1091,9 @@ function gh(args: string[], timeout = 60_000): Promise<string> {
 /** GitHub through the host's signed-in gh CLI. No push, no admin flag. */
 export const ghPullRequests: PullRequests & { close(repo: string, number: number): Promise<void>; updateBranch(repo: string, number: number, headSha: string): Promise<void>; rerunChecks(repo: string, headSha: string): Promise<void> } = {
   async read(repo, number) {
-    const out = await gh(["api", `repos/${repo}/pulls/${number}`, "--jq", "{state, merged, draft, mergeable_state, sha: .head.sha, title, base: .base.ref}"]);
-    const j = JSON.parse(out) as { state: "open" | "closed"; merged: boolean; draft: boolean; mergeable_state: string; sha: string; title: string; base: string };
-    return { state: j.state, merged: j.merged, draft: j.draft, mergeableState: j.mergeable_state, headSha: j.sha, title: j.title, baseRef: j.base };
+    const out = await gh(["api", `repos/${repo}/pulls/${number}`, "--jq", "{state, merged, draft, mergeable_state, sha: .head.sha, title, base: .base.ref, body}"]);
+    const j = JSON.parse(out) as { state: "open" | "closed"; merged: boolean; draft: boolean; mergeable_state: string; sha: string; title: string; base: string; body: string | null };
+    return { state: j.state, merged: j.merged, draft: j.draft, mergeableState: j.mergeable_state, headSha: j.sha, title: j.title, baseRef: j.base, body: j.body ?? "" };
   },
   async markReady(repo, number) {
     await gh(["pr", "ready", String(number), "--repo", repo]);

@@ -22,6 +22,7 @@
  * Pure apart from the ledger file: GitHub reads, reviews, merges and pings
  * are the host's (apps/web/server/prFlow.ts).
  */
+import type { MergeAfter } from "./mergeAfter.js";
 import { mergeHold, NOT_BUILT_FILE } from "./notBuilt.js";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -58,6 +59,10 @@ export interface OpenPr {
   partial?: string[];
   /** A draft's own sentence saying why it waits (notBuilt.ts draftHold); absent when it gives none. */
   hold?: string;
+  /** Pull requests its description says must merge first (mergeAfter.ts); absent when it names none. */
+  mergeAfter?: MergeAfter;
+  /** Why its turn to merge hasn't come, as the last sweep found it; absent when nothing holds it back. */
+  waitsFor?: string;
 }
 
 /** The latest independent review of exactly this head. */
@@ -128,6 +133,8 @@ export function classifyPr(pr: OpenPr, review: FlowReview, now: Date, settings: 
   const sorted: Pick<FlowPr, "stage" | "owner" | "move" | "why"> = quiet ? { stage: "draft", owner: "author", move: "ready", why: draftWhy(pr, review) } : sortPr(pr, review);
   // Ready beats stale: a reviewed, green pull request is offered for merge however old it is.
   if (sorted.stage === "ready") return sorted;
+  // Finished and waiting its turn: however long that takes, there is nothing here to revive or archive.
+  if (sorted.owner === "arcadia") return sorted;
   // Ellis fixes only a branch in the same repository that isn't the base: never a fork's, never main.
   const next: typeof sorted = sorted.move === "fix" && !fixable(pr)
     ? { ...sorted, owner: "author", move: "wait", why: `${sorted.why} Its branch is ${pr.headRepo && pr.headRepo.toLowerCase() !== pr.repo.toLowerCase() ? "in a fork" : "not one a worker may push to"}, so its author must fix it.` }
@@ -249,6 +256,7 @@ function sortPr(pr: OpenPr, review: FlowReview): Pick<FlowPr, "stage" | "owner" 
     return { stage: "checking", owner: "github", move: "wait", why };
   }
   if (pr.mergeableState === "clean") {
+    if (pr.waitsFor) return { stage: "checking", owner: "arcadia", move: "wait", why: `Reviewed and green, but ${pr.waitsFor}. Nothing is needed from you for this one.` };
     return { stage: "ready", owner: "operator", move: "merge", why: "Reviewed, green and merges cleanly. Only your merge is missing." };
   }
   // blocked (a required rule such as an approval isn't met), has_hooks, or anything new: no code fix will do.

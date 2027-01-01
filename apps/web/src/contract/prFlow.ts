@@ -42,6 +42,8 @@ export interface FlowPr {
   labels?: string[];
   /** A draft's own sentence saying why it waits; absent when it gives none, and from older hosts. */
   hold?: string;
+  /** Finished, but it merges after another pull request: which, in words. Absent from older hosts. */
+  waitsFor?: string;
   baseRef: string;
   createdAt: string;
   updatedAt: string;
@@ -142,6 +144,7 @@ export function nextStep(pr: FlowPr, autoMerge = false, canFix = true): string {
   const fork = !!pr.headRepo && pr.headRepo.toLowerCase() !== pr.repo.toLowerCase();
   const then = autoMerge && !fork ? "Then Arcadia merges it, unless it's consequential." : "Then your Merge.";
   if (pr.stage === "ready") return pr.owner === "arcadia" ? "Next: Arcadia merges it at the next sweep." : "Next: your Merge.";
+  if (pr.waitsFor && pr.owner === "arcadia" && pr.stage === "checking") return `Next: the one it waits for merges. ${then}`;
   if (pr.owner === "arcadia" && pr.move === "wait") return `Next: Arcadia reads the updated branch and reviews it. ${then}`;
   if (pr.stage === "stale") return staleStep(pr, canFix);
   if (pr.stage === "draft" && pr.move === "ready") return "Get it moving marks it ready. Its merge stays yours.";

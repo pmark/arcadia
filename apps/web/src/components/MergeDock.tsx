@@ -441,7 +441,7 @@ function StaleMoves({ pr, canFix, busy, onPress }: { pr: FlowPr; canFix: boolean
 
 function PrRow({ pr, autoMerge, canFix, children }: { pr: FlowPr; autoMerge?: boolean; canFix?: boolean; children?: React.ReactNode }) {
   const status = statusOf(pr);
-  const word = pr.fixing ? "being fixed" : pr.owner === "arcadia" && pr.stage === "ready" ? "Arcadia merges it" : pr.owner === "arcadia" && pr.move === "wait" ? "branch updated, waiting for review" : STAGE_WORD[pr.stage];
+  const word = pr.fixing ? "being fixed" : pr.owner === "arcadia" && pr.stage === "ready" ? "Arcadia merges it" : pr.waitsFor && pr.stage === "checking" && pr.owner === "arcadia" ? "waiting for another to merge" : pr.owner === "arcadia" && pr.move === "wait" ? "branch updated, waiting for review" : STAGE_WORD[pr.stage];
   return (
     <li className="merge-row" data-stage={pr.stage} data-owner={pr.owner}>
       <StatusGlyph status={status} size="lg" label={word} />
