@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { LoopApi } from "../../../src/loop/api.ts";
 import type { AgentAskPendingItem } from "../../../src/commands/agentAsk.ts";
 import { ROUTES } from "../src/contract/routes.ts";
-import { ASK_CARD_PREFIX, createAskCards, recentAsks, type AskSettler } from "./agentAsks.ts";
+import { ASK_CARD_PREFIX, createAskCards, recentAsks, waitingAsks, type AskSettler } from "./agentAsks.ts";
 import { createLoopSource } from "./loopSource.ts";
 
 const NOW = new Date("2026-12-28T15:00:00Z");
@@ -14,14 +14,14 @@ const ask = (id: string, createdAt: string, over: Partial<AgentAskPendingItem> =
   proposalId: id,
   requestId: `request-${id}`,
   project: "arcadia",
-  intent: "proposal",
+  intent: "plan",
   desiredResult: `Add the ${id} skill family`,
   rationale: "So the app can launch and grow.",
   requestedAuthority: "propose",
   gateQuestion: null,
   options: [],
   requiredDecisions: [],
-  effects: ["create proposal"],
+  effects: ["create plan"],
   createdAt,
   ...over
 });
@@ -49,6 +49,18 @@ it("keeps only recent Asks that wait for a choice, newest first, so an old backl
   expect(kept).toHaveLength(20);
   expect(kept[0].proposalId).toBe("agentask_auto");
   expect(kept.some((k) => ["agentask_old", "agentask_log", "agentask_done"].includes(k.proposalId))).toBe(false);
+});
+
+// Found 2026-12-31: 44 of 65 "needs you" cards were proposals whose Accept changes nothing.
+it("leaves out a proposal that asks nothing, and keeps one that asks a question", () => {
+  const at = "2026-12-27T00:00:00Z";
+  const note = ask("agentask_note", at, { intent: "proposal", effects: ["create proposal"] });
+  const question = ask("agentask_question", at, { intent: "proposal", gateQuestion: "Which one?" });
+  const choice = ask("agentask_choice", at, { intent: "proposal", options: [{ label: "A", consequence: "a" }, { label: "B", consequence: "b" }] as never });
+  const decision = ask("agentask_needs_decision", at, { intent: "proposal", requiredDecisions: ["scope"] as never });
+  const ids = (env: NodeJS.ProcessEnv) => waitingAsks([note, question, choice, decision], NOW, 30, env).map((item) => item.proposalId);
+  expect(ids({})).toEqual(["agentask_question", "agentask_choice", "agentask_needs_decision"]);
+  expect(ids({ ARCADIA_OPERATOR_ASKS: "all" })).toContain("agentask_note");
 });
 
 it("shows an inline Ask (intent auto), and a Project's own Asks even when others fill the portfolio's twenty", async () => {
