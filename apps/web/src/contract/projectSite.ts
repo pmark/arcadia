@@ -120,6 +120,8 @@ export interface ProjectSiteLatest {
   liveSha: string | null;
   /** The address serves a version Operator didn't publish. */
   liveElsewhere: boolean;
+  /** Its commit is still being worked out from its files. */
+  liveNaming?: boolean;
   /** Merged commits the live version lacks; null when that can't be told. */
   liveBehind: number | null;
   /** Merged commits the preview lacks; null without one. */

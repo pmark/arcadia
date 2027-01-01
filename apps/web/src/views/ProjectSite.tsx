@@ -197,7 +197,7 @@ function headline(view: ProjectSiteView, state: ProjectSiteState | "none"): stri
 function liveWords({ live, latest }: ProjectSiteView): string {
   if (!live) return "Nothing published from Operator yet";
   if (latest?.liveElsewhere) {
-    const how = latest.liveSha ? `${shortSha(latest.liveSha)}, published outside Operator` : "Published outside Operator, so which version it is can't be told";
+    const how = latest.liveSha ? `${shortSha(latest.liveSha)}, published outside Operator` : latest.liveNaming ? "Published outside Operator. Working out which version it is…" : "Published outside Operator, so which version it is can't be told";
     return latest.liveBehind === null ? how : `${latest.liveBehind ? `${changes(latest.liveBehind)} behind` : "Has every change"} (${how})`;
   }
   const since = `${shortSha(live.sha)}, since ${when(live.at)}`;
@@ -255,7 +255,7 @@ function Now({ view, name, state, busy, build, publish }: { view: ProjectSiteVie
         {state !== "live" && <div><dt>Preview</dt><dd>{previewWords(view, state)}</dd></div>}
       </dl>
       {(state === "building" || (state === "behind" && !latest?.problem)) && <p className="t-small">You can leave this page. It's on your home screen when it's ready.</p>}
-      {state === "same" && <p className="t-small">The merges since the live version don't change the site, so there's nothing you need to publish.</p>}
+      {state === "same" && <p className="t-small">{latest?.liveBehind === 0 ? "Its files are already live, published outside Operator. Publish it from here to put it on record." : "The merges since the live version don't change the site, so there's nothing you need to publish."}</p>}
       {state === "failed" && latest?.why && <p className="t-small lab-error" role="alert">{latest.why}</p>}
       {blocked.length > 0 && <div role="alert" className="stack lab-error"><ul>{blocked.map((m) => <li key={m}>{m}</li>)}</ul></div>}
       {replaced && ready && <p className="t-small" role="status">A newer version was built since you looked. Look at this one to publish it.</p>}

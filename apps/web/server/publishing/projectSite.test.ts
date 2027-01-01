@@ -1001,6 +1001,86 @@ describe("the newest merge, built by itself", () => {
     expect(Date.now() - from).toBeLessThan(3000);
   });
 
+  it("names a version published another way by its files, even when its front page didn't change", async () => {
+    let at = Date.now();
+    const fake = cloud();
+    const { sites: made, repo } = await watched(project(), fake, { now: () => new Date(at) });
+    await publishNow(made);
+    const front = readFileSync(join(repo, "src/index.html"));
+    for (const color of ["red", "blue", "green"]) commit(repo, "src/site.css", `body{color:${color}}`, `Make it ${color}`);
+    const blue = git(repo, "rev-parse", "main~1");
+    const sends = fake.wrangler.mock.calls.length;
+    fake.network.get.mockImplementation(async (url) => ({
+      status: url.pathname === "/" || url.pathname === "/site.css" ? 200 : 404, type: "text/html", location: null, close: () => {},
+      body: (async function* () { yield url.pathname === "/" ? front : Buffer.from("body{color:blue}"); })()
+    }));
+    at += 10 * 60_000;
+    await made.look("rover");
+    await made.look("rover");
+    expect((await made.open("rover")).latest).toMatchObject({ liveElsewhere: true, liveSha: null, liveNaming: true });
+    for (let i = 0; i < 4; i++) await made.look("rover");
+    const view = await made.open("rover");
+    expect(view.latest).toMatchObject({ state: "ready", liveElsewhere: true, liveSha: blue, liveBehind: 1, previewBehind: 0 });
+    expect(view.latest!.liveNaming).toBeUndefined();
+    expect(view.preview!.changes.commits).toHaveLength(1);
+    expect(fake.wrangler.mock.calls.length).toBe(sends);
+  });
+
+  it("keeps Publish for a newest version that is only known to be live by its files", async () => {
+    let at = Date.now();
+    const fake = cloud();
+    const { sites: made, repo } = await watched(project(), fake, { now: () => new Date(at) });
+    await publishNow(made);
+    commit(repo, "src/site.css", "body{color:red}", "Make it red");
+    const front = readFileSync(join(repo, "src/index.html"));
+    fake.network.get.mockImplementation(async (url) => ({
+      status: 200, type: "text/html", location: null, close: () => {},
+      body: (async function* () { yield url.pathname === "/" ? front : Buffer.from("body{color:red}"); })()
+    }));
+    at += 10 * 60_000;
+    for (let i = 0; i < 4; i++) await made.look("rover");
+    const view = await made.open("rover");
+    expect(view.latest).toMatchObject({ state: "same", liveElsewhere: true, liveBehind: 0 });
+    expect(view.preview!.press).toBeTruthy();
+    expect(made.waiting()).toEqual([]);
+  });
+
+  it("builds a site whose Worker is made only when it is published", async () => {
+    const repo = project({ ownConfig: "wrangler.jsonc" });
+    commit(repo, "wrangler.jsonc", '{ "name": "rover-own", "main": "build/worker/shim.mjs", "assets": { "directory": "./dist" } }', "Add a Worker");
+    const { sites: made } = await watched(repo);
+    expect((await made.open("rover")).latest).toMatchObject({ state: "ready", why: null });
+  });
+
+  it("keeps what it read of a live version's files while one of them won't answer", async () => {
+    let at = Date.now();
+    const fake = cloud();
+    const repo = project();
+    const { sites: made } = sites(repo, fake, { now: () => new Date(at) });
+    await made.save("rover", { ...SETTINGS, build: "mkdir -p dist && cp src/* dist/" });
+    made.watch(EVERY);
+    await made.look("rover");
+    await publishNow(made);
+    for (let i = 1; i < 30; i++) writeFileSync(join(repo, `src/f${i}.txt`), `${i}`);
+    commit(repo, "src/f0.txt", "0", "Add thirty files");
+    const front = readFileSync(join(repo, "src/index.html"));
+    const asked: string[] = [];
+    fake.network.get.mockImplementation(async (url) => {
+      asked.push(url.pathname);
+      const path = url.pathname.slice(1);
+      const down = path === "site.css";
+      return {
+        status: down ? 500 : 200, type: "text/html", location: null, close: () => {},
+        body: (async function* () { yield path === "" ? front : down ? Buffer.from("down") : readFileSync(join(repo, "src", path)); })()
+      };
+    });
+    at += 10 * 60_000;
+    for (let i = 0; i < 12; i++) await made.look("rover");
+    // Each of the thirty once; only the one that is down is asked for again.
+    expect(asked.filter((path) => /^\/f\d/.test(path))).toHaveLength(30);
+    expect(asked.filter((path) => path === "/site.css").length).toBeGreaterThan(1);
+  });
+
   it("doesn't take one old page from a cache for another publish", async () => {
     let at = Date.now();
     const fake = cloud();
