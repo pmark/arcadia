@@ -38,7 +38,9 @@ work out what "that" meant, the reply says how it read it.
 
 **Move (`move`, `moved`).** Move sits beside the time of the newest message the operator sent. On an older one it
 appears on tap, on hover and on keyboard focus. It offers recent threads first, each with its project, then a new thread,
-then No project. Typing finds any other. Moving takes the reply along and leaves no copy. The confirmation says what
+then No project. Typing finds any other. Moving takes the message and any reply to it along, and
+leaves no copy. If that reply was about the wrong thread, the coordinator answers again in the new one, and the sketch
+shows only the new answer. The confirmation says what
 happened to work that had already begun, and Undo puts it back.
 
 **An idea (`idea`).** It gets its own thread and one button, Start. The reply says nothing has started.
@@ -65,13 +67,15 @@ too: the answer links to the thread.
 ## Privacy between projects
 
 Seeing every project in one place is for the operator. An agent answering about one project gets that project's messages
-only, plus what the operator's message needs from another.
+only. Something from another project is added only when the operator's message names it or can't be answered without it:
+just that part, never the other project's history, and the reply says where it came from. Arcadia decides this before the
+agent starts; the agent can't fetch more. A No project message is read by the coordinator alone.
 
 ## Rules it keeps
 
 - Only tokens, the six type sizes and 44 px targets from [DESIGN.md](../../../DESIGN.md).
 - Amber appears once, on the thread that waits for a choice.
-- Checked in the sketch: no sideways scrolling at 320, 390 and 1440 px, every control at least 44 px, light and dark.
+- Checked in the sketch with a script in Chromium, 2027-01-01: no sideways scrolling at 320, 390 and 1440 px, every control at least 44 px, light and dark.
   Not checked: a real phone, a screen reader, the keyboard open over the box, or real messages.
 
 ## To settle when the step runs
