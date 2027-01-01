@@ -875,6 +875,8 @@ describe("the rover world", () => {
       const { violations } = await axe.run(document.querySelector("main")!, { rules: { "color-contrast": { enabled: false }, region: { enabled: false } } });
       expect(violations.map(({ id, nodes }) => [id, nodes[0].html])).toEqual([]);
       expect(document.querySelector('.world-list a[href="#/everything"]')?.textContent).toBe("See everything");
+      // The list's own way to Talk with Arcadia and the recap.
+      expect(button("Something else")).toBeDefined();
       await press("Back to the rovers");
       expect(document.querySelector(".world-scene")).not.toBeNull();
     } finally {

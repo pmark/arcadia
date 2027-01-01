@@ -176,6 +176,16 @@ describe("spoken commands: read back, then a spoken yes", () => {
     expect(await talk("answer A")).toMatch(/^For “.+”\. Option 1, /);
   }, 60_000);
 
+  it("names the card again when something else was named after it was read", async () => {
+    const source = createFixtureSource();
+    const open = (await source.cards({ open: true })).filter(needsYouNow);
+    localStorage.setItem("arcadia.one.later", JSON.stringify({ later: open.map(({ id }) => `card:${id}`), missed: [] }));
+    await mount(source, "#/everything");
+    expect(await talk("read the card")).toMatch(/Option 1, /);
+    expect(await talk("What needs me?")).not.toMatch(/Say read the card/);
+    expect(await talk("answer A")).toMatch(/^For “.+”\. Option 1, /);
+  }, 60_000);
+
   it.each([true, false])("'seen' leaves the outage open with outage focus set to %s", async (focused) => {
     const source = createFixtureSource();
     const [request] = await source.cards({ open: true });
