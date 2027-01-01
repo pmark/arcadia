@@ -41,24 +41,6 @@ export function speakerOf(message: Pick<ConversationMessage, "from">, coordinato
   return from.persona === coordinator ? { kind: "coordinator", persona: from.persona } : { kind: "worker", persona: from.persona };
 }
 
-/** A line of a mixed list: a message in its thread, a day divider, or a time pill. */
-export type MarkEntry = { kind: "message"; id: string; thread: ThreadKey | null } | { kind: "day" } | { kind: "time" };
-
-/** The ids of the messages that carry a thread mark: the first of each consecutive run in one thread. */
-export function markedMessages(entries: MarkEntry[]): Set<string> {
-  const out = new Set<string>();
-  let run: ThreadKey | null = null;
-  for (const e of entries) {
-    if (e.kind !== "message") {
-      run = null;
-      continue;
-    }
-    if (e.thread && e.thread !== run) out.add(e.id);
-    run = e.thread;
-  }
-  return out;
-}
-
 /** The thread a card's sheet opens: the one it waits in, the one of its task, or its own. */
 export function threadOfCard(cardId: string, threads: ThreadSummary[], taskId?: string | null): ThreadKey {
   const waiting = threads.find((t) => t.openCardId === cardId);

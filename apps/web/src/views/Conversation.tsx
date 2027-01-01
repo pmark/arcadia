@@ -21,7 +21,6 @@ import { ThreadMark } from "../components/ThreadMark.tsx";
 import { StartedThreads } from "../components/StartedThreads.tsx";
 import type { ThreadSummary } from "../contract/threads.ts";
 import { readThreads, threadsKey } from "../client/threads.ts";
-import { markedMessages, type MarkEntry } from "../design/thread.ts";
 import { asks } from "../design/room.ts";
 import type { Receipt as MessageReceipt } from "../design/receipt.ts";
 import { ReceiptLine, receiptsOf, useReceiptVoice } from "../components/Receipt.tsx";
@@ -63,7 +62,6 @@ export function HistoryView({
   const byId = new Map(cards.map((c) => [c.id, c]));
   const found = findMessages(messages, query, (id) => byId.get(id)?.title);
   const newDay = (i: number) => dayOf(found[i].at) !== (i > 0 ? dayOf(found[i - 1].at) : null);
-  const marked = markedMessages(found.flatMap((m, i): MarkEntry[] => [...(newDay(i) ? [{ kind: "day" as const }] : []), { kind: "message", id: m.id, thread: m.thread?.key ?? null }]));
   const summaries = new Map(threads.map((t) => [t.key, t]));
   const status = useCoordinatorStatus(useOverHttp());
   const coordinator: PersonaId = status.persona ?? "rowan";
@@ -93,7 +91,7 @@ export function HistoryView({
                 <span className="t-label on-sky">{dayWords(m.at)}</span>
               </li>
             )}
-            <Message message={m} project={project} people={people} cards={byId} mark={marked.has(m.id) ? markOf(m, slug, summaries, true) : null} receipt={receipts.get(m.id)} coordinator={coordinator} />
+            <Message message={m} project={project} people={people} cards={byId} mark={markOf(m, slug, summaries, true)} receipt={receipts.get(m.id)} coordinator={coordinator} />
           </Fragment>
         ))}
       </ol>

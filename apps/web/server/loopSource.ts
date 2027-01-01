@@ -253,12 +253,13 @@ export interface LoopApiLike {
 export type PlanStarter = (slug: string, planId: string) => Promise<{ plan: LoopPlan; launch: { taskId: string } | null; note: string | null }>;
 
 /** Continues a task's session with the operator's message (LoopApi.resumeTask with the host's launcher). */
-export type SessionResumer = (slug: string, taskId: string, message: string) => Promise<unknown>;
+export type SessionResumer = (slug: string, taskId: string, message: string, noteOnly?: boolean) => Promise<unknown>;
 
 /** The operator's notes to a running worker (LoopApi.taskNotes / changeTaskNote with the host's launcher). */
 export interface SessionNotes {
   list(slug: string, taskId: string): TaskNote[];
   change(slug: string, taskId: string, noteId: string, text: string | null): TaskNote[];
+  correct?(slug: string, taskId: string, attemptId: string, noteId: string): string;
 }
 
 /**
@@ -697,7 +698,8 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
         }),
       events: () => threads.read(),
       append: (event) => threads.append(event),
-      now: () => now().toISOString()
+      now: () => now().toISOString(),
+      correctWorker: (slug, { taskId, attemptId, noteId }) => opts.notes?.correct?.(slug, taskId, attemptId, noteId) ?? "This host couldn’t correct the original worker instruction."
     }) : {}),
 
     conversation: (slug, o) =>
@@ -1237,18 +1239,23 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       return task;
     },
 
-    resumeTask: async (slug, taskId, message) => {
+    resumeTask: async (slug, taskId, message, noteOnly) => {
       if (!opts.sessions || !api.taskSession) throw new OperatorError("unavailable", SESSIONS_OFF_REASON);
       if (!opts.resume) throw new OperatorError("unavailable", RESUME_OFF_REASON);
       const task = project(slug).tasks.find((t) => t.id === taskId);
       if (!task) throw new OperatorError("not_found", `No task ${taskId}`);
+      let receipt: unknown;
       try {
-        await opts.resume(slug, taskId, message);
+        receipt = await opts.resume(slug, taskId, message, noteOnly);
       } catch (error) {
         // The loop's refusals (a rail, an open card, a running worker) are the operator's to read, word for word.
         throw new OperatorError("conflict", error instanceof Error ? error.message : String(error));
       }
-      return project(slug).tasks.find((t) => t.id === taskId) ?? task;
+      const current = project(slug).tasks.find((t) => t.id === taskId) ?? task;
+      const result = receipt as { attemptId?: unknown; noteId?: unknown } | undefined;
+      return typeof result?.attemptId === "string" && typeof result.noteId === "string"
+        ? { ...current, workerNote: { attemptId: result.attemptId, noteId: result.noteId } }
+        : current;
     },
 
     changeTaskNote: (slug, taskId, noteId, text) =>

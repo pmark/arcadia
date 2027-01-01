@@ -39,13 +39,13 @@ async function sent(route: MessageRoute, opts: { reply?: boolean } = {}) {
   return { html, source, project, task, key, said, reply, messages, threads };
 }
 
-describe("2. sure: filed, above the composer with its mark; the reply under it with no second mark; no toast, no 'Sent to'", () => {
-  it("draws the pair above the composer, one mark, no 'Sent to' and nothing that pops up", async () => {
+describe("2. sure: both messages show their thread above the composer", () => {
+  it("draws the pair above the composer with a mark on each message", async () => {
     const { html, task } = await sent({ sure: true, by: "follow-up" });
     const pair = html.slice(html.indexOf('class="room-routed'), html.indexOf('class="room-composer"'));
     expect(pair).toContain("make it bigger");
     expect(pair).toContain("I passed that to Ellis.");
-    expect(pair.match(/class="thread-mark"/g)).toHaveLength(1);
+    expect(pair.match(/class="thread-mark"/g)).toHaveLength(2);
     expect(pair).toContain(`aria-label="in thread ${task.title}"`);
     expect(pair.indexOf("make it bigger")).toBeLessThan(pair.indexOf("I passed that to Ellis."));
     expect(html).not.toContain("Sent to");
@@ -79,7 +79,7 @@ describe("4. the mark opens the thread; ··· (8 seconds) or a long-press offer
   it("··· shows for 8 seconds; open, it offers Move and New; Move lists threads; all at least 44 units", async () => {
     expect(ROUTED_MORE_MS).toBe(8_000);
     const { html, source, project, said, reply, messages, threads } = await sent({ sure: true, by: "plain" });
-    expect(html).toMatch(/class="btn btn-quiet room-routed-more"[^>]*aria-label="Change its thread"/);
+    expect(html).toMatch(/class="btn btn-quiet room-routed-more"[^>]*aria-label="Move to another thread"/);
     const props = { said, reply, pending: undefined, messages, threads, project, people: await source.personas(), cards: new Map(), coordinator: "rowan" as const, mark: null, replyMark: null };
     const open = wrap(source, createElement(RoutedPair, { ...props, startMenu: "open" }));
     expect(open).toMatch(/role="menu"/);

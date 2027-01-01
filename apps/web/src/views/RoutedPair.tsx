@@ -15,10 +15,9 @@ const LONG_PRESS_MS = 500;
 /**
  * The message just sent from the room and Rowan's answer, above the composer
  * (room/design.md). The message carries its thread's mark (the name opens the
- * thread); the answer streams under it without a second mark. Sure: nothing
- * else. Unsure: one question, up to three threads plus New. ··· shows for
- * ROUTED_MORE_MS, and a long-press opens it any time: Move and New, each with
- * an undo. Every target is at least 44 units.
+ * thread); the answer streams under it. Unsure: one question, up to three
+ * threads plus New. Move shows for ROUTED_MORE_MS, and a long-press offers
+ * Move and New. Every target is at least 44 units.
  */
 export function RoutedPair({
   said,
@@ -62,6 +61,7 @@ export function RoutedPair({
   const [answered, setAnswered] = useState(false);
   const [moved, setMoved] = useState<Moved | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const [moving, setMoving] = useState(false);
   const press = useRef<number | undefined>(undefined);
 
   // ··· is offered for a few seconds after the message is filed; after that, a long-press.
@@ -72,9 +72,12 @@ export function RoutedPair({
   }, [said.id]);
 
   const asking = !!said.route && !said.route.sure && !answered && !moved;
-  useEffect(() => onBusy?.(asking || menu !== "closed"), [asking, menu]);
+  const waiting = !!pending && !reply && pending.said?.id === said.id;
+  useEffect(() => onBusy?.(asking || menu !== "closed" || moving), [asking, menu, moving]);
 
   const act = async (run: () => Promise<Moved>) => {
+    if (moving || waiting) return;
+    setMoving(true);
     setFailed(null);
     try {
       const done = await run();
@@ -84,6 +87,8 @@ export function RoutedPair({
       bump();
     } catch (e) {
       setFailed(e instanceof Error ? e.message : String(e));
+    } finally {
+      setMoving(false);
     }
   };
   const moveTo = (key: string) => act(() => moveRouted(source, slug, messages, said, key));
@@ -131,13 +136,13 @@ export function RoutedPair({
 
       {asking && (
         <div className="room-routed-ask row-tight" role="group" aria-label="Which thread is this?">
-          <span className="t-small">Which thread?</span>
+          {!said.route?.question && <span className="t-small">Which thread?</span>}
           {choices.map((c) => (
-            <Choice key={c.key} onClick={() => void moveTo(c.key)} label={`In ${withoutCode(c.title)}`}>
+            <Choice key={c.key} disabled={moving || waiting} onClick={() => void moveTo(c.key)} label={`In ${withoutCode(c.title)}`}>
               {withoutCode(c.title)}
             </Choice>
           ))}
-          <Choice onClick={() => void fresh()} label="New thread for it">
+          <Choice disabled={moving || waiting} onClick={() => void fresh()} label="New thread for it">
             New
           </Choice>
         </div>
@@ -145,8 +150,8 @@ export function RoutedPair({
 
       <div className="row-tight room-routed-tools">
         {(more || menu !== "closed") && !asking && (
-          <button type="button" className="btn btn-quiet room-routed-more" aria-haspopup="menu" aria-expanded={menu !== "closed"} aria-label="Change its thread" onClick={() => setMenu(menu === "closed" ? "open" : "closed")}>
-            <MoreGlyph />
+          <button type="button" className="btn btn-quiet room-routed-more" disabled={moving || waiting} aria-haspopup="menu" aria-expanded={menu !== "closed"} aria-label="Move to another thread" onClick={() => setMenu(menu === "closed" ? "move" : "closed")}>
+            Move
           </button>
         )}
         {menu === "open" && (
@@ -162,15 +167,16 @@ export function RoutedPair({
         {menu === "move" && (
           <span className="row-tight" role="menu" aria-label="Move to">
             {targets.map((t) => (
-              <Choice key={t.key} role="menuitem" onClick={() => void moveTo(t.key)} label={`Move to ${withoutCode(t.title)}`}>
+              <Choice key={t.key} role="menuitem" disabled={moving || waiting} onClick={() => void moveTo(t.key)} label={`Move to ${withoutCode(t.title)}`}>
                 {withoutCode(t.title)}
               </Choice>
             ))}
+            <Choice role="menuitem" disabled={moving || waiting} onClick={() => void fresh()} label="New thread for it">New</Choice>
           </span>
         )}
         {moved && (
           <span className="row-tight" role="status">
-            <span className="t-small">Moved to {withoutCode(moved.title)}</span>
+            <span className="t-small">Moved to {withoutCode(moved.title)}.{moved.workerCorrection && ` ${moved.workerCorrection}`}{said.route?.question && " Send the instruction there when you’re ready."}</span>
             <Choice onClick={() => void undo()} label={`Undo: move it back`}>
               Undo
             </Choice>
@@ -186,20 +192,9 @@ export function RoutedPair({
   );
 }
 
-/** ··· : Move and New. */
-function MoreGlyph() {
+function Choice({ children, onClick, label, role, disabled }: { children: ReactNode; onClick: () => void; label: string; role?: string; disabled?: boolean }) {
   return (
-    <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
-      <circle cx="3" cy="8" r="1.4" fill="currentColor" />
-      <circle cx="8" cy="8" r="1.4" fill="currentColor" />
-      <circle cx="13" cy="8" r="1.4" fill="currentColor" />
-    </svg>
-  );
-}
-
-function Choice({ children, onClick, label, role }: { children: ReactNode; onClick: () => void; label: string; role?: string }) {
-  return (
-    <button type="button" className="btn btn-quiet room-routed-choice" role={role} aria-label={label} onClick={onClick}>
+    <button type="button" className="btn btn-quiet room-routed-choice" role={role} aria-label={label} disabled={disabled} onClick={onClick}>
       {children}
     </button>
   );

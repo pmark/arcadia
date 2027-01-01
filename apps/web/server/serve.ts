@@ -108,7 +108,8 @@ export interface LaunchApiLike {
   /** Starts one agents' step that needs no press (src/loop/selfStart.ts); optional, so an older loop still launches the rest. */
   startAgentSteps?(deps: LaunchDeps): Promise<string | null>;
   /** Optional, so an older loop still launches; without it Resume stays off. */
-  resumeTask?(slug: string, taskId: string, message: string, deps: LaunchDeps): Promise<unknown>;
+  resumeTask?(slug: string, taskId: string, message: string, deps: LaunchDeps, noteOnly?: boolean): Promise<unknown>;
+  correctWorkerNote?(slug: string, taskId: string, attemptId: string, noteId: string, deps: LaunchDeps): string;
   /** Optional: without them, notes to a running worker are sent but not shown. */
   taskNotes?(slug: string, taskId: string, deps: LaunchDeps): TaskNote[];
   changeTaskNote?(slug: string, taskId: string, noteId: string, text: string | null, deps: LaunchDeps): TaskNote[];
@@ -263,13 +264,16 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   const sessions = env[TASK_SESSIONS_ENV] === "1";
   const resume =
     sessions && opts.launch && launchApi && typeof launchApi.resumeTask === "function"
-      ? (slug: string, taskId: string, message: string) => launchApi.resumeTask!(slug, taskId, message, opts.launch!)
+      ? (slug: string, taskId: string, message: string, noteOnly?: boolean) => launchApi.resumeTask!(slug, taskId, message, opts.launch!, noteOnly)
       : undefined;
   const notes =
     resume && launchApi && typeof launchApi.taskNotes === "function" && typeof launchApi.changeTaskNote === "function"
       ? {
           list: (slug: string, taskId: string) => launchApi.taskNotes!(slug, taskId, opts.launch!),
-          change: (slug: string, taskId: string, noteId: string, text: string | null) => launchApi.changeTaskNote!(slug, taskId, noteId, text, opts.launch!)
+          change: (slug: string, taskId: string, noteId: string, text: string | null) => launchApi.changeTaskNote!(slug, taskId, noteId, text, opts.launch!),
+          correct: typeof launchApi.correctWorkerNote === "function"
+            ? (slug: string, taskId: string, attemptId: string, noteId: string) => launchApi.correctWorkerNote!(slug, taskId, attemptId, noteId, opts.launch!)
+            : undefined
         }
       : undefined;
   const start =

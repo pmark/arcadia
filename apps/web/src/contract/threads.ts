@@ -160,10 +160,12 @@ export interface ThreadCorrection {
  */
 export interface MessageRoute {
   sure: boolean;
-  /** plain: the words named it; reply: it answers the question just asked; follow-up: about work started minutes ago; model: the classifier; new: nothing fitted; none: no way to tell (no classifier). */
+  /** plain: the words named it; reply: it answers the question just asked; follow-up: the latest exchange; model: the classifier; new: nothing fitted; none: no way to tell (no classifier). */
   by: "plain" | "reply" | "follow-up" | "model" | "new" | "none";
   /** Unsure: the threads to ask between, best first. */
   choices?: { key: ThreadKey; title: string }[];
+  /** The coordinator must wait for the operator to identify the thread before taking action. */
+  question?: string;
 }
 
 export const ROUTE_CHOICES = 3;
@@ -231,6 +233,8 @@ export interface ThreadSummary {
   done: boolean;
   /** Its task waits to start (ready, not run yet). */
   waiting: boolean;
+  /** What happened to any worker instruction when this message was moved. */
+  workerCorrection?: string;
 }
 
 export interface ThreadPage {
@@ -439,6 +443,7 @@ export function threadVerbs(deps: {
   events(): ThreadEvent[];
   append(event: ThreadEvent): void;
   now(): string;
+  correctWorker?(slug: string, instruction: NonNullable<ConversationMessage["workerInstruction"]>): string;
 }) {
   const ctxOf = async (slug: string): Promise<ThreadContext> => ({ ...(await deps.read(slug)), marks: foldMarks(deps.events(), slug) });
   const one = async (slug: string, key: ThreadKey): Promise<ThreadSummary> => {
@@ -494,9 +499,13 @@ export function threadVerbs(deps: {
     addThread: async (slug: string, input: ThreadInput) => {
       const ctx = await ctxOf(slug);
       if ("messageId" in input) {
-        if (!ctx.messages.some((m) => m.id === input.messageId)) throw new OperatorError("not_found", "No such message in this Project.");
+        const message = ctx.messages.find((m) => m.id === input.messageId);
+        if (!message) throw new OperatorError("not_found", "No such message in this Project.");
+        const from = threadsOf(ctx.messages, { tasks: ctx.tasks, cards: ctx.cards, moves: ctx.marks.moves }).get(input.messageId);
+        const instructions = ctx.messages.flatMap((m) => m.workerInstruction?.messageId === input.messageId ? [m.workerInstruction] : []);
+        const corrections = from === input.to || ctx.marks.moves.has(input.messageId) ? [] : instructions.map((instruction) => deps.correctWorker?.(slug, instruction)).filter(Boolean);
         deps.append({ kind: "move", at: deps.now(), project: slug, messageId: input.messageId, to: input.to });
-        return one(slug, input.to);
+        return { ...await one(slug, input.to), ...(corrections.length ? { workerCorrection: corrections.join(" ") } : {}) };
       }
       const taken = new Set([...ctx.marks.topics.keys(), ...threadsOf(ctx.messages, { tasks: ctx.tasks, cards: ctx.cards, moves: ctx.marks.moves }).values()]);
       const key = `topic:${topicId(input.title, (k) => taken.has(k))}`;

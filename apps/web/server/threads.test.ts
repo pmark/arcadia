@@ -71,6 +71,35 @@ describe("the host writes about on what Rowan says", () => {
     await echo.coordinator.report(SLUG, { text: "Tell them", fallback: "It ended.", about: { kind: "task", id: "t-y" } });
     expect(echo.log.at(-1)).toMatchObject({ from: { kind: "persona" }, about: { kind: "task", id: "t-y" } });
   });
+
+  it("waits for any worker instruction receipt before accepting Move over HTTP", async () => {
+    let finish = () => {};
+    const paused = new Promise<void>((resolve) => { finish = resolve; });
+    const s = chat({ async *turn() {
+      await paused;
+      yield { kind: "done", text: "Done." };
+    } });
+    const said = await s.source.say(SLUG, "Make that simpler.");
+    const target = await s.source.addThread!(SLUG, { title: "Billing" });
+    const server = createServer(operatorAppHandler({ source: s.source, coordinator: s.coordinator, distDir: "/nonexistent-dist" }));
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const project = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/projects/${SLUG}`;
+    const post = (path: string, body: object) => fetch(`${project}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const move = () => post("/threads", { messageId: said.id, to: target.key });
+    try {
+      const reply = await post("/conversation/stream", { text: "Make it smaller." });
+      expect(s.coordinator.answering?.(SLUG)).toBe(true);
+      const blocked = await move();
+      expect(blocked.status).toBe(409);
+      expect((await blocked.json()).message).toMatch(/Wait for the coordinator’s reply/);
+      finish();
+      await reply.text();
+      expect((await move()).status).toBe(200);
+    } finally {
+      finish();
+      server.close();
+    }
+  });
 });
 
 describe("action notes know their thread", () => {

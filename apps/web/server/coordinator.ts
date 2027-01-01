@@ -169,6 +169,8 @@ export interface CoordinatorChat {
   report(slug: string, report: CoordinatorReport): Promise<"reported" | "fallback" | "busy">;
   /** Turns running now, one per Project at most; a restart waits for them (selfRestart.ts). */
   turns?(): number;
+  /** Message moves wait until a turn has recorded any instructions it sent. */
+  answering?(slug: string): boolean;
   /**
    * One operator turn from outside the app (the messaging front door,
    * messaging.ts): the same turn stream() runs, written to the conversation
@@ -551,6 +553,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
   const chat: CoordinatorChat = {
     status: () => ({ live: true, persona, ...(opts.actions ? { actions: true } : {}) }),
     turns: () => busy.size,
+    answering: (slug) => busy.has(slug),
 
     async stream(slug, input, req, res) {
       const { text, about, pictures: keys = [] } = typeof input === "string" ? ({ text: input } as TurnInput) : input;
@@ -645,6 +648,14 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         res.flushHeaders?.();
         emit(res, { kind: "said", message: said });
 
+        if (routed?.route.question) {
+          const reply: ConversationMessage = { id: id(), project: slug, at: now().toISOString(), from: { kind: "persona", persona }, parts: [{ kind: "text", text: routed.route.question }], about: turnThread, route: routed.route };
+          await opts.log.append(reply);
+          emit(res, { kind: "reply", message: reply });
+          res.end();
+          return;
+        }
+
         // Saved before Rowan's turn, so Rowan reads it back and never saves it twice or says Operator can't.
         const savedInside: string[] = [];
         for (const [index, ask] of inside.entries()) {
@@ -662,6 +673,8 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           );
           emit(res, { kind: "delta", text: `${savedInside.join("\n")}\n\n` });
         }
+        const actions = skin ? undefined : opts.actions?.({ slug, operatorWords: text, messageId: said.id, stepCode: aboutRead?.stepCode, about: turnThread, scheduled: savedInside, onLearned: (mark) => void marks.push(mark), onStarted: (taskId) => void (began.includes(taskId) || began.push(taskId)), followUpTaskId: routed?.relay?.taskId });
+        const contextual = routed?.route.by === "follow-up";
         const turn: CoordinatorTurnInput = {
           slug,
           projectTitle: project.title,
@@ -670,13 +683,14 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           context: [...context, ...extras],
           resume,
           signal: abort.signal,
-          actions: skin
-            ? undefined
-            : opts.actions?.({ slug, operatorWords: text, messageId: said.id, stepCode: aboutRead?.stepCode, about: turnThread, scheduled: savedInside, onLearned: (mark) => void marks.push(mark), onStarted: (taskId) => void (began.includes(taskId) || began.push(taskId)) }),
+          // A follow-up keeps every verb ("yes, do that" may start work or save a preference); tell_worker stays on the routed task (followUpTaskId).
+          actions,
           skin,
           snapshot,
           memory: memory.lines.length ? memory.lines : undefined,
-          about: aboutRead?.lines.length ? aboutRead.lines : routed?.relay ? relayLines(routed.relay) : undefined,
+          about: aboutRead?.lines.length ? aboutRead.lines : routed?.relay ? relayLines(routed.relay) : contextual
+            ? [`This follows up on the latest exchange in “${thread.find((m) => m.thread?.key === threadKey(turnThread))?.thread?.title ?? threadKey(turnThread)}”. Answer in that context.`]
+            : undefined,
           pictures: pictures.length ? pictures.map(({ type, data, ref }) => ({ type, data, ref })) : undefined,
           awayMinutes: awayMinutes(thread, now())
         };
@@ -828,11 +842,11 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
   return chat;
 }
 
-/** A follow-up about work the room started minutes ago: Rowan passes it on to the worker. */
+/** A follow-up in a running task's thread can reach that worker. */
 export function relayLines(relay: { taskId: string; title: string }): string[] {
   return [
-    `This message follows up on “${relay.title}” (task ${relay.taskId}), the work you started from the room minutes ago.`,
-    "Pass the operator's words to its worker with tell_worker (a running worker gets them after its next step; a stopped one resumes with them), then say in one line that you did."
+    `This message follows up on the latest exchange about “${relay.title}” (task ${relay.taskId}).`,
+    "If the operator asks for a change to this work, pass the words to this running worker with tell_worker, then say in one line what happened. If they ask a question, answer it yourself. Anything else they ask for takes your other verbs as usual."
   ];
 }
 

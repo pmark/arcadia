@@ -639,9 +639,9 @@ function Voice({ children }: { children: ReactNode }) {
           const done = await newThreadFor(source, slug, messages, said);
           undo.current = { label: `moved back to ${where}`, run: done.undo };
           refresh();
-          return say(`Moved to a new thread, ${withoutCode(done.title)}. Say undo to put it back.`, "done");
+          return say(`Moved to a new thread, ${withoutCode(done.title)}. ${done.workerCorrection ? `${done.workerCorrection} ` : ""}Say undo to put it back.`, "done");
         }
-        const threads = (await threadsOf(slug)).filter((t) => t.key !== said.thread?.key);
+        const threads = (await threadsOf(slug)).filter((t) => t.key !== said.thread?.key || (said.route?.question && said.route.choices?.some((choice) => choice.key === t.key)));
         if (!cmd.to) {
           const offer = [...(said.route?.choices ?? []), ...threads].filter((t) => t.key !== said.thread?.key).map((t) => t.title).filter((x, i, all) => all.indexOf(x) === i).slice(0, 3);
           return say(`It's in ${where}. Say move to, then a thread's name${offer.length ? `: ${offer.join(", ")}` : ""}. Or say new.`);
@@ -651,7 +651,7 @@ function Voice({ children }: { children: ReactNode }) {
         const done = await moveRouted(source, slug, messages, said, key);
         undo.current = { label: `moved back to ${where}`, run: done.undo };
         refresh();
-        return say(`Moved to ${withoutCode(done.title)}. Say undo to put it back.`, "done");
+        return say(`Moved to ${withoutCode(done.title)}. ${done.workerCorrection ? `${done.workerCorrection} ` : ""}Say undo to put it back.`, "done");
       }
       case "back-to-room": {
         const p = placeRef.current;

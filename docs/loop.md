@@ -367,6 +367,10 @@ Borrowed from Hermes Agent (github.com/NousResearch/hermes-agent), whose agent w
 
 The operator can say something to a worker while it works: in the task session ("Tell Ellis"), or by asking Rowan in the Project's conversation (`tell_worker`, on the operator's own words). A running worker takes it as a note; a stopped one picks its session back up with it, as before (Resume).
 
+A subjectless room follow-up such as “make that simpler” goes to the latest exchange in that Project. Background worker notices don’t change the subject. If there are equally plausible topics or the request could make a consequential change to an unnamed subject, the coordinator asks which thread before taking action. Choosing a thread files the exchange. Send the instruction in that thread to ask the coordinator to act on it.
+
+The room’s **Move** lists destinations, and one tap on a destination files the message and reply there. By voice, say “move to” followed by the thread’s name. If the coordinator passed the instruction to a worker, Move withdraws the note while it’s queued or sends a correction after delivery. The status says what happened, including when the worker has finished and can’t receive the correction. Move files the words in the destination without starting work there.
+
 A worker in print mode has no input channel, so each default worker gets two Claude Code hooks in its run folder's `settings.json` (passed with `--settings`), both running `scripts/loop-notes-hook.mjs`:
 
 - **PostToolUse:** after each tool call, any waiting note is added to the worker's context.
