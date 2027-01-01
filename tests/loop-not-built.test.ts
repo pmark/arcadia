@@ -237,17 +237,19 @@ describe("what a started plan already said it leaves out", () => {
     expect(holdOf(api, id)).toEqual([]);
   });
 
-  it("never accepts a line added after Start", () => {
+  it("never accepts a line added after Start, or any other approval", async () => {
     const { api } = setup();
     const save = (leavesOut: string[]) => api.savePlan("trail", { plan: second(leavesOut), place: { to: "draft" } }).plan;
     const { id } = save([NO_SOUND]);
     expect(holdOf(api, id)).toHaveLength(1);
-    api.setPlanStatus("trail", id, "approved");
+    await api.startPlan("trail", id, null);
     expect(holdOf(api, id)).toEqual([]);
     api.setPlanStatus("trail", id, "draft");
     save([NO_SOUND, GAP.missing]);
     expect(holdOf(api, id)[0]).toMatch(/regions three to six/);
     api.setPlanStatus("trail", id, "approved");
+    expect(holdOf(api, id)).toHaveLength(1);
+    await api.startPlan("trail", id, null);
     expect(holdOf(api, id)).toEqual([]);
   });
 
@@ -263,6 +265,8 @@ describe("what a started plan already said it leaves out", () => {
     const { id } = api.savePlan("trail", { plan: second([NO_SOUND]), place: { to: "draft" } }).plan;
     api.askToStartPlan("trail", id);
     const card = api.listCards({ open: true }).find((item) => item.questionKey.includes(id))!;
+    // A line added after the card was raised isn't on it.
+    api.store.updateProject("trail", (project) => { project.plans.find((plan) => plan.id === id)!.leavesOut!.push("The signs."); });
     api.answerCard(card.id, { optionId: card.options.find((option) => option.id.startsWith("start"))!.id });
     expect(api.getProject("trail").plans.find((plan) => plan.id === id)!.acceptedGaps).toEqual([NO_SOUND]);
   });

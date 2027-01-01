@@ -227,11 +227,12 @@ function allListed(gaps: NotBuiltItem[], listed: readonly string[]): boolean {
 const ACCEPTS_SINCE = "2027-01-01T18:00:00.000Z";
 
 /**
- * Notes that the operator pressed Start with the plan's own list of what it leaves out in front of them. Only their
- * presses call this: a plan queued on quoted words (savePlan.ts) or reopened by a card was approved without that look.
+ * Notes that the operator pressed Start on a plan that says what it leaves out. Any other approval (the command line,
+ * an agent queueing it on quoted words, a reopened plan) records nothing. `shown` is the text of the card they
+ * answered: a line it didn't show isn't accepted.
  */
-export function acceptLeftOut(plan: LoopPlan): void {
-  plan.acceptedGaps = [...(plan.leavesOut ?? [])];
+export function acceptLeftOut(plan: LoopPlan, shown?: string): void {
+  plan.acceptedGaps = (plan.leavesOut ?? []).filter((line) => shown === undefined || shown.includes(line));
 }
 
 /** The lines of the plan's own list that the operator accepted at Start. A line added later isn't one. */

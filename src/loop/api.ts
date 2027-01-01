@@ -1556,11 +1556,7 @@ export class LoopApi {
 
   /** Approving is the operator's act: only approved plans feed the loop. */
   setPlanStatus(slug: string, planId: string, status: PlanStatus): LoopPlan {
-    const plan = this.mutate(slug, (project) => {
-      const changed = setPlanStatus(project, planId, status, this.clock());
-      if (status === "approved") acceptLeftOut(changed);
-      return changed;
-    });
+    const plan = this.mutate(slug, (project) => setPlanStatus(project, planId, status, this.clock()));
     this.visionCheckpoints.observe("planning");
     return plan;
   }
@@ -3109,13 +3105,12 @@ export class LoopApi {
       const before = requirePlan(this.store.requireProject(slug), planId);
       const refusal = startPlanRefusal(before);
       if (refusal) throw new Error(refusal);
-      const plan = before.status === "approved"
-        ? this.mutate(slug, (project) => {
-            const queued = requirePlan(project, planId);
-            acceptLeftOut(queued);
-            return queued;
-          })
-        : this.setPlanStatus(slug, planId, "approved");
+      if (before.status !== "approved") this.setPlanStatus(slug, planId, "approved");
+      const plan = this.mutate(slug, (project) => {
+        const started = requirePlan(project, planId);
+        acceptLeftOut(started);
+        return started;
+      });
       const project = this.store.requireProject(slug);
       const next = nextReadyTaskIn(project, planId);
       if (!next) {
