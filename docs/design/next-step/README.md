@@ -14,7 +14,8 @@ Operator's job here is to keep the list small and honest, then make starting eas
    - agents' work that only waits for a press, started together. A deploy still asks for Allow on its exact command;
    - steps that arrived with no time, recommendation, link or message and aren't written out in parts, which the project's coordinator is asked to prepare;
    - steps whose every part is ticked, which only lack "done";
-   - old groups nobody has touched: "still yours to do?", with **Keep** beside **Set aside**.
+   - old groups nobody has touched: "still yours to do?", with **Keep** beside **Set aside**;
+   - requests from agents that nobody answered for a week. Nothing starts ticked, each opens in full, and one press turns down what is ticked through the request's own **Reject**.
 2. **One step**, with why now, how long it takes, and whether it needs the Mac. **Show me another** passes it over for this visit only. **Not now, or not me** asks Arcadia to do it, brings it back Monday, or drops it; the last two have Undo.
 3. **How long do you have?** 5, 15, 30 or 60 minutes lists what fits, best first. Starting goes through those steps one at a time and ends with "That's your 15 minutes", not with the rest of the list.
 4. **What waits its turn**, by name, and a link to the whole list.
@@ -40,12 +41,12 @@ Groups written by hand are lists in order, so a later step waits for the first o
 - **Age asks, it never decides.** An old group gets a question with no recommendation, once for the same steps (`setAside.ts` keeps the answer). A step's age counts from when it became the operator's, or came back from the back burner; without that record nothing is called old.
 - **Nothing starts, leaves or is sent without a press.**
 - **An untimed step is never said to fit**, and on a phone neither is one that needs the Mac.
-- **Plans and ideas sent by agents are counted, not ranked.** They can wait for a quiet moment.
+- **Plans and ideas sent by agents are counted, not ranked.** They can wait for a quiet moment. After a week they are asked about, because most old ones have been overtaken.
+- **Zen, the rovers and the one calm screen name the same first step.** They all follow `next.order`; an agent's work and later steps come after it.
 - No score, streak or countdown.
 - When the sorting can't be worked out, the host leaves `next` out and Zen works as it did before.
 
 ## Not built yet
 
 - Starting agents' work that isn't a deploy without a press. That is the operator's decision to make.
-- The rover scene still picks its own order from the shared list.
 - Answering several steps that are one decision in one go.

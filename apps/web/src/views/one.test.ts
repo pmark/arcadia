@@ -32,6 +32,13 @@ describe("what stands in front", () => {
     expect(frontsOf(open, null, off).fronts.find(({ key }) => key === "card:f")?.kind).toBe("fix");
   });
 
+  it("puts the host's next best step first, and what an agent can do after the operator's own", () => {
+    const priority = ranked(["step", "AGENT"], ["step", "SECOND"], ["step", "BEST"]);
+    const order = [priority.ranked[2], priority.ranked[1]];
+    const { fronts } = frontsOf([], { ...priority, next: { order, hand: [], prepare: [], finished: [], still: [], behind: [] } } as unknown as typeof priority, off);
+    expect(fronts.map(({ key }) => key)).toEqual(["step:BEST", "step:SECOND", "step:AGENT"]);
+  });
+
   it("keeps what the operator is looking at when something more pressing arrives, and never brings back what they put off", () => {
     const { fronts } = frontsOf([card("a"), card("b")], ranked(["card", "b"], ["card", "a"]), off);
     expect(pickFront(fronts, "card:a", new Set())?.key).toBe("card:a");

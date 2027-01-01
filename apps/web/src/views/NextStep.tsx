@@ -14,11 +14,12 @@ import { href } from "../client/router.ts";
 import { useSitesWaiting } from "../client/siteWaiting.ts";
 import { useTalk } from "../client/talk.tsx";
 import { usePhone } from "../client/ui.ts";
-import { isAskCard, type Board, type OperatorSource, type ProjectSummary, type StepPatch } from "../contract/operator.ts";
+import { isAskCard, type Board, type DecisionCard, type OperatorSource, type ProjectSummary, type StepPatch } from "../contract/operator.ts";
 import { NOT_DOING } from "../design/anotherWay.ts";
 import { needsYouNow } from "../design/attention.ts";
-import { canClear, canLeave, clearTitle, clearWords, handTitle, minutesWords, startedWords } from "../design/nextWords.ts";
+import { canClear, canLeave, clearTitle, clearWords, handTitle, minutesWords, oldAsks, startedWords } from "../design/nextWords.ts";
 import { timeBox } from "../design/timeBox.ts";
+import { OldAsks } from "./OldAsks.tsx";
 import { plainTitle } from "./one.ts";
 
 const BOXES = [5, 15, 30, 60];
@@ -61,12 +62,12 @@ export function NextStepPage() {
   return (
     <section className="zen next-step" aria-label="Your next step">
       {!live && <p className="panel t-small" role="status">{priority.state === "error" ? PRIORITY_STALE : "Saved status. Refresh before acting on it."}</p>}
-      <NextStepView next={next} projects={portfolio.data?.projects ?? []} board={board.data ?? null} live={live} requests={cards.data?.filter((card) => isAskCard(card) && needsYouNow(card)).length ?? 0} />
+      <NextStepView next={next} projects={portfolio.data?.projects ?? []} board={board.data ?? null} live={live} requests={cards.data?.filter((card) => isAskCard(card) && needsYouNow(card))} />
     </section>
   );
 }
 
-export function NextStepView({ next, projects, board, live, requests = 0 }: { next: NextSteps; projects: ProjectSummary[]; board: Board | null; live: boolean; /** Plans and ideas agents sent for an answer: counted here, never ranked among the steps. */ requests?: number }) {
+export function NextStepView({ next, projects, board, live, requests = [] }: { next: NextSteps; projects: ProjectSummary[]; board: Board | null; live: boolean; /** Plans and ideas agents sent for an answer: counted here, never ranked among the steps. Old ones are asked about first. */ requests?: DecisionCard[] }) {
   const phone = usePhone();
   const [visit, setVisit] = useNextVisit();
   const [pruning, setPruning] = useState(false);
@@ -74,13 +75,15 @@ export function NextStepView({ next, projects, board, live, requests = 0 }: { ne
   const [left, setLeft] = useState<Undo | null>(null);
   const projectOf = (slug: string) => projects.find((project) => project.slug === slug) ?? null;
   const { run } = visit;
+  const old = oldAsks(requests, Date.now());
+  const quiet = requests.length - old.length;
   const { going, list, index } = placeIn(next.order, visit);
   const current = list[index];
   // Passing over the last one comes back round to the first.
   const pass = () => setVisit({ skipped: list.every(({ id }) => id === current.id || visit.skipped.includes(id)) ? visit.skipped.filter((id) => !list.some((step) => step.id === id)) : [...visit.skipped, current.id] });
   return (
     <>
-      {(canClear(next) || pruning) && <Shorter next={next} projectOf={projectOf} board={board} live={live} open={pruning} onOpen={setPruning} />}
+      {(canClear(next, old.length) || pruning) && <Shorter next={next} old={old} projectOf={projectOf} board={board} live={live} open={pruning} onOpen={setPruning} />}
       {left && <Left did={left} live={live} onUndone={() => setLeft(null)} />}
       {run && going.length === 0 ? (
         <Finished minutes={run.minutes} more={next.order.length > 0} onMore={() => setVisit({ run: null, skipped: [] })} />
@@ -110,7 +113,7 @@ export function NextStepView({ next, projects, board, live, requests = 0 }: { ne
           </details>
         )}
         <p>
-          {requests > 0 && `${requests === 1 ? "One plan or idea" : `${requests} plans and ideas`} from agents can wait for a quiet moment. `}
+          {quiet > 0 && `${quiet === 1 ? "One plan or idea" : `${quiet} plans and ideas`} from agents can wait for a quiet moment. `}
           <a href={href({ name: "board", step: null, home: "full" })}>See the whole list</a>
         </p>
       </div>
@@ -285,7 +288,7 @@ function useAsked(): [Record<string, string>, (code: string, revision: string) =
 type Undo = { line: string; undo: ((source: OperatorSource) => Promise<unknown>) | null };
 
 /** What can leave the list before the operator does anything themselves. Each part says what its press does. */
-function Shorter({ next, projectOf, board, live, open, onOpen }: { next: NextSteps; projectOf: (slug: string) => ProjectSummary | null; board: Board | null; live: boolean; open: boolean; onOpen: (open: boolean) => void }) {
+function Shorter({ next, old, projectOf, board, live, open, onOpen }: { next: NextSteps; old: DecisionCard[]; projectOf: (slug: string) => ProjectSummary | null; board: Board | null; live: boolean; open: boolean; onOpen: (open: boolean) => void }) {
   const { run, busy, error } = useWrite();
   const [did, setDid] = useState<Undo | null>(null);
   const named = (slug: string) => projectOf(slug)?.title ?? "A project";
@@ -294,10 +297,10 @@ function Shorter({ next, projectOf, board, live, open, onOpen }: { next: NextSte
   return (
     <section className="panel zen-panel stack next-shorter" aria-labelledby="next-shorter">
       <div>
-        <h2 id="next-shorter" className="t-heading">{clearTitle(next)}</h2>
-        <p className="t-small">{clearWords(next)}</p>
+        <h2 id="next-shorter" className="t-heading">{clearTitle(next, old.length)}</h2>
+        <p className="t-small">{clearWords(next, old.length)}</p>
       </div>
-      <button type="button" className="btn next-open" aria-expanded={open} onClick={() => onOpen(!open)}>{open ? "Close" : canLeave(next) + next.still.length === 1 ? "Look at it" : "Look at them"}</button>
+      <button type="button" className="btn next-open" aria-expanded={open} onClick={() => onOpen(!open)}>{open ? "Close" : canLeave(next) + next.still.length + old.length === 1 ? "Look at it" : "Look at them"}</button>
       {open && <>
         {did && (
           <p className="row t-small" role="status">
@@ -317,6 +320,7 @@ function Shorter({ next, projectOf, board, live, open, onOpen }: { next: NextSte
           </div>
         ))}
         {next.still.map((group) => <Still key={group.key} group={group} name={named(group.project)} off={off} act={act} earlier={!!board?.asides?.some(({ key }) => key === group.key)} />)}
+        <OldAsks asks={old} named={named} live={live} />
         <Failed error={error} />
       </>}
     </section>

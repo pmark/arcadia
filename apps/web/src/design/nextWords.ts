@@ -13,22 +13,24 @@ const toHand = (next: NextSteps): number => next.hand.filter(({ held }) => !held
 export const canLeave = (next: NextSteps): number => toHand(next) + next.prepare.length + next.finished.length;
 
 /** Whether there is anything to clear before the next step: work that can go, or an old group to ask about. */
-export const canClear = (next: NextSteps): boolean => canLeave(next) + next.still.length > 0;
+export const canClear = (next: NextSteps, old = 0): boolean => canLeave(next) + next.still.length + old > 0;
 
-export function clearTitle(next: NextSteps): string {
+/** `old`: requests from agents nobody answered for a week. */
+export function clearTitle(next: NextSteps, old = 0): string {
   const leaving = canLeave(next);
-  if (!canClear(next)) return "That's all cleared";
-  if (leaving === 0) return "Some of this may not be yours any more";
+  if (!canClear(next, old)) return "That's all cleared";
+  if (leaving === 0) return "Some of this may not be needed any more";
   return leaving === 1 ? "One thing can leave your list first" : `${leaving} things can leave your list first`;
 }
 
 /** "8 an agent can do, 3 to get ready for you and one you already finished." */
-export function clearWords(next: NextSteps): string {
+export function clearWords(next: NextSteps, old = 0): string {
   const parts = [
     toHand(next) && `${count(toHand(next))} an agent can do`,
     next.prepare.length && `${count(next.prepare.length)} to get ready for you`,
     next.finished.length && `${count(next.finished.length)} you already finished`,
-    next.still.length && `${count(next.still.length)} old ${next.still.length === 1 ? "group" : "groups"} to check`
+    next.still.length && `${count(next.still.length)} old ${next.still.length === 1 ? "group" : "groups"} to check`,
+    old && `${count(old)} old ${old === 1 ? "request" : "requests"} to check`
   ].filter((part): part is string => !!part);
   return parts.length ? capital(`${parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0]}.`) : "";
 }
@@ -50,5 +52,14 @@ export function startedWords({ started, refused, unknown, changed }: { started: 
     changed && `${capital(few(changed, "changed since you looked, so it waits", "changed since you looked, so they wait"))}. Look again and press once more.`
   ].filter(Boolean).join(" ");
 }
+
+export function turnedDownWords(done: number, failed: number): string {
+  return [done && `${capital(few(done, "request", "requests"))} turned down.`, failed && `${capital(few(failed, "didn't go through", "didn't go through"))}. The reason is beside ${failed === 1 ? "it" : "each"}.`].filter(Boolean).join(" ");
+}
+
+/** An agent's request this old is asked about again: is it still wanted? */
+const OLD_ASK_MS = 7 * 86_400_000;
+export const oldAsks = <T extends { createdAt: string }>(asks: readonly T[], now: number): T[] =>
+  asks.filter(({ createdAt }) => now - Date.parse(createdAt) >= OLD_ASK_MS).sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
 
 export const minutesWords = (minutes: number): string => (minutes < 1 ? "Under a minute" : `About ${minutes} min`);
