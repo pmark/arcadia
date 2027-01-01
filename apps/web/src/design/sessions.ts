@@ -18,6 +18,7 @@ const STATE_ORDER: SessionRowState[] = ["working", "waiting", "failed", "changes
 
 export function stateWords(row: Pick<SessionRow, "kind" | "state">): string {
   if (row.kind === "review") return row.state === "done" ? "Passed review" : row.state === "changes" ? "Asked for fixes" : row.state === "working" ? "Reviewing" : "Review failed";
+  if (row.kind === "conversation" && row.state === "working") return "Answering";
   const words: Record<SessionRowState, string> = { working: "Working", waiting: "Waiting on you", failed: "Stopped", changes: "Asked for fixes", settled: "Stopped, since settled", open: "Open, quiet", done: "Finished" };
   return words[row.state];
 }

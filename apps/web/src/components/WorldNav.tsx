@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { PersonaId, ProjectSummary } from "../contract/operator.ts";
 import { BASE, botWords, ROVER, sessionCount, type Spot, type SpotWords } from "../views/spots.ts";
 import type { Rover, World } from "../views/world.ts";
+import { AgentsNow } from "./AgentsNow.tsx";
 import { Insignia } from "./Insignia.tsx";
 import { Mark } from "./Mark.tsx";
 import { useSheetFocus } from "./useSheetFocus.ts";
@@ -132,6 +133,7 @@ export function BotList({ world, projects, maybeMore, onGo, onClose }: { world: 
           })}
         </ul>
         {unnamed > 0 && <p className="t-small">{unnamed === 1 ? "One more is working, but this host doesn't say on what." : `${unnamed} more are working, but this host doesn't say on what.`}</p>}
+        <AgentsNow projects={projects} only="recent" />
         <section className="stack" aria-labelledby="world-projects">
           <h3 id="world-projects" className="t-heading">Projects</h3>
           <div className="world-ways">

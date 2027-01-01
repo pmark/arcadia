@@ -133,9 +133,9 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
     for (const [k, v] of Object.entries(query)) if (v !== undefined) qs.set(k, String(v));
     const url = `${base}${OPERATOR_API_PREFIX}${fillPath(def.path, params)}${qs.toString() ? `?${qs.toString()}` : ""}`;
     if (def.method === "GET") {
-      const signal = name === "activity" ? AbortSignal.timeout(10_000) : undefined;
+      const signal = name === "activity" ? AbortSignal.timeout(10_000) : name === "sessionsNow" ? AbortSignal.timeout(30_000) : undefined;
       return read<T>(url, signal).catch((error: unknown) => {
-        if (signal?.aborted) throw new OperatorError("unavailable", "Activity history took too long to load.");
+        if (signal?.aborted && name === "activity") throw new OperatorError("unavailable", "Activity history took too long to load.");
         throw error;
       });
     }
@@ -226,6 +226,7 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
     movePlan: (slug, id, to, past) => call("movePlan", { slug, id }, {}, { to, past: past ?? null }),
     pausePlan: (slug, id) => call("pausePlan", { slug, id }),
     designs: (slug) => call("designs", { slug }),
+    sessionsNow: () => call("sessionsNow", {}),
     allSessions: (hours) => call("allSessions", {}, { hours }),
     directSessions: () => call("directSessions"),
     watchSessions: (agent, on) => call("watchSessions", {}, {}, { agent, on }),

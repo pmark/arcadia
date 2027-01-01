@@ -40,6 +40,8 @@ The four things the plan asks for are four short walks from this home, each made
 | **Ask** | one question in everyday words, the four facts in small type | 2 big + "Other choices" (quiet) + Back |
 | **Type or talk** | one question, one text field, a microphone | 1 big ("Next") + Back |
 
+**Agents now** (operator, 2026-12-31: "a very accessible way to see a real time overview of active and recent sessions, and it should be available on the zen screen"). Under the home's panel, one more: how many agents are working, up to four of them, and the last three pieces of work that stopped or went quiet. It is the one list Zen's home has: live, in plain words, with nothing to manage. Each row opens that session; "All sessions" opens the rest. `components/AgentsNow.tsx`.
+
 ## 2. What exists today
 
 | Piece | Where | State | Meets the bar? |

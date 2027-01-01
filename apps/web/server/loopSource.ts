@@ -7,6 +7,7 @@
  * src/loop and builds before #3399 merges. The adapter adds no authority:
  * every write is one LoopApi call, and anything the loop refuses is refused.
  */
+import { sessionsNow } from "../../../src/loop/sessionsNow.ts";
 import { activeTasks, recentTasks, triesOf } from "../src/design/activeTasks.ts";
 import { cardSelectionRevision } from "../../../src/loop/cards.ts";
 import { troublesOf } from "../../../src/loop/trouble.ts";
@@ -1308,7 +1309,10 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     claimMoment: async (input, context) => api.visionCheckpoints?.claimMoment(input, context ?? { preferred: false, preferredPresent: false })
       ?? { status: "recap-only", win: input.win, reason: "unavailable" },
 
-    ...(opts?.allSessions ? { allSessions: (hours: SessionsHours) => guardAsync(() => opts.allSessions!(hours)) } : {}),
+    ...(opts?.allSessions ? {
+      allSessions: (hours: SessionsHours) => guardAsync(() => opts.allSessions!(hours)),
+      sessionsNow: () => guardAsync(async () => sessionsNow(await opts.allSessions!(24)))
+    } : {}),
 
     // Sessions in coding agents: each read looks again, so Activity stays current; consent and links are the operator's acts.
     ...(api.directSessions
