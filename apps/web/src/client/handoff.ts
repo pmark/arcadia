@@ -111,6 +111,7 @@ export function useHandoff(): Handoff {
   const viewOn: "stage" | "phone" = side === "stage" ? (heldNow ? "phone" : "stage") : onPhone ? "phone" : "stage";
 
   const move = (to: HandoffTo): string => {
+    if (place.name === "diary") return "This diary is saved in this browser. Use Export all visits to share it.";
     if (!side || !other) return "Pair a phone and a big screen first: press Pair a phone on the big screen.";
     if (!session?.live) return "The shared session is off on this host, so the view can't move.";
     const target = to === "here" ? (side === "stage" ? "stage" : "phone") : to === "other" ? (viewOn === "stage" ? "phone" : "stage") : to;

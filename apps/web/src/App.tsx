@@ -187,6 +187,7 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
   const holding = handoff.side === "stage" && heldView ? heldView : null;
   const asRemote = handoff.side === "remote";
   const diary = place.name === "diary";
+  const recapActive = recap.phase === "writing" || recap.phase === "voicing" || recap.phase === "playing";
 
   return (
     <>
@@ -206,7 +207,7 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
             ) : holding ? (
               <Held label={holding.label} />
             ) : one ? (
-              world ? <World recap={<CatchUpFab recap={recap} />} recapOn={recap.phase === "writing" || recap.phase === "voicing" || recap.phase === "playing"} /> : <One recap={<CatchUpFab recap={recap} />} />
+              world ? <World recap={<CatchUpFab recap={recap} />} recapOn={recapActive} /> : <One recap={<CatchUpFab recap={recap} />} />
             ) : calm ? (
               <>
                 <PassingIdea project={portfolio.data?.projects.find(({ slug }) => slug === catchUpProject(null, portfolio.data?.projects ?? []))} />
@@ -263,7 +264,7 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
           </aside>
         )}
         {/* "Catch me up" on every place, Zen's calm home too: the recap, read aloud where the operator is. */}
-        {place.name !== "remote" && !one && !diary && <CatchUpFab recap={recap} />}
+        {place.name !== "remote" && !one && (!diary || recapActive) && <CatchUpFab recap={recap} />}
         {(labs || paired) && <CaptionDock />}
         {(labs || paired) && !asRemote && <StageSync portfolio={portfolio.data ?? null} />}
         {asRemote && !diary && <FollowStage />}
@@ -850,7 +851,8 @@ function Held({ label }: { label: string }) {
 function BringToPhoneButton({ phone }: { phone: boolean }) {
   const handoff = useHandoff();
   const voice = useVoice();
-  if (handoff.side !== "stage" || handoff.viewOn !== "stage") return null;
+  const place = usePlace();
+  if (place.name === "diary" || handoff.side !== "stage" || handoff.viewOn !== "stage") return null;
   const name = `Bring to ${handoff.other?.name ?? "phone"}`;
   return (
     <button type="button" className="btn btn-quiet" aria-label={name} title={name} onClick={() => {

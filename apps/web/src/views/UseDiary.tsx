@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { keepDraft, keptDraft } from "../client/keptWords.ts";
-import { DIARY_PREFIX, diaryLabel, diaryOutcomes, diaryReasons, readDiary, saveDiaryEntry, type DiaryEntry } from "../client/useDiary.ts";
+import { DIARY_PREFIX, DiaryEditConflict, diaryLabel, diaryOutcomes, diaryReasons, emptyDiaryFields, readDiary,
+  recoverDiaryDraft, saveDiaryEntry, type DiaryEntry, type DiaryFields } from "../client/useDiary.ts";
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
@@ -48,12 +49,12 @@ export function UseDiary() {
           <p>Log why you opened Operator and how it went. Your diary stays in this browser until you export it.</p>
         </header>
         <h2 id="diary-editor" tabIndex={-1} ref={editorHeading}>{editing ? "Edit visit" : "Log a visit"}</h2>
-        <VisitForm key={editing?.id ?? "new"} entry={editing} onCancel={() => { setEditing(undefined); editorHeading.current?.focus(); }} onSave={() => {
+        <VisitForm key={editing?.id ?? "new"} entry={editing} onCancel={() => { setEditing(undefined); editorHeading.current?.focus(); }} onSave={(updated) => {
           setEditing(undefined);
           setDiary(loadDiary());
           setFilter("");
           setQuery("");
-          setNotice(editing ? "Visit updated." : "Visit saved.");
+          setNotice(updated ? "Visit updated." : "Visit saved.");
           editorHeading.current?.focus();
         }} onChange={() => setNotice("")} />
         <p role="status">{notice}</p>
@@ -109,73 +110,88 @@ function exportDiary(entries: DiaryEntry[]) {
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
 }
 
-type VisitDraft = Pick<DiaryEntry, "purpose" | "feedback" | "reason" | "outcome">;
-const emptyDraft: VisitDraft = { purpose: "", feedback: "", reason: "", outcome: "" };
-
-function readDraft(key: string, entry?: DiaryEntry): VisitDraft {
-  try {
-    return JSON.parse(keptDraft(key)) as VisitDraft;
-  } catch {
-    if (!entry) return emptyDraft;
-    const { purpose, feedback, reason, outcome } = entry;
-    return { purpose, feedback, reason, outcome };
-  }
-}
-
-function VisitForm({ entry, onCancel, onSave, onChange }: { entry?: DiaryEntry; onCancel: () => void; onSave: () => void; onChange: () => void }) {
+function VisitForm({ entry, onCancel, onSave, onChange }: {
+  entry?: DiaryEntry; onCancel: () => void; onSave: (updated: boolean) => void; onChange: () => void;
+}) {
   const key = `operator-diary:${entry?.id ?? "new"}`;
-  const [draft, setDraft] = useState(() => readDraft(key, entry));
+  const [original] = useState(() => {
+    const raw = keptDraft(key);
+    return { raw, ...recoverDiaryDraft(raw, entry) };
+  });
+  const [draft, setDraft] = useState(original.fields);
   const [error, setError] = useState("");
+  const [conflict, setConflict] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [retained, setRetained] = useState(true);
 
-  function update(field: keyof VisitDraft, value: string) {
+  function update(field: keyof DiaryFields, value: string) {
     const next = { ...draft, [field]: value };
     setDraft(next);
-    keepDraft(key, JSON.stringify(next));
-    setError("");
+    const packed = JSON.stringify({ fields: next, baseline: original.baseline });
+    keepDraft(key, packed);
+    setRetained(keptDraft(key) === packed);
+    if (!conflict) setError("");
     onChange();
+  }
+
+  async function save(updating: boolean) {
+    if (saving) return;
+    setSaving(true);
+    setError("");
+    const kept = JSON.stringify({ fields: draft, baseline: original.baseline });
+    try {
+      await saveDiaryEntry(window.localStorage, draft, updating && entry ? { entry, baseline: original.baseline } : undefined);
+    } catch (error) {
+      if (error instanceof DiaryEditConflict) {
+        setConflict(true);
+        keepDraft(key, kept);
+        setRetained(keptDraft(key) === kept);
+      }
+      setError(error instanceof DOMException ? "This browser couldn’t save your visit. Your words are still here." :
+        error instanceof Error ? error.message : "Couldn’t save your visit.");
+      return;
+    } finally {
+      setSaving(false);
+    }
+    const stored = keptDraft(key);
+    if (stored === kept || stored === original.raw) keepDraft(key, "");
+    setDraft(emptyDiaryFields);
+    onSave(updating);
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError("");
-    try {
-      saveDiaryEntry(window.localStorage, draft, entry);
-    } catch (error) {
-      setError(error instanceof DOMException ? "This browser couldn’t save your visit. Your words are still here." :
-        error instanceof Error ? error.message : "Couldn’t save your visit.");
-      return;
-    }
-    keepDraft(key, "");
-    setDraft(emptyDraft);
-    onSave();
+    void save(!!entry && !conflict);
   }
 
   return (
-    <form className="stack" onSubmit={submit}>
+    <form className="stack" data-keeps-draft={retained ? "" : undefined} onSubmit={submit}>
       <label>What did you come to do?
-        <textarea required rows={2} maxLength={500} value={draft.purpose} onChange={(event) => update("purpose", event.target.value)} />
+        <textarea required rows={2} disabled={saving} maxLength={500} value={draft.purpose} onChange={(event) => update("purpose", event.target.value)} />
       </label>
       <div className="use-diary-fields">
         <label>Kind of visit <span className="t-small">(optional)</span>
-          <select className="select" value={draft.reason} onChange={(event) => update("reason", event.target.value)}>
+          <select className="select" disabled={saving} value={draft.reason} onChange={(event) => update("reason", event.target.value)}>
             <option value="">Choose a reason</option>
             {Object.entries(diaryReasons).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </label>
         <label>What happened? <span className="t-small">(optional)</span>
-          <select className="select" value={draft.outcome} onChange={(event) => update("outcome", event.target.value)}>
+          <select className="select" disabled={saving} value={draft.outcome} onChange={(event) => update("outcome", event.target.value)}>
             <option value="">Choose an outcome</option>
             {Object.entries(diaryOutcomes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </label>
       </div>
       <label>What helped, got in your way, or should change? <span className="t-small">(optional)</span>
-        <textarea rows={3} maxLength={6000} value={draft.feedback} onChange={(event) => update("feedback", event.target.value)} />
+        <textarea rows={3} disabled={saving} maxLength={6000} value={draft.feedback} onChange={(event) => update("feedback", event.target.value)} />
       </label>
       {error && <p role="alert">{error}</p>}
       <div className="use-diary-toolbar">
-        <button type="submit" className="btn btn-primary">{entry ? "Save changes" : "Save visit"}</button>
-        {entry && <button type="button" className="btn btn-quiet" onClick={onCancel}>Back to new visit</button>}
+        <button type="submit" className="btn btn-primary" disabled={saving}>
+          {conflict ? "Save as a new visit" : entry ? "Save changes" : "Save visit"}
+        </button>
+        {entry && <button type="button" className="btn btn-quiet" disabled={saving} onClick={onCancel}>Back to new visit</button>}
       </div>
     </form>
   );

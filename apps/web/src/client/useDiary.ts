@@ -53,25 +53,63 @@ export function readDiary(storage: Storage): { entries: DiaryEntry[]; unreadable
   return { entries, unreadable };
 }
 
-export function saveDiaryEntry(storage: Storage, input: Omit<DiaryEntry, "at" | "id">, previous?: DiaryEntry): void {
+export type DiaryFields = Omit<DiaryEntry, "at" | "id">;
+export interface DiaryDraft {
+  fields: DiaryFields;
+  baseline: string | null;
+}
+
+export const emptyDiaryFields: DiaryFields = { purpose: "", reason: "", outcome: "", feedback: "" };
+
+export function recoverDiaryDraft(raw: string, entry?: DiaryEntry): DiaryDraft {
+  const fallback = { fields: entry ?? emptyDiaryFields, baseline: entry ? JSON.stringify(entry) : null };
+  try {
+    const decoded = JSON.parse(raw) as (Partial<DiaryDraft> & Partial<DiaryFields>) | null;
+    const fields = decoded?.fields ?? decoded;
+    if (fields && typeof fields.purpose === "string" && typeof fields.feedback === "string" &&
+      typeof fields.reason === "string" && typeof fields.outcome === "string") {
+      // Older preview drafts have no baseline. Keep their words available, but do not let them replace an edit.
+      const { purpose, feedback, reason, outcome } = fields;
+      const baseline = typeof decoded?.baseline === "string" ? decoded.baseline : "";
+      return { fields: { purpose, feedback, reason, outcome }, baseline: entry ? baseline : null };
+    }
+  } catch {
+    // Fall back to the entry or empty fields when the stored draft cannot be read.
+  }
+  return fallback;
+}
+
+export class DiaryEditConflict extends Error {
+  constructor() {
+    super("This visit changed since you started editing. Your draft is still here.");
+  }
+}
+
+export async function saveDiaryEntry(storage: Storage, input: DiaryFields, edit?: { entry: DiaryEntry; baseline: string | null }): Promise<void> {
   const purpose = input.purpose.trim();
   if (!purpose) throw new Error("Enter what you came to do.");
-  const id = previous?.id ?? crypto.getRandomValues(new Uint32Array(4)).join("-");
+  const id = edit?.entry.id ?? crypto.getRandomValues(new Uint32Array(4)).join("-");
   const key = DIARY_PREFIX + id;
-  if (previous) {
-    const raw = storage.getItem(key);
-    if (raw === null || JSON.stringify(readEntry(raw, id)) !== JSON.stringify(previous)) {
-      throw new Error("This visit changed in another tab. Your draft is still here.");
+
+  function write() {
+    if (edit) {
+      const raw = storage.getItem(key);
+      if (raw === null || JSON.stringify(readEntry(raw, id)) !== edit.baseline) throw new DiaryEditConflict();
     }
+    const entry: DiaryEntry = {
+      id,
+      at: edit?.entry.at ?? new Date().toISOString(),
+      purpose,
+      reason: input.reason,
+      outcome: input.outcome,
+      feedback: input.feedback.trim(),
+    };
+    storage.setItem(key, JSON.stringify(entry));
   }
-  const entry: DiaryEntry = {
-    id,
-    at: previous?.at ?? new Date().toISOString(),
-    ...input,
-    purpose,
-    feedback: input.feedback.trim(),
-  };
-  storage.setItem(key, JSON.stringify(entry));
+
+  // Secure browsers serialize the entire comparison and write across tabs for this entry.
+  if (edit && navigator.locks) await navigator.locks.request(key, write);
+  else write();
 }
 
 export function diaryLabel(labels: Record<string, string>, value: string): string {
