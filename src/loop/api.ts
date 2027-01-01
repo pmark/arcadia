@@ -136,7 +136,8 @@ import { CliWorkerLauncher } from "./workers.js";
 import { readTaskSession, recordedWorkerSteps, taskActiveAt, taskLastOutput, taskProgress, type SessionSource, type TaskProgress, type TaskSession } from "./session.js";
 import { harnessById, type HarnessAdapter } from "./harness/index.js";
 import { agentSettingsView, checkAgentSettings } from "./agents.js";
-import { choiceWords } from "./harness/models.js";
+import { choiceWords, resolveChoice } from "./harness/models.js";
+import { sampleRequestKey, sampleVariant } from "./startupSample.js";
 import { endHold, holdChoice } from "./hold.js";
 import { recoveryFor, recoveryOn } from "./recovery.js";
 import { before, nextSteps, stillYours, type NextSteps } from "./nextStep.js";
@@ -2144,6 +2145,27 @@ export class LoopApi {
    */
   launchTask(slug: string, taskId: string, deps: Omit<TickDeps, "store" | "env" | "now">): Promise<LaunchResult> {
     return launchTask(this.workerDeps(deps), slug, taskId);
+  }
+
+  /** One benchmark task, through the same locked hand launch as an ordinary worker. */
+  launchStartupSample(taskId: string, slot: string, harness: HarnessAdapter, input: { model: string; effort: string; request: string }, deps: Pick<TickDeps, "launcher" | "spendCheck">): Promise<LaunchResult> {
+    if (this.env.ARCADIA_LOOP_WORKER) throw new Error("Only the host can launch startup samples.");
+    if (harness.id !== "claude" && harness.id !== "codex") throw new Error("Startup samples require Claude Code or Codex.");
+    if (!input.request.trim() || input.request.trim().length > 1200) throw new Error("Use a synthetic startup sample request of 1 to 1,200 characters.");
+    const full = this.workerDeps({ ...deps, provider: harness.spendProvider });
+    return withLaunchLock(full, () => {
+      const project = this.store.requireProject("arcadia");
+      const task = requireTask(project, taskId);
+      const plan = requirePlan(project, task.planId);
+      const requestKey = sampleRequestKey(slot);
+      sampleVariant(project, plan, task, () => this.store.readCards(), requestKey);
+      const resolved = resolveChoice(harness, input);
+      if (!resolved.ok) throw new Error(resolved.reason);
+      const { model, effort } = resolved.choice;
+      if (!input.model.trim() || !model || !effort) throw new Error("Pin both model and effort for a startup sample.");
+      const startupSample = { taskId, requestKey, choice: { model, effort }, request: input.request.trim() };
+      return launchTaskLocked({ ...full, model, startupSample }, project.slug, taskId, "operator", requestKey);
+    });
   }
 
   // ---- task sessions ----

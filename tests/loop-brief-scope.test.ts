@@ -15,9 +15,11 @@ import {
   scopeTerms
 } from "../src/loop/briefScope.js";
 import { buildPersonaBrief } from "../src/loop/personas.js";
+import { claudeHarness } from "../src/loop/harness/index.js";
 import type { LoadedPlugin } from "../src/loop/plugins.js";
 import { listProjectSkills } from "../src/loop/skills.js";
-import { resumeBrief } from "../src/loop/tick.js";
+import { resumeBrief, resumeRefusal } from "../src/loop/tick.js";
+import { STARTUP_SAMPLE_CARD, STARTUP_SAMPLE_PLAN } from "../src/loop/startupSample.js";
 import type { LoopProject, LoopTask, WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
 import { CliWorkerLauncher } from "../src/loop/workers.js";
 
@@ -101,6 +103,122 @@ const ASK = {
   persona: "ellis" as const,
   ask: "The confirmation email shows our company name. Can you fix it?"
 };
+
+function benchmark(env: NodeJS.ProcessEnv = {}) {
+  const api = new LoopApi(tempDir(), env, () => new Date("2027-01-01T17:00:00Z"));
+  api.registerProject({ slug: "arcadia", title: "Arcadia", repoPath: repo() });
+  api.store.updateProject("arcadia", (project) => { project.settings.maxConcurrent = 3; });
+  const plan = api.addPlan("arcadia", { title: STARTUP_SAMPLE_PLAN, outcome: "Compare paired startup samples." });
+  api.setPlanStatus("arcadia", plan.id, "paused");
+  const task = (persona: LoopTask["persona"] = "ellis") => api.addTask("arcadia", { ...ASK, planId: plan.id, persona });
+  const launcher = new FakeLauncher();
+  const spendCheck = vi.fn<NonNullable<Parameters<LoopApi["launchStartupSample"]>[4]["spendCheck"]>>(() => ({ ok: true }));
+  const vote = (optionId: string, by: "operator" | "arcadia" = "operator") => api.store.updateCards((file) => {
+    file.cards = [{
+      id: STARTUP_SAMPLE_CARD, project: "arcadia", taskId: null, kind: "needs-you",
+      questionKey: "lean-brief-live-sampling", title: "Sample?", body: "", links: [], options: [],
+      recommended: "a", createdAt: "2027-01-01T16:00:00Z", batchId: null,
+      answer: { optionId, by, note: null, answeredAt: "2027-01-01T16:01:00Z" }
+    }];
+  });
+  const launch = (taskId: string, slot: string) => api.launchStartupSample(taskId, slot, claudeHarness,
+    { model: "sonnet", effort: "low", request: ASK.ask }, { launcher, spendCheck });
+  return { api, task, plan, launcher, spendCheck, vote, launch };
+}
+
+describe("bounded startup benchmark launches", () => {
+  it("requires the operator's exact answer and a clear spend check for the pinned provider and model", async () => {
+    const { task, launch, vote, launcher, spendCheck } = benchmark();
+    const { id } = task();
+    await expect(launch(id, "build-1-current-1")).rejects.toThrow("option a");
+    vote("b");
+    await expect(launch(id, "build-1-current-1")).rejects.toThrow("option a");
+    vote("a", "arcadia");
+    await expect(launch(id, "build-1-current-1")).rejects.toThrow("option a");
+    expect(spendCheck).not.toHaveBeenCalled();
+    vote("a");
+    spendCheck.mockReturnValueOnce({ ok: false, reason: "Spend check refused" });
+    await expect(launch(id, "build-1-current-1")).rejects.toThrow("Spend check refused");
+    expect(spendCheck).toHaveBeenCalledExactlyOnceWith("claude", "sonnet");
+    expect(launcher.started).toEqual([]);
+  });
+
+  it.each([{}, { ARCADIA_LEAN_BRIEF: "1" }])("scopes the variant to one claim with host environment %j", async (env) => {
+    const { task, launch, vote, launcher, api } = benchmark(env);
+    vote("a");
+    const current = task();
+    const lean = task();
+    await expect(api.launchTask("arcadia", current.id, { launcher, provider: "claude", spendCheck: () => ({ ok: true }) })).rejects.toThrow("explicit benchmark slot");
+    await launch(current.id, "multi-1-current-1");
+    await launch(lean.id, "multi-1-lean-1");
+    expect(launcher.started.map((run) => run.startup?.briefVariant)).toEqual(["current", "lean"]);
+    expect(launcher.started[0].startup?.request).toBeTruthy();
+    expect(launcher.started[1].startup?.request).toBe(launcher.started[0].startup?.request);
+    for (const run of launcher.started) {
+      expect(run.task.modelChoice).toEqual({ model: "sonnet", effort: "low" });
+      expect(run.resume).toBeUndefined();
+      expect(run.brief).toContain("Do not push, open a pull request");
+    }
+    expect(api.getProject("arcadia").tasks[0].modelChoice).toBeUndefined();
+    expect(leanBriefOn(env)).toBe(env.ARCADIA_LEAN_BRIEF === "1");
+  });
+
+  it("retains failed claims, refuses duplicate or out-of-range slots, and prevents restarts", async () => {
+    const { task, launch, vote, launcher, api } = benchmark();
+    vote("a");
+    const { id } = task();
+    vi.spyOn(launcher, "start").mockRejectedValueOnce(new Error("Preflight refused"));
+    await expect(launch(id, "build-1-current-1")).rejects.toThrow("Preflight refused");
+    const failed = api.getProject("arcadia").tasks.find((item) => item.id === id)!;
+    expect(failed.attempts[0]).toMatchObject({ requestKey: "startup-sample-build-1-current-1", outcome: "failed" });
+    expect(resumeRefusal(failed)).toMatch(/cannot be resumed/);
+    await expect(launch(id, "build-1-lean-1")).rejects.toThrow("fresh isolated task");
+    await expect(launch(task().id, "build-1-current-1")).rejects.toThrow("claimed attempt");
+    await expect(launch(task().id, "build-4-current-1")).rejects.toThrow("startup sample slot");
+    await expect(launch(task().id, "build-1-current-2")).rejects.toThrow("startup sample slot");
+    await expect(launch(task().id, "multi-1-current-2")).rejects.toThrow("requires mira");
+  });
+
+  it("refuses a task outside the paused sample plan and refuses an exhausted attempt allowance", async () => {
+    const { task, launch, vote, launcher, api, plan } = benchmark();
+    vote("a");
+    const { id } = task();
+    api.setPlanStatus("arcadia", plan.id, "approved");
+    await expect(launch(id, "build-1-current-1")).rejects.toThrow("paused benchmark plan");
+    api.setPlanStatus("arcadia", plan.id, "paused");
+    api.store.updateProject("arcadia", (project) => { project.settings.maxAttempts = 0; });
+    await expect(launch(id, "build-1-current-1")).rejects.toThrow("attempt cap");
+    expect(launcher.started).toEqual([]);
+  });
+
+  it("uses the daily cap, counts both parallel members, and refuses a nineteenth claim", async () => {
+    const { task, launch, vote, launcher, api } = benchmark();
+    vote("a");
+    const build = task();
+    const investigation = task("mira");
+    api.store.updateProject("arcadia", (project) => { project.settings.maxStartsPerDay = 2; });
+    await Promise.all([launch(build.id, "multi-1-current-1"), launch(investigation.id, "multi-1-current-2")]);
+    expect(launcher.started).toHaveLength(2);
+    await expect(launch(task().id, "multi-1-lean-1")).rejects.toThrow("daily cap reached");
+    api.store.updateProject("arcadia", (project) => {
+      const first = project.tasks[0].attempts[0];
+      for (let pair = 1; pair <= 3; pair += 1) {
+        for (const variant of ["current", "lean"]) {
+          for (const sample of ["investigate", "build"]) {
+            project.tasks[0].attempts.push({ ...first, requestKey: `startup-sample-${sample}-${pair}-${variant}-1` });
+          }
+        }
+      }
+      for (const pair of [2, 3]) {
+        for (const member of [1, 2]) {
+          project.tasks[0].attempts.push({ ...first, requestKey: `startup-sample-multi-${pair}-current-${member}` });
+        }
+      }
+    });
+    await expect(launch(task().id, "multi-1-lean-1")).rejects.toThrow("cap of 18 starts");
+    expect(launcher.started).toHaveLength(2);
+  });
+});
 
 const FILLER = Array.from({ length: 45 }, (_, i) => `Background story paragraph ${i + 1} about the garden and the weather in spring, with flowers blooming everywhere.`);
 const RESTRICTION = "Never change the sender address; both fixes must keep it as it is today.";

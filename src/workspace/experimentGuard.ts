@@ -204,6 +204,10 @@ export const COMMAND_CLASSIFICATION: Readonly<Record<string, CommandClassificati
     "Starts one coding-agent worker for a Focus Board step in a registered project repository, which may be a live checkout.",
     "Launch from the live host, or exercise LoopApi.launchBoardStep in a test with a fake launcher."
   ),
+  "loop startup-sample": guarded(
+    "Starts one coding-agent worker for the startup benchmark in a registered project repository, which may be a live checkout.",
+    "Launch from the live host, or exercise LoopApi.launchStartupSample in a test with a fake launcher."
+  ),
   "audit host-preview": exempt("Serves a named static directory on loopback; reads no workspace."),
   init: exempt("Creates the named workspace; `--profile experiment` carries its own refusals."),
   "config set defaultWorkspace": guarded(
