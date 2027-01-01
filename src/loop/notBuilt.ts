@@ -223,14 +223,23 @@ function allListed(gaps: NotBuiltItem[], listed: readonly string[]): boolean {
   });
 }
 
+/** When Start began to record what the operator accepted. Their yes that day also covers the plans they had already started. */
+const ACCEPTS_SINCE = "2027-01-01T18:00:00.000Z";
+
 /**
- * What the operator already accepted as left out: the plan's own list, shown before they pressed Start. A plan an
- * agent queued on the operator's quoted words (savePlan.ts) skipped that look, so its list isn't accepted.
- * The list can't grow after a Start: only a draft can be saved again, and that clears its `approvedAt`.
+ * Notes that the operator pressed Start with the plan's own list of what it leaves out in front of them. Only their
+ * presses call this: a plan queued on quoted words (savePlan.ts) or reopened by a card was approved without that look.
  */
-function acceptedGaps(plan: LoopPlan): string[] {
-  const started = plan.approvedAt !== null && plan.approvedAt !== plan.operatorWords?.at;
-  return started ? plan.leavesOut ?? [] : [];
+export function acceptLeftOut(plan: LoopPlan): void {
+  plan.acceptedGaps = [...(plan.leavesOut ?? [])];
+}
+
+/** The lines of the plan's own list that the operator accepted at Start. A line added later isn't one. */
+function acceptedLines(plan: LoopPlan): string[] {
+  const lines = plan.leavesOut ?? [];
+  if (plan.acceptedGaps) return lines.filter((line) => plan.acceptedGaps!.includes(line));
+  const startedBefore = plan.status !== "draft" && !plan.operatorWords && plan.approvedAt !== null && plan.approvedAt < ACCEPTS_SINCE;
+  return startedBefore ? lines : [];
 }
 
 /** Whether `text` is one of these lines, whole or its first sentences: workers shorten a long line to its first one, and drop a closing bracket. */
@@ -253,10 +262,10 @@ function quotes(text: string, lines: readonly string[]): boolean {
  * Any other gap, or words that suggest one, still waits.
  */
 export function mergeHold(plan: LoopPlan, task: LoopTask, listed: readonly string[] = []): string | null {
-  const accepted = acceptedGaps(plan);
+  const accepted = acceptedLines(plan);
   if (accepted.length > 0) {
     const others = (items: NotBuiltItem[]) => items.filter((item) => !quotes(item.asked, accepted) && !quotes(item.missing, accepted));
-    plan = { ...plan, leavesOut: undefined };
+    plan = { ...plan, leavesOut: plan.leavesOut!.filter((line) => !accepted.includes(line)) };
     task = {
       ...task,
       attempts: task.attempts.map((attempt) => {

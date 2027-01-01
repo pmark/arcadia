@@ -10,6 +10,7 @@ import { changeDecisionBreak, decisionBreakView, type DecisionBreakChange } from
 import { changeDailyGoal, dailyGoal, type DailyGoal, type DailyGoalChange } from "./dailyGoal.js";
 import { fitDay, fitStepOf, movedWhy, tomorrowStart, type DayFitChange, type DayFitRecord, type DayFitView, type FitAsk } from "./dayFit.js";
 import { digestBackends } from "./notify.js";
+import { acceptLeftOut } from "./notBuilt.js";
 import { changeOffDuty, offDutyCoverage, offDutyView, type OffDutyChange, type OffDutyCoverage, type OffDutyView } from "./offDuty.js";
 import { changeSchedule, reconcileScheduleQuestions, saveSchedule, scheduledWork, stopSchedule, type ScheduleChange, type ScheduledWork } from "./recurring.js";
 import { addEntry, checkRecord, checkReturn, checkTarget, parkWhy, removeEntries, sideWorkView, type SideEntry, type SideWork, type SideWorkChange, type SideWorkView } from "./sideWork.js";
@@ -1555,7 +1556,11 @@ export class LoopApi {
 
   /** Approving is the operator's act: only approved plans feed the loop. */
   setPlanStatus(slug: string, planId: string, status: PlanStatus): LoopPlan {
-    const plan = this.mutate(slug, (project) => setPlanStatus(project, planId, status, this.clock()));
+    const plan = this.mutate(slug, (project) => {
+      const changed = setPlanStatus(project, planId, status, this.clock());
+      if (status === "approved") acceptLeftOut(changed);
+      return changed;
+    });
     this.visionCheckpoints.observe("planning");
     return plan;
   }
@@ -3104,7 +3109,13 @@ export class LoopApi {
       const before = requirePlan(this.store.requireProject(slug), planId);
       const refusal = startPlanRefusal(before);
       if (refusal) throw new Error(refusal);
-      const plan = before.status === "approved" ? before : this.setPlanStatus(slug, planId, "approved");
+      const plan = before.status === "approved"
+        ? this.mutate(slug, (project) => {
+            const queued = requirePlan(project, planId);
+            acceptLeftOut(queued);
+            return queued;
+          })
+        : this.setPlanStatus(slug, planId, "approved");
       const project = this.store.requireProject(slug);
       const next = nextReadyTaskIn(project, planId);
       if (!next) {

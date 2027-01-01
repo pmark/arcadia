@@ -218,30 +218,53 @@ describe("what a started plan already said it leaves out", () => {
     expect((await holds({ notBuilt: [gap("Any sound.", "Sound."), GAP] }))([ASKED])).toEqual([]);
   });
 
-  it("holds it when the operator never pressed Start", async () => {
-    const at = "2026-12-15T08:00:00.000Z";
-    expect((await holds(undefined, { approvedAt: null }))()[0]).toMatch(/leaves out part/);
-    expect((await holds(undefined, { approvedAt: at, operatorWords: { text: "Queue it", at } }))()[0]).toMatch(/leaves out part/);
-    expect((await holds(undefined, { approvedAt: "2026-12-15T09:00:00.000Z", operatorWords: { text: "Queue it", at } }))()).toEqual([]);
+  const second = (leavesOut: string[]) => ({ title: "Second", outcome: "It works.", acceptance: ["It works"], steps: [{ title: "Do it", acceptance: ["Done"] }], leavesOut });
+  const holdOf = (api: LoopApi, id: string) => {
+    const project = api.getProject("trail");
+    const task = project.tasks.find((item) => item.planId === id)!;
+    return prGapHolds(project, { url: "https://github.com/acme/trail/pull/9", headRef: `loop/${task.id}-att_1` });
+  };
+
+  it("holds a plan queued on quoted words, however it is approved again, until the operator presses Start", async () => {
+    const { api } = setup();
+    const { id } = api.savePlan("trail", { plan: second([NO_SOUND]), place: { to: "queued" }, operatorWords: "Queue it" }).plan;
+    expect(api.getProject("trail").plans.find((plan) => plan.id === id)!.status).toBe("approved");
+    expect(holdOf(api, id)).toHaveLength(1);
+    // Reopening a stranded plan stamps a new approval without showing the list.
+    api.store.updateProject("trail", (project) => { project.plans.find((plan) => plan.id === id)!.approvedAt = "2026-12-16T08:00:00.000Z"; });
+    expect(holdOf(api, id)).toHaveLength(1);
+    await api.startPlan("trail", id, null);
+    expect(holdOf(api, id)).toEqual([]);
   });
 
-  it("never accepts a list changed after Start", () => {
+  it("never accepts a line added after Start", () => {
     const { api } = setup();
-    const save = (leavesOut: string[]) => api.savePlan("trail", { plan: { title: "Second", outcome: "It works.", acceptance: ["It works"], steps: [{ title: "Do it", acceptance: ["Done"] }], leavesOut }, place: { to: "draft" } }).plan;
-    const hold = () => {
-      const project = api.getProject("trail");
-      const task = project.tasks.find((item) => item.planId === id)!;
-      return prGapHolds(project, { url: "https://github.com/acme/trail/pull/9", headRef: `loop/${task.id}-att_1` });
-    };
+    const save = (leavesOut: string[]) => api.savePlan("trail", { plan: second(leavesOut), place: { to: "draft" } }).plan;
     const { id } = save([NO_SOUND]);
+    expect(holdOf(api, id)).toHaveLength(1);
     api.setPlanStatus("trail", id, "approved");
-    expect(hold()).toEqual([]);
-    expect(() => save([NO_SOUND, GAP.missing])).toThrow(/only a draft is updated/);
+    expect(holdOf(api, id)).toEqual([]);
     api.setPlanStatus("trail", id, "draft");
     save([NO_SOUND, GAP.missing]);
-    expect(hold()).toHaveLength(1);
+    expect(holdOf(api, id)[0]).toMatch(/regions three to six/);
     api.setPlanStatus("trail", id, "approved");
-    expect(hold()).toEqual([]);
+    expect(holdOf(api, id)).toEqual([]);
+  });
+
+  it("covers a plan started before Start recorded this, and no later one", async () => {
+    const old = { acceptedGaps: undefined };
+    expect((await holds(undefined, old))()).toEqual([]);
+    for (const change of [{ status: "draft" as const }, { approvedAt: null }, { approvedAt: "2027-01-02T08:00:00.000Z" }, { operatorWords: { text: "Queue it", at: "2026-12-15T08:00:00.000Z" } }])
+      expect((await holds(undefined, { ...old, ...change }))(), JSON.stringify(change)).toHaveLength(1);
+  });
+
+  it("covers a plan started from a Start it? card", async () => {
+    const { api } = setup();
+    const { id } = api.savePlan("trail", { plan: second([NO_SOUND]), place: { to: "draft" } }).plan;
+    api.askToStartPlan("trail", id);
+    const card = api.listCards({ open: true }).find((item) => item.questionKey.includes(id))!;
+    await api.answerCard(card.id, { optionId: card.options.find((option) => option.id.startsWith("start"))!.id });
+    expect(api.getProject("trail").plans.find((plan) => plan.id === id)!.acceptedGaps).toEqual([NO_SOUND]);
   });
 
   it("still holds a plan that rules out merging", async () => {
