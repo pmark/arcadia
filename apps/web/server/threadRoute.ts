@@ -69,12 +69,13 @@ const NEW_THREAD = /\b(?:new|separate|another|its own) (?:thread|topic)\b/i;
 const PR_NUMBER = /\b(?:PR|pull request)\s*#?\s*(\d{1,6})\b/gi;
 /** Words that point back at something just said ("make it bigger", "that too"). */
 const REQUEST_MODIFIERS = /^(?:(?:please|just|also|(?:can|could|would) you|go ahead and)\s+)*/i;
-const POINTS_BACK = /^(?:get rid of\s+|(?:\S+\s+){0,2})(?:it|its|this|that|these|those|them)\b|^(?:simpler|bigger|smaller|larger|less|more|one more)\b/i;
+const POINTS_BACK = /^(?:\S+\s+){0,2}(?:it|its|this|that|these|those|them)\b|^(?:simpler|bigger|smaller|larger|less|more|one more)\b/i;
+const QUESTION_START = /^(?:who|what|where|when|why|how|which|is|are|was|were|does|did|has|had|can|could|will|would|should|(?:do|have)\s+(?:i|you|we|they))\b/i;
 /** Agreement or filler before the real request ("yes, delete it", "ok so publish that"). */
 const ACKNOWLEDGEMENTS = /^(?:(?:ok(?:ay)?|yes|yeah|yep|yup|sure|alright|all right|right|fine|great|good|cool|then|so|now|well)\b[\s,!.:;-]*)*/i;
-/** A pronoun that points back at something just said, anywhere in a clause. */
-const BACK_PRONOUN = /\b(?:it|its|this|that|these|those|them)\b/i;
-const CONSEQUENTIAL = /^(?:delete|erase|purge|wipe|drop|destroy|remove|publish|deploy|submit|merge|send|charge|pay|spend|buy|transfer|overwrite|revoke|reset|get rid of|make (?:it|this|that) public)\b/i;
+/** The action's target starts with a pointer ("send me that", "delete all of those"). */
+const TARGET_POINTER = /^(?:(?:me|us)\s+)?(?:(?:all|both)\s+of\s+)?(?:it|its|this|that|these|those|them)\b/i;
+const CONSEQUENTIAL = /^(?:(?:delete|erase|purge|wipe|drop|destroy|remove|publish|deploy|submit|merge|send|charge|pay|spend|buy|transfer|overwrite|revoke|reset|get rid of)\b|make(?=\s+(?:it|this|that)\s+public\b))/i;
 
 /** Strips agreement, filler and polite modifiers from the front, in any order ("ok so please publish that" → "publish that"). */
 const requestOf = (text: string) => {
@@ -86,8 +87,6 @@ const requestOf = (text: string) => {
   return out;
 };
 const clausesOf = (text: string) => text.split(/[.;,!?]|\b(?:and|then)\s+/i).map(requestOf).filter(Boolean);
-/** A clause asks for something hard to undo and points back at what was just said ("yeah sure, delete it"). */
-const consequentialPointer = (text: string) => clausesOf(text).some((c) => CONSEQUENTIAL.test(c) && (BACK_PRONOUN.test(c) || /^get rid of\b/i.test(c)));
 
 const norm = (text: string) => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
 const wordsOf = (m: ConversationMessage) => m.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join(" ").replace(/\s+/g, " ").trim();
@@ -129,8 +128,11 @@ export function readThreadPlainly(text: string, ctx: RouteContext): RoutedMessag
   const said = norm(text);
   const titled = ctx.threads.filter((t) => t.key !== GENERAL_KEY && norm(t.title).trim().length >= 8 && said.includes(norm(t.title)));
   if (titled.length === 1) return sure(titled[0].about);
-  const consequential = consequentialPointer(text);
-  const pointsBack = POINTS_BACK.test(requestOf(text)) || consequential;
+  const request = requestOf(text);
+  const consequential = clausesOf(text).filter((clause) => CONSEQUENTIAL.test(clause));
+  const consequentialPointer = consequential.some((clause) => TARGET_POINTER.test(clause.replace(CONSEQUENTIAL, "").trimStart()));
+  // Named consequential requests and questions go through normal routing instead of an implicit worker relay.
+  const pointsBack = consequentialPointer || (consequential.length === 0 && !QUESTION_START.test(request) && POINTS_BACK.test(request));
   if (titled.length > 1 && pointsBack) return clarify(titled.slice(0, ROUTE_CHOICES), "Which thread do you mean?");
 
   // Background worker notices and card events never take over the exchange.
@@ -140,7 +142,7 @@ export function readThreadPlainly(text: string, ctx: RouteContext): RoutedMessag
     const tasks = last?.parts.flatMap((p) => p.kind === "started" ? p.tasks : []) ?? [];
     const choices = ctx.tasks.filter((t) => tasks.includes(t.id)).map((t) => ({ key: threadKey({ kind: "task", id: t.id }), title: t.title }));
     if (choices.length > 1) return clarify(choices.slice(0, ROUTE_CHOICES), "Which thread do you mean?");
-    if (consequential || clausesOf(text).some((c) => CONSEQUENTIAL.test(c))) {
+    if (consequentialPointer) {
       const choices = choicesFor([about ? threadKey(about) : null], routeCandidates(ctx));
       return clarify(choices, "Which thread should this affect?", about ?? undefined);
     }

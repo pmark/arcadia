@@ -230,6 +230,31 @@ describe("7. the replay sets the mode", () => {
 });
 
 describe("8. follow-ups use the latest exchange", () => {
+  it.each([
+    "send me a summary of this week",
+    "please send the summary we wrote for that meeting"
+  ])("passes the full request %s to Rowan", async (text) => {
+    const inputs: CoordinatorTurnInput[] = [];
+    const runtime: CoordinatorRuntime = {
+      async *turn(input) {
+        inputs.push(input);
+        yield { kind: "done", text: "Here's the summary." };
+      }
+    };
+    const router = createThreadRouter({ source: stubSource(ctx({ messages: backButton, tasks: [backTask] })) });
+    const { reply } = await turnOnFixture(runtime, { text }, router);
+    expect(inputs).toHaveLength(1);
+    expect(inputs[0].text).toBe(text);
+    expect(reply.parts).toContainEqual({ kind: "text", text: "Here's the summary." });
+  });
+
+  it.each(["What does this week look like", "Is it ready?", "Did that merge?"])("lets the classifier place the question %s", async (text) => {
+    const classify = async (): Promise<ThreadGuess> => ({ key: "topic:billing", sure: true });
+    const source = stubSource(ctx({ messages: backButton, tasks: [backTask], threads: [summary("topic:billing", "Billing")] }));
+    const router = createThreadRouter({ source, classify, mode: "auto" });
+    expect(await router.route(SLUG, text)).toEqual({ about: { kind: "topic", id: "billing" }, route: { sure: true, by: "model" } });
+  });
+
   it("files a subjectless follow-up in the latest exchange after a topic switch", () => {
     const about = { kind: "topic", id: "billing" } as const;
     const c = ctx({ tasks: [backTask], messages: [
@@ -246,6 +271,7 @@ describe("8. follow-ups use the latest exchange", () => {
     const c = ctx({ now: at, messages: backButton, tasks: [backTask], threads: [summary("topic:general", "General"), summary(`task:${BACK_TASK}`, BACK_TITLE)] });
     const r = readThreadPlainly("make it bigger", c)!;
     expect(r).toEqual({ about: { kind: "task", id: BACK_TASK }, route: { sure: true, by: "follow-up" }, relay: { taskId: BACK_TASK, title: BACK_TITLE } });
+    expect(readThreadPlainly("do that", c)).toEqual(r);
     expect(readThreadPlainly("make it bigger", { ...c, now: NOW + 60 * 60_000 })).toEqual(r);
     expect(readThreadPlainly("make it bigger", { ...c, tasks: [{ ...backTask, status: "done" }] })).toEqual({ about: r.about, route: r.route });
     expect(readThreadPlainly("what's on the roadmap", c)).toBeNull();
@@ -275,6 +301,10 @@ describe("8. follow-ups use the latest exchange", () => {
     ["yes, delete it", false, "Which thread should this affect?"],
     ["ok, delete it", false, "Which thread should this affect?"],
     ["ok, publish that", false, "Which thread should this affect?"],
+    ["send me that", false, "Which thread should this affect?"],
+    ["make it public", false, "Which thread should this affect?"],
+    ["get rid of all of those", false, "Which thread should this affect?"],
+    ["send me a summary of this week, then delete it", false, "Which thread should this affect?"],
     ["sure, do that, then merge it", false, "Which thread should this affect?"],
     ["ok so publish that", false, "Which thread should this affect?"],
     ["yeah sure, delete it", false, "Which thread should this affect?"],
