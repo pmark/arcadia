@@ -12,9 +12,26 @@ describe("which commit a site's files are", () => {
     expect(read).toHaveBeenCalledTimes(1);
   });
 
-  it("names the newest of commits with the same files, and builds no further than that", async () => {
-    const same = { "index.html": "1", _headers: "x" };
-    expect(await liveVersion(["d", "c", "b", "a"], prints({ d: { "index.html": "2" }, c: { ...same, _headers: "y" }, b: same }), "1", live({}), 15)).toEqual({ settled: true, sha: "c" });
+  it("names the newest of commits that are the very same, and the oldest of those that differ where nobody can look", async () => {
+    const same = { "index.html": "1", "a.js": "1", _headers: "x" };
+    const read = live({ "a.js": "1" });
+    expect(await liveVersion(["c", "b", "a"], prints({ c: same, b: same, a: { "index.html": "0" } }), "1", read, 15)).toEqual({ settled: true, sha: "c" });
+    expect(await liveVersion(["c", "b", "a"], prints({ c: { ...same, _headers: "y" }, b: same, a: same }), "1", read, 15)).toEqual({ settled: true, sha: "b" });
+    const code = prints({ b: same, a: same });
+    code.get("b")!.code = "new";
+    expect(await liveVersion(["b", "a"], code, "1", read, 15)).toEqual({ settled: true, sha: "a" });
+    // The changed file answers with a redirect.
+    expect(await liveVersion(["b", "a"], prints({ b: { ...same, "site.css": "2" }, a: { ...same, "site.css": "1" } }), "1", async (path) => (path === "a.js" ? "1" : undefined), 15)).toEqual({ settled: true, sha: "a" });
+    // The merge before it isn't known.
+    expect(await liveVersion(["b", "a"], prints({ b: same, a: null }), "1", read, 15)).toEqual({ settled: true, sha: null });
+    expect(await liveVersion(["b", "a"], prints({ b: same }), "1", read, 15)).toEqual({ settled: false, build: "a" });
+  });
+
+  it("tells pages other than an index apart, and isn't sure where a host doesn't give them", async () => {
+    const all = prints({ b: { "index.html": "1", "a.js": "1", "about.html": "2" }, a: { "index.html": "1", "a.js": "1", "about.html": "1" } });
+    expect(await liveVersion(["b", "a"], all, "1", live({ "a.js": "1", about: "2" }), 15)).toEqual({ settled: true, sha: "b" });
+    expect(await liveVersion(["b", "a"], all, "1", live({ "a.js": "1", about: "1" }), 15)).toEqual({ settled: true, sha: "a" });
+    expect(await liveVersion(["b", "a"], all, "1", live({ "a.js": "1" }), 15)).toEqual({ settled: true, sha: "a" });
   });
 
   it("asks for a commit to be built before it goes past it, as far as it may", async () => {
@@ -43,21 +60,17 @@ describe("which commit a site's files are", () => {
     expect(await liveVersion(["a"], prints({ a: { "index.html": "1", "site.css": "1" } }), "1", live({ "site.css": "9" }), 15)).toEqual({ settled: true, sha: null });
   });
 
-  it("reads only where commits differ once a commit's every file was checked", async () => {
-    const all = prints({ b: { "index.html": "1", "a.js": "2", "same.js": "1" }, a: { "index.html": "1", "a.js": "1", "same.js": "1" } });
-    const read = live({ "a.js": "2", "same.js": "1" });
-    expect(await liveVersion(["b", "a"], all, "1", read, 15, "b")).toEqual({ settled: true, sha: "b" });
-    expect(read.mock.calls).toEqual([["a.js"]]);
-  });
-
   it("goes by the files alone where the address says something else, or its Worker answers", async () => {
-    const one = new Map<string, SitePrint>([["a", { sha: "a", how: "", files: { "index.html": "1", "hot.json": "1", "x/y.json": "1", "gone.js": "1" }, worker: ["/hot.json", "/x/*"] }]]);
-    expect(await liveVersion(["a"], one, "1", async (path) => (path === "gone.js" ? undefined : "other"), 15)).toEqual({ settled: true, sha: "a" });
-    expect(workerPaths('{ "assets": { "run_worker_first": ["/hot.json", "/x/*", "!/y"] } }')).toEqual(["/hot.json", "/x/*"]);
+    const one = new Map<string, SitePrint>([["a", { sha: "a", how: "", files: { "index.html": "1", "hot.json": "1", "x/y.json": "1", "gone.js": "1", "x/z.js": "1" }, worker: ["/hot.json", "/x/*", "!/x/z.js"] }]]);
+    expect(await liveVersion(["a"], one, "1", async (path) => (path === "gone.js" ? undefined : path === "x/z.js" ? "1" : "other"), 15)).toEqual({ settled: true, sha: "a" });
+    expect(await liveVersion(["a"], one, "1", async (path) => (path === "gone.js" ? undefined : "other"), 15)).toEqual({ settled: true, sha: null });
+    // Nothing but the front page could be judged.
+    expect(await liveVersion(["a"], one, "1", async () => undefined, 15)).toEqual({ settled: true, sha: null });
+    expect(workerPaths('{ "assets": { "run_worker_first": ["/hot.json", "/x/*", "!/y"] } }')).toEqual(["/hot.json", "/x/*", "!/y"]);
     expect(workerPaths('run_worker_first = true')).toEqual([]);
   });
 
   it("reads only what a visitor gets under its own address", () => {
-    expect(["index.html", "play/x/index.html", "about.html", "_headers", ".well-known/a", "a b.js"].map(servedAt)).toEqual(["", "play/x/", null, null, null, "a%20b.js"]);
+    expect(["index.html", "play/x/index.html", "about.html", "_headers", ".well-known/a", "a b.js"].map(servedAt)).toEqual(["", "play/x/", "about", null, null, "a%20b.js"]);
   });
 });

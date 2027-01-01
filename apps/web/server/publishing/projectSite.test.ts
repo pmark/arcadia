@@ -1045,6 +1045,35 @@ describe("the newest merge, built by itself", () => {
     expect(made.waiting()).toEqual([]);
   });
 
+  it("keeps what it read of a live version's files while one of them won't answer", async () => {
+    let at = Date.now();
+    const fake = cloud();
+    const repo = project();
+    const { sites: made } = sites(repo, fake, { now: () => new Date(at) });
+    await made.save("rover", { ...SETTINGS, build: "mkdir -p dist && cp src/* dist/" });
+    made.watch(EVERY);
+    await made.look("rover");
+    await publishNow(made);
+    for (let i = 1; i < 30; i++) writeFileSync(join(repo, `src/f${i}.txt`), `${i}`);
+    commit(repo, "src/f0.txt", "0", "Add thirty files");
+    const front = readFileSync(join(repo, "src/index.html"));
+    const asked: string[] = [];
+    fake.network.get.mockImplementation(async (url) => {
+      asked.push(url.pathname);
+      const path = url.pathname.slice(1);
+      const down = path === "site.css";
+      return {
+        status: down ? 500 : 200, type: "text/html", location: null, close: () => {},
+        body: (async function* () { yield path === "" ? front : down ? Buffer.from("down") : readFileSync(join(repo, "src", path)); })()
+      };
+    });
+    at += 10 * 60_000;
+    for (let i = 0; i < 12; i++) await made.look("rover");
+    // Each of the thirty once; only the one that is down is asked for again.
+    expect(asked.filter((path) => /^\/f\d/.test(path))).toHaveLength(30);
+    expect(asked.filter((path) => path === "/site.css").length).toBeGreaterThan(1);
+  });
+
   it("doesn't take one old page from a cache for another publish", async () => {
     let at = Date.now();
     const fake = cloud();
