@@ -103,8 +103,8 @@ export function World({ recap, recapOn = false }: { recap?: React.ReactNode; /**
       if (document.hidden) return leave();
       const field = document.activeElement;
       const writing = (field instanceof HTMLTextAreaElement || (field instanceof HTMLInputElement && field.type === "text")) && field.value.trim() !== ""
-        // Its question takes the cursor while the words wait in the box.
-        || !!document.querySelector<HTMLTextAreaElement>(".say-bar textarea")?.value.trim();
+        // Its open question would be lost. Words only waiting in the box are kept as a draft, so they don't hold the page back.
+        || !!document.querySelector(".say-bar .ask-question");
       if (!shown.current || !wasAway() || writing) return;
       shown.current = null;
       setVisit(({ n }) => ({ n: n + 1, since: lastSeen() }));
