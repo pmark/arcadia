@@ -485,7 +485,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
       const failed = [...projects.values()].flatMap((p) => p.tasks).filter((t) => t.status === "failed").length;
       return wait({
         health: failed && !open.length ? ("failed" as const) : ("working" as const),
-        line: failed ? `${failed} ${failed === 1 ? "task" : "tasks"} failed.` : "Arcadia is running.",
+        line: failed && !open.length ? `${failed} ${failed === 1 ? "task" : "tasks"} failed.` : "Arcadia is running.",
         reasons: [`${open.length} open cards`, `${failed} failed tasks`],
         at: FIXTURE_NOW
       });

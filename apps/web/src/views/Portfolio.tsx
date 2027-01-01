@@ -17,7 +17,8 @@ import { CardPattern } from "../components/CardPattern.tsx";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { VelocityHomeRow } from "./Velocity.tsx";
 import { ReleasesHomeRow } from "./Releases.tsx";
-import { useNeedCount } from "./oneFacts.ts";
+import { needsSentence } from "./one.ts";
+import { useNeeds } from "./oneFacts.ts";
 import { portfolioSettingsHref } from "../design/settingsRows.ts";
 
 const ORDER: Status[] = ["attention", "failed", "blocked", "working", "waiting", "idle", "done", "unknown"];
@@ -28,7 +29,7 @@ const ORDER: Status[] = ["attention", "failed", "blocked", "working", "waiting",
  * need first.
  */
 export function Portfolio() {
-  const total = useNeedCount();
+  const needs = useNeeds();
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   // The host's shared work order, so the stopped plans list as the brief and the voice name them.
@@ -49,7 +50,7 @@ export function Portfolio() {
       <h1 className="sr-only">Projects</h1>
       <Stale read={portfolio} />
       <Stale read={cards} />
-      {cards.data ? <NeedsYou cards={asking} steps={steps} portfolio={p} focusId={focusId} total={total} /> : cards.state === "error" ? <Failed error={cards.error} /> : <Reading what="what needs you" card="standard" />}
+      {cards.data ? <NeedsYou cards={asking} steps={steps} portfolio={p} focusId={focusId} total={needs.count} putOff={needs.putOff} /> : cards.state === "error" ? <Failed error={cards.error} /> : <Reading what="what needs you" card="standard" />}
       <section className="stack" aria-label="Projects">
         <div className="portfolio-grid">
           {projects.map((proj) => (
@@ -88,7 +89,7 @@ const stepFacts = (step: YourStep, project: string): string =>
  * What needs the operator, folded to one row that goes to Focus, where cards
  * are answered. The card the voice is talking about opens here in full.
  */
-export function NeedsYou({ cards, steps = [], portfolio, focusId, total }: { cards: DecisionCard[]; steps?: YourStep[]; portfolio: PortfolioT; focusId: string | null; total?: number | null }) {
+export function NeedsYou({ cards, steps = [], portfolio, focusId, total, putOff = false }: { cards: DecisionCard[]; steps?: YourStep[]; portfolio: PortfolioT; focusId: string | null; total?: number | null; /** Something was put off on this device. */ putOff?: boolean }) {
   const waiting = cards.length + steps.length;
   // The one count, as the header, Everything and the home screen say it. Null is a zero nobody is sure of: never amber, never calm.
   const n = total === undefined ? waiting : (total ?? 0);
@@ -112,7 +113,7 @@ export function NeedsYou({ cards, steps = [], portfolio, focusId, total }: { car
       <section className="panel row needs-row" aria-label="Needs you">
         <StatusGlyph status={total === null ? "unknown" : "done"} size="md" />
         <p className="grow" style={{ margin: 0 }}>
-          {total === null ? "Arcadia can't tell yet whether anything needs you." : "Nothing needs you."}
+          {needsSentence({ count: total === null ? null : 0, putOff })}
         </p>
       </section>
     );

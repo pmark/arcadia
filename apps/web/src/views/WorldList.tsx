@@ -31,7 +31,7 @@ const NAMED = 3;
 /** A request with technical words is still named by them in a row, where "It needs you" would say nothing. Longer ones wait for "Exact words" on the screen it opens. */
 const SHORT_EXACT = 120;
 
-export function WorldList({ world, asked, next, projects, live, released, maybeMore, handled, stuck, onFix, onRovers, onOpen, onLater }: {
+export function WorldList({ world, asked, next, projects, live, released, maybeMore, handled, stuck, onFix, old, onOld, onRovers, onOpen, onLater }: {
   world: World;
   /** How many things need the operator now. */
   asked: number;
@@ -49,6 +49,9 @@ export function WorldList({ world, asked, next, projects, live, released, maybeM
   /** A change nobody is on, which the operator can send someone to; null when there is none. */
   stuck: Cover | null;
   onFix: (pr: FlowPr) => void;
+  /** Changes that sat too long, which the operator decides about. */
+  old: number;
+  onOld: () => void;
   /** Back to the scene; null where it can't be drawn. */
   onRovers: (() => void) | null;
 } & Moves) {
@@ -58,8 +61,11 @@ export function WorldList({ world, asked, next, projects, live, released, maybeM
   const moves = { onOpen, onLater };
   const groups = worldGroups(world.rovers);
   const names = new Map(world.rovers.map(({ slug, name }) => [slug, name]));
-  const ready = world.launch ? [world.pad, ...world.rovers.map(({ pad }) => pad)].reduce((n, pad) => n + pad.ready.filter(({ phase }) => !phase).length, 0) : 0;
-  const landed = [world.pad, ...world.rovers.map(({ pad }) => pad)].flatMap((pad) => pad.landed.map(({ title }) => title.replace(/[.\s]+$/, "")));
+  const pads = [world.pad, ...world.rovers.map(({ pad }) => pad)];
+  const ready = world.launch ? pads.flatMap((pad) => pad.ready.filter(({ phase }) => !phase)) : [];
+  // The old changes have their own row beside the finished ones, so they aren't asked about again below.
+  const loose = world.asks.filter(({ key }) => key !== MERGE);
+  const landed = pads.flatMap((pad) => pad.landed.map(({ title }) => title.replace(/[.\s]+$/, "")));
   // With a step on top and a count on each row, what needs the operator is already said.
   const counts = [
     !next && asked > 0 && `${asked} ${asked === 1 ? "thing needs" : "things need"} you.`,
@@ -70,9 +76,18 @@ export function WorldList({ world, asked, next, projects, live, released, maybeM
     <section className="world-list" aria-label="Every project, as a list">
       {next && world.unchecked && <p className="panel world-block">Arcadia couldn't check everything. It keeps trying, and there may be more than this.</p>}
       {next && <HomeStep next={next} projects={projects} live={live} />}
-      {world.launch && (
+      {(world.launch || old > 0) && (
         <div className="panel tap-rows">
-          <button type="button" className="tap-row" onClick={() => onOpen(MERGE)}><span className="grow">{ready > 1 ? `Review and merge ${ready} finished changes` : ready === 1 ? "Review and merge a finished change" : "See the changes on their way"}</span><Chevron open={false} /></button>
+          {world.launch && (
+            <button type="button" className="tap-row" onClick={() => onOpen(MERGE)}>
+              <span className="grow world-two">
+                <span>{ready.length > 1 ? `Review and merge ${ready.length} finished changes` : ready.length === 1 ? "Review and merge a finished change" : "See the changes on their way"}</span>
+                {ready.length > 0 && <span className="t-small world-note">{named(ready.map(({ title }) => title))}</span>}
+              </span>
+              <Chevron open={false} />
+            </button>
+          )}
+          {old > 0 && <button type="button" className="tap-row" aria-haspopup="dialog" onClick={onOld}><span className="grow">{old === 1 ? "Decide what to do with an old change" : `Decide what to do with ${old} old changes`}</span><Chevron open={false} /></button>}
         </div>
       )}
       {stuck?.fix && (
@@ -82,11 +97,10 @@ export function WorldList({ world, asked, next, projects, live, released, maybeM
           <button type="button" className="btn btn-large" disabled={!live} onClick={() => onFix(stuck.fix!)}>{stuck.fix.stage === "needs-fix" ? "Fix it" : "Try again"}</button>
         </section>
       )}
-      {(world.asks.length > 0 || world.pad.ready.length > 0) && (
+      {loose.length > 0 && (
         <section className="panel world-block" aria-labelledby="world-home">
           <h2 id="world-home" className="t-title">For no one project</h2>
-          <Requests asks={world.asks} onOpen={onOpen} />
-          <Changes titles={world.pad.ready.map(({ title }) => title)} />
+          <Requests asks={loose} onOpen={onOpen} />
         </section>
       )}
       {wide && table ? <Table groups={groups} names={names} {...moves} /> : <Projects groups={groups} names={names} {...moves} />}
@@ -101,18 +115,20 @@ export function WorldList({ world, asked, next, projects, live, released, maybeM
         {counts && <p>{counts}</p>}
         {maybeMore && !released && <p>Some releases couldn't be read.</p>}
         {handled && <p>{handled}</p>}
-        {landed.length > 0 && <p>{`Merged since you last looked: ${landed.slice(0, NAMED).join(", ")}${landed.length > NAMED ? `, and ${landed.length - NAMED} more` : ""}.`}</p>}
+        {landed.length > 0 && <p>{`Merged since you last looked: ${named(landed)}.`}</p>}
         <p>{world.weather.said}</p>
-        {(wide || onRovers) && (
-          <div className="row">
-            {wide && <button type="button" className="btn" onClick={() => setTable(!table)}>{table ? "Show as a list" : "Show as a table"}</button>}
-            {onRovers && <button type="button" className="btn" onClick={onRovers}>Back to the rovers</button>}
-          </div>
-        )}
+        <div className="row">
+          <a className="btn" href={href({ name: "everything" })}>See everything</a>
+          {wide && <button type="button" className="btn" onClick={() => setTable(!table)}>{table ? "Show as a list" : "Show as a table"}</button>}
+          {onRovers && <button type="button" className="btn" onClick={onRovers}>Back to the rovers</button>}
+        </div>
       </section>
     </section>
   );
 }
+
+/** The first few by name, and how many more. */
+const named = (titles: readonly string[]) => `${titles.slice(0, NAMED).join(", ")}${titles.length > NAMED ? `, and ${titles.length - NAMED} more` : ""}`;
 
 type Groups = ReturnType<typeof worldGroups>;
 

@@ -471,7 +471,9 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   );
   const at = grounded ? (grounded.at ?? HOME) : decision ? (decision.at ?? HOME) : null;
   const readyToLaunch = flow.prs.some(({ owner, stage }) => owner === "operator" && stage === "ready");
-  const oldChanges = flow.prs.some(({ owner, stage }) => owner === "operator" && stage === "stale");
+  const old = flow.prs.filter(({ owner, stage }) => owner === "operator" && stage === "stale").length;
+  const oldChanges = old > 0;
+  const openOld = () => { setReviewOld(true); open(MERGE); };
   const look = above ? null : launching ? visiting ?? (launched ? launched.look : counting) : visiting ?? (at === null ? stop?.look ?? null : at === HOME || drawn.some(({ slug }) => slug === at) ? at : null);
 
   const lookPart = launching || above || look === null || look === HOME ? null : visiting !== null ? here : decision ? ROVER : grounded ? null : stop?.part ?? null;
@@ -487,7 +489,7 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
       <h1 ref={words} className={(lost && !settling) || (flat && !priority.data?.next) || (world?.unchecked && !flat) || world?.rovers.length === 0 ? "t-heading world-words" : "sr-only"} tabIndex={-1}>
         <span role="status">{bare ? "No projects yet." : sentence}</span>
       </h1>
-      {flat && world && <WorldList world={world} asked={asked} next={priority.data?.next ?? null} projects={projects} live={!lost} released={shipped} maybeMore={!!releases?.unread.length} handled={handledLine(handled, new Date())} stuck={stuck?.fix ? stuck : null} onFix={(pr) => void sendFixes([pr])} onRovers={undrawn ? null : swap} onOpen={open} onLater={(key) => keepLater(new Set([...later, key]))} />}
+      {flat && world && <WorldList world={world} asked={asked} next={priority.data?.next ?? null} projects={projects} live={!lost} released={shipped} maybeMore={!!releases?.unread.length} handled={handledLine(handled, new Date())} stuck={stuck?.fix ? stuck : null} onFix={(pr) => void sendFixes([pr])} old={flow.on ? old : 0} onOld={openOld} onRovers={undrawn ? null : swap} onOpen={open} onLater={(key) => keepLater(new Set([...later, key]))} />}
       <div className="world-foot">
       {!flat && !lost && !bare && <button type="button" className="btn world-zoom" onClick={above ? () => setAbove(false) : zoomOut}>{above ? "Go back down" : "Zoom out"}</button>}
       {sound.can && !flat && !lost && !bare && (
@@ -531,11 +533,12 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
           {(card || told) && !flat && !lost ? <SpotCard key={spotKey} words={(card ?? told)!} note={note} label={card ? "What is happening here" : `Status report ${tour.at + 1} of ${stops.length}`} more={opened} onMore={(on) => setMore(on ? spotKey : null)} /> : stop && <Caption stop={stop} label={`Status report ${tour.at + 1} of ${stops.length}`} />}
           <div className="world-three">
             {!flat && !lost && asks.length > 0 && <button type="button" className="btn btn-large" onClick={isReady}>I'm ready</button>}
-            {lost && !settling ? <a className="btn" href={href({ name: "diary" })}>Operator diary</a> : other}
+            {lost && !settling ? <a className="btn" href={href({ name: "diary" })}>Operator diary</a> : !flat && other}
           </div>
         </div>
       )}
-      {!lost && !launching && oldChanges && <button type="button" className="btn" aria-haspopup="dialog" onClick={() => { setReviewOld(true); open(MERGE); }}>See old changes</button>}
+      {/* The list has a row for them, and every move behind "Something else" a place of its own. */}
+      {!lost && !launching && !flat && oldChanges && <button type="button" className="btn" aria-haspopup="dialog" onClick={openOld}>See old changes</button>}
       <PassingIdea project={alone || lost || launching || grounded || refused !== null || decision ? undefined
         : projects.find(({ slug }) => slug === catchUpProject(above ? null : visiting, projects))} />
       </div>

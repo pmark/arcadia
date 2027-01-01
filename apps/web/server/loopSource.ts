@@ -594,7 +594,7 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
             ? "Autopilot is off and the OFF switch is set."
             : gate.state === "disabled"
               ? "Autopilot is off."
-              : failed ? `${failed} ${failed === 1 ? "task" : "tasks"} failed.` : "Arcadia is running.";
+              : health === "failed" ? `${failed} ${failed === 1 ? "task" : "tasks"} failed.` : "Arcadia is running.";
         return { health, line, reasons: [gate.state === "on" ? "Autopilot on" : gate.reason, `${failed} failed tasks`], at: now().toISOString() };
       });
 
