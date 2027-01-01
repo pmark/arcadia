@@ -72,7 +72,22 @@ const REQUEST_MODIFIERS = /^(?:(?:please|just|also|(?:can|could|would) you|go ah
 const POINTS_BACK = /^(?:get rid of\s+|(?:\S+\s+){0,2})(?:it|its|this|that|these|those|them)\b|^(?:simpler|bigger|smaller|larger|less|more|one more)\b/i;
 /** Agreement or filler before the real request ("yes, delete it", "ok so publish that"). */
 const ACKNOWLEDGEMENTS = /^(?:(?:ok(?:ay)?|yes|yeah|yep|yup|sure|alright|all right|right|fine|great|good|cool|then|so|now|well)\b[\s,!.:;-]*)*/i;
+/** A pronoun that points back at something just said, anywhere in a clause. */
+const BACK_PRONOUN = /\b(?:it|its|this|that|these|those|them)\b/i;
 const CONSEQUENTIAL = /^(?:delete|erase|purge|wipe|drop|destroy|remove|publish|deploy|submit|merge|send|charge|pay|spend|buy|transfer|overwrite|revoke|reset|get rid of|make (?:it|this|that) public)\b/i;
+
+/** Strips agreement, filler and polite modifiers from the front, in any order ("ok so please publish that" → "publish that"). */
+const requestOf = (text: string) => {
+  let out = text.trim();
+  for (let prev = ""; prev !== out; ) {
+    prev = out;
+    out = out.replace(ACKNOWLEDGEMENTS, "").replace(REQUEST_MODIFIERS, "").trim();
+  }
+  return out;
+};
+const clausesOf = (text: string) => text.split(/[.;,!?]|\b(?:and|then)\s+/i).map(requestOf).filter(Boolean);
+/** A clause asks for something hard to undo and points back at what was just said ("yeah sure, delete it"). */
+const consequentialPointer = (text: string) => clausesOf(text).some((c) => CONSEQUENTIAL.test(c) && (BACK_PRONOUN.test(c) || /^get rid of\b/i.test(c)));
 
 const norm = (text: string) => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
 const wordsOf = (m: ConversationMessage) => m.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join(" ").replace(/\s+/g, " ").trim();
@@ -114,7 +129,8 @@ export function readThreadPlainly(text: string, ctx: RouteContext): RoutedMessag
   const said = norm(text);
   const titled = ctx.threads.filter((t) => t.key !== GENERAL_KEY && norm(t.title).trim().length >= 8 && said.includes(norm(t.title)));
   if (titled.length === 1) return sure(titled[0].about);
-  const pointsBack = POINTS_BACK.test(text.trim().replace(REQUEST_MODIFIERS, ""));
+  const consequential = consequentialPointer(text);
+  const pointsBack = POINTS_BACK.test(requestOf(text)) || consequential;
   if (titled.length > 1 && pointsBack) return clarify(titled.slice(0, ROUTE_CHOICES), "Which thread do you mean?");
 
   // Background worker notices and card events never take over the exchange.
@@ -124,7 +140,7 @@ export function readThreadPlainly(text: string, ctx: RouteContext): RoutedMessag
     const tasks = last?.parts.flatMap((p) => p.kind === "started" ? p.tasks : []) ?? [];
     const choices = ctx.tasks.filter((t) => tasks.includes(t.id)).map((t) => ({ key: threadKey({ kind: "task", id: t.id }), title: t.title }));
     if (choices.length > 1) return clarify(choices.slice(0, ROUTE_CHOICES), "Which thread do you mean?");
-    if (text.split(/[.;,!?]|\b(?:and|then)\s+/i).some((clause) => CONSEQUENTIAL.test(clause.trim().replace(ACKNOWLEDGEMENTS, "").replace(REQUEST_MODIFIERS, "")))) {
+    if (consequential || clausesOf(text).some((c) => CONSEQUENTIAL.test(c))) {
       const choices = choicesFor([about ? threadKey(about) : null], routeCandidates(ctx));
       return clarify(choices, "Which thread should this affect?", about ?? undefined);
     }

@@ -276,6 +276,11 @@ describe("8. follow-ups use the latest exchange", () => {
     ["ok, delete it", false, "Which thread should this affect?"],
     ["ok, publish that", false, "Which thread should this affect?"],
     ["sure, do that, then merge it", false, "Which thread should this affect?"],
+    ["ok so publish that", false, "Which thread should this affect?"],
+    ["yeah sure, delete it", false, "Which thread should this affect?"],
+    ["ok so please go ahead and deploy that", false, "Which thread should this affect?"],
+    ["alright then, yes, remove those", false, "Which thread should this affect?"],
+    ["looks good to me now, so delete it", false, "Which thread should this affect?"],
     ["make that simpler", true, "Which thread do you mean?"]
   ])("asks once and runs no coordinator tools for %s when clarification is needed", async (text, fanOut, question) => {
     let append: (m: ConversationMessage) => void = () => {};
