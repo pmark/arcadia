@@ -176,8 +176,7 @@ export function coordinatorFromEnv(opts: { source: OperatorSource; log: Conversa
 /**
  * Files room messages sent with no thread named (threadRoute.ts): plain
  * reading always; with the Agent SDK coordinator, a classifier on
- * ARCADIA_ROUTE_MODEL (default haiku). ARCADIA_ROUTE_MODE=auto lets the
- * classifier file on its own word; otherwise (ask) it always asks.
+ * ARCADIA_ROUTE_MODEL (default haiku). The replay gate also applies here.
  */
 export function threadRouterFromEnv(opts: { source: OperatorSource; env: NodeJS.ProcessEnv; echo: boolean }): ThreadRouter | undefined {
   if (!opts.source.threads) return undefined;
@@ -206,8 +205,8 @@ export function askRouterFromEnv(opts: { source: OperatorSource; pictures?: Pict
   const env = opts.env ?? process.env;
   const mode = (env.ARCADIA_COORDINATOR_CHAT ?? "").trim().toLowerCase();
   if (!mode || mode === "0" || mode === "off" || mode === "false") return undefined;
-  const classify = mode === "echo" ? undefined : createAgentSdkClassifier({ model: env.ARCADIA_ROUTE_MODEL || "haiku" });
-  return createAskRouter({ source: opts.source, held: (id) => opts.pictures?.held(id) ?? null, classify });
+  const classify = mode === "echo" ? undefined : createAgentSdkClassifier({ model: routeModel(env) });
+  return createAskRouter({ source: opts.source, held: (id) => opts.pictures?.held(id) ?? null, classify, mode: routeModeFromEnv(env) });
 }
 
 /**

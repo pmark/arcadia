@@ -1,55 +1,65 @@
-# Room routing: the replay score
+# Room routing replay
 
-Every message sent from the room without naming a thread is filed by
-`apps/web/server/threadRoute.ts`: an explicit about first, then plain reading
-(no model), then a classifier on `ARCADIA_ROUTE_MODEL` (default haiku). The
-classifier may file on its own word only once a replay of the room's last
-300 messages scores **at least 85% right and under 5% wrong-but-sure**. Until
-then the room ships **ask mode** (`DEFAULT_ROUTE_MODE = "ask"`): a classifier
-guess is filed with one question under it, and plain reading still files on
-its own. `ARCADIA_ROUTE_MODE=auto` turns the classifier's word on.
+## Host result · 2027-01-01
 
-## How to replay
+Plain reading ran against 62 eligible operator messages. Two had a manual
+thread correction that could serve as an answer key.
+
+| Scope | Scored | Right | Wrong but sure | Asked | SDK cost per message |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Projects | 62 | 17 (27.4%) | 4 (6.5%) | 41 (66.1%) | $0 |
+| Threads | 2 | 0 (0%) | 0 (0%) | 2 (100%) | $0 |
+
+**Keep asking.** Neither scope met the bar. The four sure Project misses
+came from plain reading. The smallest change was to ask when a Project name
+matches, as well as when the classifier guesses. An explicit Focus Board
+step code can still resolve the Project. The replay tried that change once
+on the same messages. Project routing filed 2 of 62 right (3.2%), marked zero
+wrong routes sure and asked on 60 (96.8%). Thread routing still asked twice.
+The model-backed result and cost are pending a host replay with a cleared
+spend check. A larger sample of operator-confirmed placements is needed to
+judge thread accuracy.
+
+The earlier 2026-12-13 replay counted tentative General placements as right.
+It reported 15 of 15 right without a model, including 14 placements that asked.
+That denominator and definition differ from this replay.
+
+## Run on the host
+
+From the repository root, confirm the existing Claude route with
+`arcadia spend check --provider claude`. Use the live Loop directory and the
+installed app's `ARCADIA_ROUTE_MODEL` value (default `haiku`).
 
 ```sh
-cd apps/web
-node --import tsx server/routeReplay.ts <loop state dir> --model haiku --json replay.json
+node --import tsx apps/web/server/routeReplay.ts <loop-state-dir> --model haiku
 ```
 
-The script copies the loop's records to a temporary folder and never touches
-the live files. It routes each operator message as it would have been routed
-when it was sent, using only the messages, thread marks and moves from before
-it, through the router itself. It scores each one against the thread the
-message lives in now. "Right" means it was filed there, or in a new topic when
-it lives in a topic of its own. "Wrong-but-sure" means it was filed sure
-somewhere else. Classifier calls that came back empty are counted as
-`modelFailures` and are not scored as guesses.
+Omit `--model` to check plain reading. `--last` accepts 1–300 eligible
+messages. `--json <new-file>` writes the same aggregate JSON as stdout to a
+new file outside the Loop state directory.
+Publish only the aggregate report and invented examples. The script keeps
+the source records unchanged, removes its temporary snapshot on exit, and
+uses no-tools model turns with session persistence disabled.
 
-## Recorded score (2026-12-13)
+## How the numbers are scored
 
-Loop: the `martianrover` workspace's loop, all five Projects.
-
-| Run | Window | Scored | Right | Wrong-but-sure | Bar met |
-|---|---|---|---|---|---|
-| Plain reading only (the echo host) | last 300 messages | 15 | 15 (100%) | 0 (0%) | yes, but see below |
-| With the haiku classifier | last 300 messages | not run | | | no |
-
-What this score means:
-
-- Only 15 of the last 300 room messages were sent by the operator with no
-  thread named. The rest are Rowan's replies, notes and reports, or messages
-  asked about an item.
-- Before this change, nothing filed those 15 messages, so 14 of them still
-  live in General. Plain reading left those 14 in General with a question
-  (`by: none`). It filed the other one, an answer to Rowan's question, in that
-  question's thread (`by: reply`). The 100% shows that plain reading is never
-  wrong-but-sure on this history. It does not show that the classifier is
-  right, because the history's answer key is mostly "General".
-- The classifier replay could not run where this change was built: the
-  worker's sandbox refused network access to api.anthropic.com.
-
-**So the room ships ask mode.** Revival trigger: run the replay with
-`--model haiku` on the host, once the room has filed enough messages by hand
-to make a real answer key (a few dozen moves into threads other than General).
-If the replay meets the bar, set `ARCADIA_ROUTE_MODE=auto` and record the new
-score here.
+- Projects are scored against the Project the operator's message lives in.
+  That is the historical room selection and can differ from intent. Threads
+  are scored within their recorded Project against the operator's final
+  manual Move. Rows without a manual Move do not enter the thread denominator.
+- The sample uses text from the last 300 eligible operator messages by
+  default. Messages addressed to a specific item and picture-only messages
+  are excluded. Earlier conversation turns and thread marks are cut off at
+  each message time. The current portfolio and Focus Board, and surviving
+  task and card records, cannot reconstruct every historical host state.
+- Each measured route is right, wrong but sure, or asked. For example, if a
+  message belongs in Orchard and the router asks whether it belongs in
+  Orchard or Meadow, it counts as asked. A sure choice of Meadow counts as
+  wrong but sure. Costs sum the SDK's reported USD per axis and divide by
+  that axis's scored messages, including those resolved without a model call.
+  A missing cost report yields `null`.
+- Both scopes must reach **at least 85% right and under 5% wrong but sure**
+  with successful model coverage. Until a passing real replay is recorded,
+  the host default is `ask` for both routers. `ARCADIA_ROUTE_MODE=ask` can
+  force ask mode after promotion. `ARCADIA_ROUTE_MODE=auto` does not override
+  the recorded default.

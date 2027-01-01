@@ -11,6 +11,7 @@
 import type { About, BoardStep, OperatorSource } from "../src/contract/operator.ts";
 import { namedProjects, STEP_CODE, type AskChoice, type AskRoute } from "../src/contract/ask.ts";
 import type { Picture } from "./pictures.ts";
+import type { RouteMode } from "./threadRoute.ts";
 
 export interface AskRouter {
   route(input: { text: string; pictures: string[] }): Promise<AskRoute>;
@@ -33,7 +34,7 @@ export interface RouteGuess {
 
 export type RouteClassifier = (input: { text: string; pictures: Picture[]; candidates: RouteCandidates }) => Promise<RouteGuess | null>;
 
-export function createAskRouter(opts: { source: OperatorSource; held: (id: string) => Picture | null; classify?: RouteClassifier }): AskRouter {
+export function createAskRouter(opts: { source: OperatorSource; held: (id: string) => Picture | null; classify?: RouteClassifier; mode?: RouteMode }): AskRouter {
   return {
     async route({ text, pictures }) {
       const portfolio = await opts.source.portfolio();
@@ -42,7 +43,11 @@ export function createAskRouter(opts: { source: OperatorSource; held: (id: strin
       const slugs = new Set(projects.map((p) => p.slug));
       const steps = (board?.steps ?? []).filter((s) => slugs.has(s.project));
       const plain = readPlainly(text, projects, steps);
-      if (plain) return plain;
+      if (plain) {
+        // A Project mentioned in passing can be unrelated to where the work belongs.
+        if (opts.mode === "ask" && plain.kind === "sure" && !plain.about) return question(projects, steps, [plain.slug]);
+        return plain;
+      }
 
       const candidates: RouteCandidates = {
         projects,
@@ -55,7 +60,7 @@ export function createAskRouter(opts: { source: OperatorSource; held: (id: strin
       }
       const step = guess?.code ? steps.find((s) => s.code.toUpperCase() === guess.code!.toUpperCase()) : undefined;
       const slug = step?.project ?? (guess?.slug && slugs.has(guess.slug) ? guess.slug : null);
-      if (guess?.sure && slug) {
+      if (guess?.sure && slug && opts.mode !== "ask") {
         const title = projects.find((p) => p.slug === slug)?.title ?? slug;
         return { kind: "sure", slug, ...(step ? { about: stepAbout(step) } : {}), why: step ? `It looks like ${step.code}, “${step.title}”.` : `It looks like ${title}.` };
       }

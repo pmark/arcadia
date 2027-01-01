@@ -129,15 +129,17 @@ describe("1. order: explicit about, then plain reading, then the classifier over
     expect(routeModel({})).toBe("haiku");
     expect(routeModel({ ARCADIA_ROUTE_MODEL: "sonnet" })).toBe("sonnet");
     const asked: Record<string, unknown>[] = [];
+    const costs: number[] = [];
     const query = ((args: { prompt: string; options: Record<string, unknown> }) => {
       asked.push(args.options);
       return (async function* () {
-        yield { type: "result", subtype: "success", is_error: false, result: '{"key": "topic:general", "sure": true}' };
+        yield { type: "result", subtype: "success", is_error: false, total_cost_usd: 0.001, result: '{"key": "topic:general", "sure": true}' };
       })();
     }) as never;
-    const guess = await createAgentSdkThreadClassifier({ model: routeModel({}), query })({ text: "hi", candidates: [{ key: "topic:general", title: "General", preview: "" }], corrections: [] });
+    const guess = await createAgentSdkThreadClassifier({ model: routeModel({}), query, onCost: (usd) => costs.push(usd) })({ text: "hi", candidates: [{ key: "topic:general", title: "General", preview: "" }], corrections: [] });
     expect(guess).toEqual({ key: "topic:general", sure: true });
-    expect(asked[0]).toMatchObject({ model: "haiku", tools: [], maxTurns: 1 });
+    expect(asked[0]).toMatchObject({ model: "haiku", tools: [], maxTurns: 1, persistSession: false });
+    expect(costs).toEqual([0.001]);
     expect(threadRouterFromEnv({ source: createFixtureSource(), env: {}, echo: true })).toBeDefined();
   });
 });
@@ -214,10 +216,10 @@ describe("6. repeated corrections may only propose a Learned note", () => {
 });
 
 describe("7. the replay sets the mode", () => {
-  it("ships ask mode unless ARCADIA_ROUTE_MODE=auto (the recorded replay did not reach 85% right and under 5% wrong-but-sure)", () => {
+  it("ships ask mode until the recorded replay passes, even with an auto override", () => {
     expect(DEFAULT_ROUTE_MODE).toBe("ask");
     expect(routeModeFromEnv({})).toBe("ask");
-    expect(routeModeFromEnv({ ARCADIA_ROUTE_MODE: "auto" })).toBe("auto");
+    expect(routeModeFromEnv({ ARCADIA_ROUTE_MODE: "auto" })).toBe("ask");
   });
 
   it("parses the classifier's answer and keeps the prompt to the candidates", () => {
