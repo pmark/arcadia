@@ -434,6 +434,12 @@ export function registerLoopCommands(program: Command): void {
       print(options, task, () => [`Your step "${task.title}" is ${task.status === "done" ? "done" : "not done"}.`]);
     })());
 
+  common(loop.command("request <slug> <taskId>").description("Print the operator's whole request for a task, before its brief's clip; a worker reads only its own project's"))
+    .action((slug: string, taskId: string, options: Opts) => run(() => {
+      const text = api(options).originalRequest(slug, taskId, process.env);
+      print(options, { project: slug, task: taskId, request: text }, () => [text]);
+    })());
+
   common(loop.command("size <slug> <taskId> <size>").description("Set a task's T-shirt size (XS 1, S 2, M 3, L 5, XL 8 points), or none to clear it"))
     .action((slug: string, taskId: string, size: string, options: Opts) => run(() => {
       const task = api(options).setTaskSize(slug, taskId, size);

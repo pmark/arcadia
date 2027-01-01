@@ -26,7 +26,8 @@ also take one. The launcher (`src/loop/workers.ts`) adds the stamp to the run's 
 | `permissions` | auto mode, scheduled or not, the number of operator-allowed tools, the number of plugin connections, plus a fingerprint over all of them |
 | `persona`, `launchedBy` | who the worker is and who started it (loop, operator or help) |
 | `request` | a 16-hex digest of the operator's request words, so that workers on one request group together. It is never the words themselves |
-| `briefVariant` | `current` for now; a lean brief will record `lean` |
+| `briefVariant` | `current` or `lean` (the task-scoped brief below) |
+| `briefFallback` | why a worker got the current brief when selection ran: `off`, `ambiguous-scope`, `missing-source`, `unsupported-harness` or `missing-reference`; absent on a resume |
 
 Once the run has ended, the agent's own record gives the rest:
 
@@ -128,8 +129,59 @@ brief stays available as the fallback.
    on purpose. It runs only as an approved Plan task that names its bound: at most 3 pairs per
    case (at most 18 worker runs in all), inside the Project's existing `maxStartsPerDay` and
    `maxAttempts`, and under the spend guard (`arcadia spend check` before any claim of spend).
-   Missing approval is reported before anything runs. Today no live sample can run: no lean
-   brief exists yet, and no approved task authorizes extra worker runs for sampling. Saved
-   evidence and fixtures are the only inputs so far.
+   Missing approval is reported before anything runs. The lean brief exists behind its switch
+   (below), but no approved task yet authorizes extra worker runs for sampling. Saved evidence
+   and fixtures are the only inputs so far.
 5. **Publish** the script's output with the revision of the code that produced it, in
    `docs/reports/`, next to the JSON.
+
+## Task-scoped brief
+
+Code: `src/loop/briefScope.ts`, used by `briefFor` (`src/loop/tick.ts`) and the launcher
+(`src/loop/workers.ts`). Fixtures: `tests/loop-brief-scope.test.ts`.
+
+**Off by default.** `ARCADIA_LEAN_BRIEF=1` on the host turns it on; unset (or any other value)
+is the rollback, and every worker then gets the current brief. Turning it on by default waits on
+Quinn's paired benchmark against the rubric above.
+
+**What it changes.** Selection runs after dispatch has chosen the task, its persona and its
+agent, and changes none of them. It is deterministic (words in, words out, no model call). The
+lean brief keeps every part of the current one (the loop-worker rules, the permission boundary,
+the task, the plan's done-when, every acceptance criterion, standing instructions, links,
+history, plugins and their chosen skill, how to finish) and narrows three optional parts:
+
+- **Skills:** the skills the task's own words name (title, criteria, the operator's request),
+  then up to six whose name and description share at least two words with the task and its
+  plan. The rest are counted, with a pointer to `.agents/skills/`.
+- **Memory:** the index's title and opening lines, the `notes-to-self.md` line, and each note
+  line sharing at least two words with the task. Lines whose link doesn't exist are left out.
+  The whole index is read (not the current brief's 6 KB clip), and the rest are counted.
+- **The operator's request:** a request up to 1,200 characters is quoted whole. A longer one is
+  quoted by verbatim paragraphs: every paragraph with a restriction or dependency (never,
+  don't, must, only, keep, without, after, before, depends…) wherever it sits, including past
+  the 4,000th character, then those matching the task's or its dependencies' words, in their
+  order. The brief names the command for the whole request.
+
+It also adds the tasks this one waits on (title, state, links) and the other tasks from the
+same request, so parallel workers know whose work is whose.
+
+**The original request.** A conversation or plugin start still clips `ask` at 4,000
+characters for the current brief, and also keeps the whole request in
+`<state>/requests/<project>/<task>.txt` (mode 600) with its length and sha256 on the task
+(`askOriginal`). `arcadia loop request <slug> <taskId>` prints it. Inside a worker
+(`ARCADIA_LOOP_WORKER`), the run's `meta.json` must name the same project, or it is refused;
+an unreadable run and a copy whose digest doesn't match are refused too. It is on the worker's
+read-only allow list.
+
+**Fallback to the current brief**, recorded as `briefFallback`:
+
+| reason | when |
+|---|---|
+| `off` | the switch isn't on |
+| `ambiguous-scope` | no acceptance criteria, or the title and criteria give fewer than three scope words |
+| `missing-source` | a clipped request with no stored original, a stored original that is missing or doesn't match, or a dependency not in the project |
+| `unsupported-harness` | the worker runs on a harness other than Claude Code or Codex, or a custom command (checked by the launcher) |
+| `missing-reference` | a skill or note the lean brief points at doesn't exist in the worker's folder at the revision it starts on (checked by the launcher after the worktree is made) |
+
+A native resume (the operator's Resume, or a restart after a stall that continues the
+session) gets only its message, as before, and never a scoped brief.
