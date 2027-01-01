@@ -3,19 +3,19 @@
 ## Host result · 2027-01-01
 
 Plain reading ran against 62 eligible operator messages. Two had a manual
-thread correction that could serve as an answer key.
+thread correction. The other thread labels came from their recorded placement.
 
 | Scope | Scored | Right | Wrong but sure | Asked | SDK cost per message |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Projects | 62 | 17 (27.4%) | 4 (6.5%) | 41 (66.1%) | $0 |
-| Threads | 2 | 0 (0%) | 0 (0%) | 2 (100%) | $0 |
+| Threads | 62 | 10 (16.1%) | 3 (4.8%) | 49 (79.0%) | $0 |
 
 **Keep asking.** Neither scope met the bar. The four sure Project misses
 came from plain reading. The smallest change was to ask when a Project name
 matches, as well as when the classifier guesses. An explicit Focus Board
 step code can still resolve the Project. The replay tried that change once
 on the same messages. Project routing filed 2 of 62 right (3.2%), marked zero
-wrong routes sure and asked on 60 (96.8%). Thread routing still asked twice.
+wrong routes sure and asked on 60 (96.8%). The thread totals stayed the same.
 The model-backed result and cost are pending a host replay with a cleared
 spend check. A larger sample of operator-confirmed placements is needed to
 judge thread accuracy.
@@ -44,9 +44,10 @@ uses no-tools model turns with session persistence disabled.
 ## How the numbers are scored
 
 - Projects are scored against the Project the operator's message lives in.
-  That is the historical room selection and can differ from intent. Threads
-  are scored within their recorded Project against the operator's final
-  manual Move. Rows without a manual Move do not enter the thread denominator.
+  Threads are scored within that Project against their recorded thread,
+  including the operator's final Move where present. Both placements are
+  proxies for intent. `manuallyMoved` shows how many thread labels reflect
+  a manual correction. Every eligible message contributes to both scores.
 - The sample uses text from the last 300 eligible operator messages by
   default. Messages addressed to a specific item and picture-only messages
   are excluded. Earlier conversation turns and thread marks are cut off at
@@ -57,7 +58,8 @@ uses no-tools model turns with session persistence disabled.
   Orchard or Meadow, it counts as asked. A sure choice of Meadow counts as
   wrong but sure. Costs sum the SDK's reported USD per axis and divide by
   that axis's scored messages, including those resolved without a model call.
-  A missing cost report yields `null`.
+  A missing cost report yields `null` for the average. The report still
+  includes the known subtotal and the number of calls that reported it.
 - Both scopes must reach **at least 85% right and under 5% wrong but sure**
   with successful model coverage. Until a passing real replay is recorded,
   the host default is `ask` for both routers. `ARCADIA_ROUTE_MODE=ask` can

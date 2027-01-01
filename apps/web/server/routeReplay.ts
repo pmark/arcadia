@@ -46,7 +46,7 @@ function measure<Input, Guess>(factory?: Classifier<(input: Input) => Promise<Gu
       const pct = (n: number) => scored ? Math.round(1_000 * n / scored) / 10 : null;
       const scores = (counts: typeof auto) => ({ ...counts, rightPct: pct(counts.right), wrongButSurePct: pct(counts.wrongButSure), askedPct: pct(counts.asked) });
       return {
-        scored, ...scores(auto), modelCalls, modelFailures,
+        scored, ...scores(auto), modelCalls, modelFailures, costReports, reportedCostUsd: costUsd,
         costPerMessageUsd: scored && costReports === modelCalls ? costUsd / scored : null,
         passes: scored > 0 && modelCalls > 0 && modelFailures === 0 && auto.right * 100 >= 85 * scored && auto.wrongButSure * 100 < 5 * scored,
         askModeTrial: scores(ask)
@@ -67,7 +67,7 @@ export async function replayRoutes(opts: {
 }) {
   const { source, events } = opts;
   const portfolio = await source.portfolio();
-  const steps = (await source.board())?.steps ?? [];
+  const steps = (await source.board().catch(() => null))?.steps ?? [];
   const project = measure(opts.projectClassifier);
   const thread = measure(opts.threadClassifier);
   const messages = await Promise.all(portfolio.projects.map(async ({ slug }) => ({ slug, messages: await source.conversation(slug) })));
@@ -80,6 +80,7 @@ export async function replayRoutes(opts: {
     .sort((a, b) => a.m.at.localeCompare(b.m.at)).slice(-opts.last);
   const finalMarks = new Map(portfolio.projects.map(({ slug }) => [slug, foldMarks(events, slug)]));
   const threadData = new Map<string, { tasks: Awaited<ReturnType<ReplaySource["project"]>>["tasks"]; cards: Awaited<ReturnType<ReplaySource["cards"]>> }>();
+  let manuallyMoved = 0;
   for (const { slug, m, messages, text } of window) {
     // Reuse each model answer to try the fallback once on the same messages at the same cost.
     let projectAnswer: ReturnType<RouteClassifier> | undefined;
@@ -94,10 +95,11 @@ export async function replayRoutes(opts: {
     const projectFiling = (r: typeof predictedProject) => r.kind === "ask" ? "asked" : filing(true, r.slug === slug);
     project.record(projectFiling(predictedProject), projectFiling(askedProject));
 
-    // A manual Move provides a thread answer key. Stored defaults and guesses do not.
+    // Include unchanged placements and expose how many labels have a manual correction.
     const final = finalMarks.get(slug);
-    const truth = final?.moves.get(m.id);
-    if (!truth) continue;
+    const moved = final?.moves.get(m.id);
+    const truth = moved ?? m.thread?.key ?? (m.about ? threadKey(m.about) : GENERAL_KEY);
+    if (moved) manuallyMoved++;
     if (!threadData.has(slug)) threadData.set(slug, { tasks: (await source.project(slug)).tasks, cards: await source.cards({ project: slug }) });
     const data = threadData.get(slug)!;
     const priorEvents = events.filter((event) => event.project === slug && event.at < m.at);
@@ -133,7 +135,7 @@ export async function replayRoutes(opts: {
   const passes = !!opts.model && projects.passes && threads.passes;
   return {
     date: new Date().toISOString().slice(0, 10), model: opts.model ?? null, window: window.length,
-    projects, threads, passes,
+    projects, threads: { ...threads, manuallyMoved }, passes,
     ...(passes ? {} : { fixTrial: { change: "Confirm Project name matches and classifier guesses", projects: projectTrial, threads: threadTrial } })
   };
 }
@@ -144,6 +146,8 @@ function startedFromRoom(m: ConversationMessage, before: ConversationMessage[]):
   return about?.kind === "task" && !before.some((x) => x.about?.kind === "task" && x.about.id === about.id);
 }
 
+const USAGE = "Usage: routeReplay.ts <loop state dir> [--model haiku] [--last 300] [--json out.json]";
+
 async function main(args: string[]) {
   const [live, ...flags] = args;
   const flag = (name: string) => flags.includes(name) ? flags[flags.indexOf(name) + 1] : undefined;
@@ -153,11 +157,17 @@ async function main(args: string[]) {
   if (!live || !existsSync(join(live, "projects")) || !Number.isInteger(last) || last < 1 || last > 300 ||
       flags.length % 2 || flags.some((arg, i) => i % 2 ? arg.startsWith("--") : !["--last", "--model", "--json"].includes(arg)) ||
       (model && !/^[a-zA-Z0-9._-]+$/.test(model))) {
-    throw new Error("Usage: routeReplay.ts <loop state dir> [--model haiku] [--last 300] [--json out.json]");
+    console.error(USAGE);
+    process.exitCode = 1;
+    return;
   }
   if (out) {
     const fromState = relative(realpathSync(live), realpathSync(dirname(out)));
-    if (fromState !== ".." && !fromState.startsWith(`..${sep}`)) throw new Error("The report must be outside the Loop state directory.");
+    if ((fromState !== ".." && !fromState.startsWith(`..${sep}`)) || existsSync(out)) {
+      console.error("Choose a new report file outside the Loop state directory.");
+      process.exitCode = 1;
+      return;
+    }
   }
   const dir = mkdtempSync(join(tmpdir(), "route-replay-"));
   try {

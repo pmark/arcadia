@@ -35,7 +35,7 @@ function fixture(count: number) {
 describe("route replay", () => {
   it("uses the live routers, excludes future corrections and reports aggregate-only totals and costs", async () => {
     const data = fixture(4);
-    data.events.pop(); // The last message has no operator-confirmed thread label.
+    data.events.pop(); // Score the unchanged placement too, with its weaker label visible.
     const result = await replayRoutes({
       ...data, model: "haiku",
       projectClassifier: (cost) => vi.fn(async ({ text }) => {
@@ -46,13 +46,13 @@ describe("route replay", () => {
         expect(candidates.map((c) => c.key)).toContain(topic);
         expect(corrections).toEqual([]);
         cost(0.001);
-        return { key: text.endsWith("1") ? "topic:general" : topic, sure: !text.endsWith("2") };
+        return { key: /[13]$/.test(text) ? "topic:general" : topic, sure: !text.endsWith("2") };
       })
     });
     expect(result.projects).toMatchObject({ scored: 4, rightPct: 50, wrongButSurePct: 25, askedPct: 25, costPerMessageUsd: 0.002, modelCalls: 4 });
-    expect(result.threads).toMatchObject({ scored: 3, right: 1, wrongButSure: 1, asked: 1, costPerMessageUsd: 0.001, modelCalls: 3 });
+    expect(result.threads).toMatchObject({ scored: 4, right: 2, wrongButSure: 1, asked: 1, costPerMessageUsd: 0.001, modelCalls: 4, manuallyMoved: 3 });
     expect(result.passes).toBe(false);
-    expect(result.fixTrial).toMatchObject({ projects: { asked: 4, wrongButSure: 0 }, threads: { asked: 3, wrongButSure: 0 } });
+    expect(result.fixTrial).toMatchObject({ projects: { asked: 4, wrongButSure: 0 }, threads: { asked: 4, wrongButSure: 0 } });
     for (const secret of [word, data.messages[0].id, "orchard", topic, "Garden notices"]) {
       expect(JSON.stringify(result)).not.toContain(secret);
     }
@@ -80,10 +80,10 @@ describe("route replay", () => {
     expect(threadCalls).toBe(total);
   });
 
-  it("keeps asking when the model fails or there are no thread labels", async () => {
+  it("keeps asking when the model fails or did not run", async () => {
     const result = await replayRoutes({ ...fixture(1), events: [], model: "haiku", projectClassifier: () => async () => null });
     expect(result.projects).toMatchObject({ modelCalls: 1, modelFailures: 1, asked: 1, costPerMessageUsd: null });
-    expect(result.threads).toMatchObject({ scored: 0, rightPct: null, costPerMessageUsd: null });
+    expect(result.threads).toMatchObject({ scored: 1, manuallyMoved: 0, rightPct: 0, askedPct: 100, costPerMessageUsd: 0 });
     expect(result.passes).toBe(false);
   });
 
