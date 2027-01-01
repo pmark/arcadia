@@ -274,7 +274,7 @@ export function Part({ part, project, cards, people, anchor }: { part: MessagePa
     case "outputs":
       return <OutputsPart items={part.items} project={project.slug} people={people} />;
     case "started":
-      return <StartedThreads slug={project.slug} taskIds={part.tasks} tasks={project.tasks} />;
+      return <StartedThreads slug={project.slug} part={part} tasks={project.tasks} people={people} />;
     default:
       return null;
   }

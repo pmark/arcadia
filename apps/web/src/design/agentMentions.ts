@@ -49,6 +49,7 @@ const specialties: Record<PersonaId, { label: string; cues: readonly string[]; t
   }
 };
 const personas = Object.keys(specialties) as PersonaId[];
+export const agentSpecialty = (id: PersonaId): string => specialties[id].label;
 const filler = new Set(["a", "an", "the", "this", "my", "some", "to", "for", "at", "can", "you", "please", "who", "should", "someone", "agent"]);
 const wordsOf = (words: string) => words.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 const taskWords = (words: string) => wordsOf(words).filter((word) => !filler.has(word));
