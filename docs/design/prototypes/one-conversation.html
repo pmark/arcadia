@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>One conversation: sketch</title>
+<title>One conversation · Design prototype</title>
 <!-- Throwaway UX sketch of docs/design/one-conversation/README.md. Invented data only; it calls nothing in Arcadia and is
      not production code. It loads the app's own styles, so open it from a checkout (or serve the repository root).
      ?state=talk | idea | unclear | move | moved | none | find | stuck, and &scheme=dark. -->
@@ -17,46 +17,57 @@ body { margin: 0; background: var(--color-surface-canvas); }
 .behind { display: none; }
 .talk { display: flex; flex-direction: column; height: 100dvh; min-width: 0; background: var(--color-surface-canvas); }
 .talk-head { display: flex; align-items: center; gap: var(--space-gap-tight); padding: var(--space-gap-tight) var(--space-gap-related); border-bottom: 1px solid var(--color-line-subtle); }
-.talk-head h1 { margin: 0; flex: 1; min-width: 0; padding-inline-start: var(--space-gap-related); font: var(--type-heading-weight) var(--type-heading-size)/var(--type-heading-line-height) var(--type-heading-family); }
+.talk-head h1 { margin: 0; flex: 1; min-width: 0; overflow-wrap: anywhere; font: var(--type-title-weight) var(--type-title-size)/var(--type-title-line-height) var(--type-title-family); }
+.talk-head .btn { flex: none; }
 .talk-body { flex: 1; overflow: auto; padding: var(--space-gap-group) var(--space-inset-control); }
-.talk .msgs { margin: 0; padding: 0; list-style: none; }
-.talk .msg .stack { min-width: 0; }
-.talk .msg[data-from="operator"] { max-width: 88%; }
+.talk .msgs { margin: 0; padding: 0; list-style: none; gap: var(--space-gap-related); }
+.talk .msg .stack { min-width: 0; gap: 0; }
+.talk .msg[data-from="operator"] { max-width: min(94%, var(--space-measure)); }
 .talk .msg[data-from="operator"] .foot { justify-content: flex-end; text-align: end; }
-mark { background: none; color: var(--color-ink-primary); font-weight: 600; }
 .talk .msg[data-from="operator"] .bubble, .talk .msg[data-from="operator"] .foot { align-self: flex-end; }
-/* The mark names the Project too. It wraps, never cuts: where a message went is the whole point. */
-.talk .thread-mark-name { max-width: none; white-space: normal; overflow: visible; line-height: 1.3; margin-top: -7px; }
-.talk .thread-mark-name b { font-weight: 600; color: var(--color-ink-primary); }
+.talk .thread-mark { min-height: var(--size-target-min); align-items: center; margin: 0; padding: 0 var(--space-gap-tight); border: 0; background: transparent; text-align: start; cursor: pointer; }
+.talk .thread-mark-name { max-width: none; margin: 0; font-size: var(--type-small-size); line-height: var(--type-small-line-height); white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.talk .thread-mark-name b { font-weight: var(--type-heading-weight); color: var(--color-ink-primary); }
 .talk .msg[data-from="operator"] .thread-mark { align-self: flex-end; }
 .foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-gap-tight); color: var(--color-ink-secondary); font-size: var(--type-small-size); }
-.day { text-align: center; color: var(--color-ink-secondary); font-size: var(--type-small-size); }
-.dock { padding: var(--space-gap-related) var(--space-inset-control) var(--space-inset-control); display: flex; flex-direction: column; gap: var(--space-gap-related); }
+.foot time { padding-block: var(--space-gap-tight); }
+.day { text-align: center; color: var(--color-ink-secondary); }
+.dock { padding: var(--space-gap-related) var(--space-inset-control) max(var(--space-inset-control), env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: var(--space-gap-related); border-top: 1px solid var(--color-line-subtle); }
 .dock .composer { position: static; align-items: center; }
 .dock .composer textarea { min-width: 0; font: inherit; color: inherit; field-sizing: content; }
 .dock .composer textarea::placeholder { color: var(--color-ink-secondary); opacity: 1; }
 .ask-question p, .facts { margin: 0; }
 .facts { display: grid; gap: var(--space-gap-related); margin-top: var(--space-gap-related); }
-.facts dt { font-weight: 600; } .facts dd { margin: 0; }
+.facts dt { font-weight: var(--type-heading-weight); } .facts dd { margin: 0; }
+.under { margin-top: var(--space-gap-related); }
 .picks { list-style: none; margin: 0; padding: 0; }
 .picks li + li { border-top: 1px solid var(--color-line-subtle); }
-.pick { display: grid; width: 100%; min-height: 52px; align-content: center; padding: var(--space-gap-related); border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.pick { display: grid; width: 100%; min-height: var(--size-target-min); align-content: center; padding: var(--space-gap-related); border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .pick span { color: var(--color-ink-secondary); font-size: var(--type-small-size); }
 .pick:hover { background: var(--color-surface-sunken); }
 .pane { border: 1px solid var(--color-line-subtle); border-radius: var(--radius-card); background: var(--color-surface-raised); padding: var(--space-gap-tight); }
-.field { width: 100%; box-sizing: border-box; }
+.field { width: 100%; min-width: 0; box-sizing: border-box; }
+.behind { padding: var(--space-gap-section); }
+.behind .pane { max-width: var(--space-measure); padding: var(--space-inset-card); }
+.behind h2 { margin: 0 0 var(--space-gap-group); }
+.behind .pane p { margin: 0; }
+#open { margin: var(--space-gap-related); }
+[hidden] { display: none !important; }
 @media (min-width: 1000px) {
-  .screen { grid-template-columns: minmax(0, 1fr) 520px; }
-  .behind { display: block; padding: var(--space-gap-section); }
-  .behind p { max-width: 40ch; color: var(--color-ink-secondary); }
-  .talk { border-inline-start: 1px solid var(--color-line-subtle); }
+  .screen { grid-template-columns: minmax(0, 1fr) var(--space-measure); }
+  .behind { display: block; }
+  .talk { border-inline-start: 1px solid var(--color-line-subtle); box-shadow: var(--elevation-overlay-shadow); }
 }
+.screen:has(.talk[hidden]) { grid-template-columns: minmax(0, 1fr); }
 </style>
 </head>
 <body>
 <div class="screen">
-  <section class="behind" aria-label="The screen you were on"><p>The screen you were on stays here and keeps working. Its look belongs to that screen’s own design.</p></section>
-  <section class="talk" aria-label="Conversation with Coe">
+  <section class="behind" aria-label="Example of the screen behind the conversation">
+    <div class="pane"><h2 class="t-heading">Focus</h2><span class="t-label">Marsh Post</span><p>Review the spring issue</p></div>
+  </section>
+  <button id="open" class="btn btn-quiet" type="button" hidden>Talk</button>
+  <section class="talk" aria-labelledby="talk-title">
     <header class="talk-head" id="head"></header>
     <div class="talk-body" id="body"></div>
     <footer class="dock" id="dock"></footer>
@@ -64,57 +75,179 @@ mark { background: none; color: var(--color-ink-primary); font-weight: 600; }
 </div>
 <script>
 const q = new URLSearchParams(location.search), asked = q.get("state");
-const state = ["idea", "unclear", "move", "moved", "none", "find", "stuck"].includes(asked) ? asked : "talk";
+let state = ["idea", "unclear", "move", "moved", "none", "find", "stuck"].includes(asked) ? asked : "talk";
 if (q.get("scheme")) document.documentElement.dataset.scheme = q.get("scheme");
-const coe = '<span class="insignia-plate sz-lg"><svg class="insignia sz-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Coe, Coordinator"><path d="M4 5h2c3 0 4 7 7 7h7M4 12h9M4 19h2c3 0 4-7 7-7"/></svg></span>';
+// This fixture stands in for Settings → Agent names. The sketch reads no live data.
+const name = q.get("name") === "Rowan" ? "Rowan" : "Coe";
+const coe = '<span class="insignia-plate sz-lg" aria-hidden="true"><svg class="insignia sz-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h2c3 0 4 7 7 7h7M4 12h9M4 19h2c3 0 4-7 7-7"/></svg></span>';
 const arc = '<svg class="thread-mark-arc" viewBox="0 0 32 16" aria-hidden="true"><path d="M16.75 16 A13.5 13.5 0 0 1 30.25 2.5 H32" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
-const mark = (project, thread, asks) => `<a class="thread-mark" href="#" aria-label="${project}${thread ? `, in thread ${thread}` : ""}">${arc}${asks ? '<span class="thread-mark-ask" aria-hidden="true">▲</span>' : ""}<span class="thread-mark-name"><b>${project}</b>${thread ? ` · ${thread}` : ""}</span></a>`;
-const btn = (t, c = "") => `<button type="button" class="btn ${c}">${t}</button>`;
+const mark = (project, thread) => `<button type="button" class="thread-mark" data-topic="${thread}" aria-label="Open ${thread}, ${project}">${arc}<span class="thread-mark-name"><b>${project}</b> · ${thread}</span></button>`;
+const btn = (t, c = "", action = "") => `<button type="button" class="btn ${c}" data-action="${action}">${t}</button>`;
 const me = (text, at, m = "", tools = "", under = "") => `<li class="msg" data-from="operator"><div class="stack">${m}<div class="bubble"><p>${text}</p></div><div class="foot">${tools}<time>${at}</time></div>${under}</div></li>`;
-const her = (text, at, m = "", under = "") => `<li class="msg" data-from="persona">${coe}<div class="stack">${m}<div class="bubble">${text}</div>${under}<div class="foot"><time>Coe · ${at}</time></div></div></li>`;
-const day = (t) => `<li class="day">${t}</li>`;
+const her = (text, at, m, under = "") => `<li class="msg" data-from="persona">${coe}<div class="stack">${m}<div class="bubble">${text}</div>${under ? `<div class="under">${under}</div>` : ""}<div class="foot"><time>${name} · ${at}</time></div></div></li>`;
+const day = (t) => `<li class="day t-label">${t}</li>`;
 const p = (t) => `<p>${t}</p>`;
-const tide = mark("Tide Tables", "Signup page"), post = mark("Marsh Post", "Spring issue"), none = mark("No project");
-const quiet = (t) => btn(t, "btn-quiet");
+const tide = mark("Tide Tables", "Signup page");
+const post = mark("Marsh Post", "Spring issue");
+const photos = mark("Marsh Post", "Reader photos");
+const none = mark("No project", "Thanking testers");
+const move = btn("Move", "btn-quiet", "move");
 
 const before = [
-  me("Can the spring issue go out on Thursday instead?", "9:02 AM", post),
-  her(p("Yes. I moved it to Thursday at 8 AM. Nothing else was waiting on it."), "9:02 AM"),
-  me("The signup page has too many questions. Just ask for an email.", "9:40 AM", tide),
-  her(p("Ellis is taking the other four questions out. You’ll see the new page here before it goes live."), "9:41 AM"),
+  me("What’s left for the spring issue?", "9:02 AM", post),
+  her(p("The introduction and two photo captions."), "9:02 AM", post),
+  me("Can you shorten the form?", "9:40 AM", tide, move),
+  her(p("I read that as the signup page. The draft is ready to review."), "9:41 AM", tide),
 ];
-const latest = (tools, under = "") => me("Make that simpler too", "9:52 AM", tide, tools, under);
-const picks = (list) => `<ul class="picks">${list.map(([a, b]) => `<li><button type="button" class="pick">${a}<span>${b}</span></button></li>`).join("")}</ul>`;
+const picks = (list) => `<ul class="picks">${list.map(([a, b, action]) => `<li><button type="button" class="pick" ${action ? `data-action="${action}"` : `data-topic="${a}"`}>${a}<span>${b}</span></button></li>`).join("")}</ul>`;
+
+let ideaStarted = false;
+let resolution = "";
+let destination = post;
+let movedTo = "Marsh Post · Spring issue";
+let topic = "";
+let previousState = state === "find" ? "talk" : state;
 
 const states = {
-  talk: () => [day("Today"), ...before, latest(quiet("Move")), her(p("I read “that” as the signup page. Ellis will shorten the confirmation email as well."), "9:52 AM")],
-  idea: () => [day("Today"), ...before.slice(2), me("Maybe Marsh Post could have a page of reader photos someday", "10:15 AM", mark("Marsh Post", "Reader photos"), quiet("Move")),
-    her(p("I like it. A small first version is one page with ten photos you pick. Nothing has started, and the idea is kept here."), "10:15 AM", "", `<div>${btn("Start")}</div>`)],
-  unclear: () => [day("Today"), ...before],
-  move: () => [day("Today"), ...before.slice(2), latest("", `<div class="pane stack" role="group" aria-label="Move this message"><label class="sr-only" for="to">Find a thread or project</label><input id="to" class="field" type="search" placeholder="Move to…">${picks([["Spring issue", "Marsh Post"], ["Recipe cards", "Kettle"], ["New thread", "Tide Tables"], ["No project", "Keep it with Coe"]])}</div>`)],
-  moved: () => [day("Today"), ...before.slice(0, 3), me("Make that simpler too", "9:52 AM", post, `<span role="status">Moved. Ellis has stopped that change on Tide Tables.</span>${quiet("Undo")}`),
-    her(p("Got it, the spring issue. I’ll cut the introduction to two sentences."), "9:53 AM")],
-  none: () => [day("Today"), ...before.slice(0, 2), me("What’s a good way to thank people who test things for me?", "11:20 AM", none, quiet("Move")),
-    her(p("A short note that names one thing they found works better than a gift card. Want me to draft one you can reuse?"), "11:20 AM")],
+  talk: () => [day("Today"), ...before],
+  idea: () => [day("Yesterday"), me("Maybe Marsh Post could have a page of reader photos someday.", "10:15 AM", photos),
+    her(p(ideaStarted ? "I’ve started the reader photos brief." : "Idea saved. We could start with one page and ten photos you pick."), "10:15 AM", photos,
+      ideaStarted ? `<span role="status">Started</span>` : btn("Start", "btn-primary", "start"))],
+  unclear: () => [day("Today"), ...before.slice(0, 2)],
+  move: () => [day("Today"), me("Can you shorten the form?", "9:40 AM", tide, btn("Cancel", "btn-quiet", "talk"), `<div class="pane stack" role="group" aria-label="Move this message"><label class="sr-only" for="to">Find a project or topic to move to</label><input id="to" class="field" type="search" placeholder="Find a project or topic">${picks([["Spring issue", "Marsh Post", "post"], ["New topic", "Marsh Post", "new-topic"], ["No project", `Keep it with ${name}`, "personal"]])}<p id="no-matches" class="t-small" role="status" hidden>No matching destinations.</p></div>`)],
+  moved: () => [day("Today"), me("Can you shorten the form?", "9:40 AM", destination, btn("Undo", "btn-quiet", "talk"),
+    `<p class="t-small" role="status">Moved to ${movedTo}. The earlier draft stays saved. No further edits will run there.</p>`)],
+  none: () => [day("Today"), me("What’s a good way to thank people who test things for me?", "11:20 AM", none),
+    her(p("Try a short note that names one thing they caught."), "11:20 AM", none)],
   stuck: () => [day("Today"), me("The signup page has too many questions. Just ask for an email.", "9:40 AM", tide),
-    her(`<p>I tried the signup page twice and couldn’t finish it. Your choice decides what happens next.</p><dl class="facts"><div><dt>Safe</dt><dd>The shorter form is finished and saved.</dd></div><div><dt>Not sure</dt><dd>Whether the test email went out. I won’t send another until I know.</dd></div></dl>`, "10:31 AM", mark("Tide Tables", "Signup page", true), `<div class="ask-choices">${btn("Check, then carry on", "btn-primary")}${btn("Leave it for now")}</div>`)],
-  find: () => null,
+    her(`<p>I couldn’t finish checking the signup page.</p><dl class="facts"><div><dt>Saved</dt><dd>The shorter form is ready.</dd></div><div><dt>Uncertain</dt><dd>Whether the test email went out.</dd></div></dl>`, "10:31 AM", tide,
+      resolution ? `<span role="status">${resolution}</span>` : `<div class="ask-choices">${btn("Check and continue", "btn-quiet", "check")}${btn("Leave it for now", "btn-quiet", "leave")}</div>`)],
 };
 const close = '<svg class="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4 L12 12 M12 4 L4 12" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>';
 const lens = '<svg class="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 10.5 L14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
-const icon = (g, name) => `<button type="button" class="btn btn-quiet" aria-label="${name}">${g}</button>`;
+const icon = (g, label, action) => `<button type="button" class="btn btn-quiet" aria-label="${label}" data-action="${action}">${g}</button>`;
 const $ = (id) => document.getElementById(id);
-if (state === "find") {
-  $("head").innerHTML = `<label class="sr-only" for="find">Find in the conversation</label><input id="find" class="field" type="search" value="photos">${icon(close, "Stop finding")}`;
-  $("body").innerHTML = `<div class="pane">${picks([["Reader photos", "Marsh Post · today<br>“…a page of reader <mark>photos</mark> someday”"], ["Press kit", "Kettle · November 12<br>“Use the kitchen <mark>photos</mark>, not the logo”"], ["Harbor pictures", "Tide Tables · October 3<br>“These <mark>photos</mark> load too slowly”"]])}</div>`;
-} else {
-  $("head").innerHTML = `<h1>Coe</h1>${icon(lens, "Find in the conversation")}${icon(close, "Close")}`;
-  $("body").innerHTML = `<ol class="msgs">${states[state]().join("")}</ol>`;
+let draft = state === "unclear" ? "Change the headline" : "";
+let search = state === "find" ? "photos" : "";
+const results = [
+  ["Reader photos", "Marsh Post · Yesterday<br>“…a page of reader photos someday.”"],
+  ["Spring issue", "Marsh Post · Today<br>“The introduction and two photo captions.”"],
+  ["Signup page", "Tide Tables · Today<br>“The draft is ready to review.”"],
+  ["Thanking testers", "No project · Today<br>“Try a short note that names one thing they caught.”"],
+];
+const topicScenes = { "Reader photos": "idea", "Spring issue": "talk", "Signup page": "talk", "Thanking testers": "none", "Shorter form": "moved" };
+let moreProjects = false;
+
+function filter(input) {
+  const rows = [...$("body").querySelectorAll(".picks li")];
+  const query = input.value.trim().toLowerCase();
+  for (const row of rows) row.hidden = !row.textContent.toLowerCase().includes(query);
+  if ($("no-matches")) $("no-matches").hidden = rows.some((row) => !row.hidden);
 }
-const said = state === "unclear" ? "Change the headline" : "";
-$("dock").innerHTML = (state === "unclear" ? `<div class="ask-question stack" role="group" aria-label="Which project?"><p>Which project’s headline? I’ll start once I know.</p><div class="ask-choices">${btn("Tide Tables")}${btn("Marsh Post")}${btn("Another project")}${btn("No project")}</div></div>` : "") +
-  `<div class="composer"><textarea rows="1" aria-label="Message to Coe" placeholder="Message Coe">${said}</textarea>${btn("Send")}</div>`;
-$("body").scrollTop = $("body").scrollHeight;
+
+function render(focus) {
+  $("open").textContent = `Talk with ${name}`;
+  if (state === "find") {
+    $("head").innerHTML = `<h1 id="talk-title" class="sr-only">Find in the conversation</h1><label class="sr-only" for="find">Find in the conversation</label><input id="find" class="field" type="search" placeholder="Find a topic">${icon(close, "Stop finding", "back")}`;
+    $("body").innerHTML = `<div class="pane">${picks(results)}<p id="no-matches" class="t-small" role="status" hidden>No matching topics.</p></div>`;
+    $("find").value = search;
+    filter($("find"));
+  } else {
+    $("head").innerHTML = `<h1 id="talk-title">${name}</h1>${icon(lens, "Find in the conversation", "find")}${icon(close, "Close conversation", "close")}`;
+    const messages = states[state]().filter((message) => !topic || message.includes(`data-topic="${topic}"`));
+    $("body").innerHTML = `<ol class="msgs" aria-label="Messages">${messages.join("")}</ol>`;
+  }
+  const question = `<div class="ask-question stack" role="group" aria-labelledby="which-project"><p id="which-project">Which project’s headline?</p><div class="ask-choices">${btn("Tide Tables", "", "choose-tide")}${btn("Marsh Post", "", "choose-post")}${moreProjects ? btn("Kettle", "", "choose-kettle") : btn("Another project", "", "choose-other")}${btn("No project", "", "choose-none")}</div></div>`;
+  $("dock").innerHTML = `${topic ? `<div class="row-tight"> <span class="t-small grow">About ${topic}</span>${btn("Clear topic", "btn-quiet", "clear-topic")}</div>` : ""}${state === "unclear" ? question : ""}
+    <div class="composer"><textarea id="words" rows="1" aria-label="Message to ${name}" placeholder="Message ${name}"></textarea>${btn("Send", "btn-primary", "send")}</div>`;
+  $("dock").hidden = state === "find";
+  $("words").value = draft;
+  if (state === "unclear") $("dock").querySelector('[data-action="send"]').disabled = true;
+  if (focus) document.querySelector(focus)?.focus();
+}
+
+function changeState(next, focus) {
+  state = next;
+  render(focus);
+}
+
+document.addEventListener("input", ({ target }) => {
+  if (target.id === "words") {
+    draft = target.value;
+    if (state === "unclear") $("dock").querySelector('[data-action="send"]').disabled = !draft.trim();
+  }
+  if (target.id === "find") search = target.value;
+  if (target.id === "find" || target.id === "to") filter(target);
+});
+
+document.addEventListener("click", ({ target }) => {
+  const button = target.closest("button");
+  if (!button) return;
+  if (button.dataset.topic) {
+    topic = button.dataset.topic;
+    return changeState(state === "moved" ? "moved" : topicScenes[topic], "#words");
+  }
+  if (button.id === "open") {
+    $("open").hidden = true;
+    document.querySelector(".talk").hidden = false;
+    $("words").focus();
+    return;
+  }
+  switch (button.dataset.action) {
+    case "find":
+      previousState = state;
+      topic = "";
+      return changeState("find", "#find");
+    case "back": return changeState(previousState, '[data-action="find"]');
+    case "close":
+      document.querySelector(".talk").hidden = true;
+      $("open").hidden = false;
+      return $("open").focus();
+    case "move":
+      topic = "";
+      return changeState("move", "#to");
+    case "post":
+    case "new-topic":
+    case "personal": {
+      const target = button.dataset.action;
+      destination = target === "post" ? post : mark(target === "personal" ? "No project" : "Marsh Post", "Shorter form");
+      movedTo = target === "post" ? "Marsh Post · Spring issue" : target === "personal" ? "No project · Shorter form" : "Marsh Post · Shorter form";
+      return changeState("moved", '[data-action="talk"]');
+    }
+    case "talk": return changeState("talk", '[data-action="move"]');
+    case "start":
+      ideaStarted = true;
+      return render("#words");
+    case "check":
+    case "leave":
+      resolution = button.dataset.action === "check" ? "I’ll check for the first email before doing anything else." : "Left here. The shorter form is still saved.";
+      return render("#words");
+    case "send":
+      if (draft.trim() && !topic) return changeState("unclear", '[data-action="choose-tide"]');
+      if (draft.trim()) {
+        // This offline control confirms the destination without simulating a worker or a send.
+        const words = $("words");
+        words.setCustomValidity("The prototype keeps this draft here.");
+        words.reportValidity();
+        words.setCustomValidity("");
+      }
+      return;
+    case "choose-other":
+      moreProjects = true;
+      return render('[data-action="choose-kettle"]');
+    case "choose-post":
+    case "choose-tide":
+    case "choose-none":
+    case "choose-kettle":
+      // Show the confirmed destination while keeping the draft in this offline sketch.
+      topic = { "choose-post": "Spring issue", "choose-tide": "Signup page", "choose-none": "Thanking testers", "choose-kettle": "Kettle · New topic" }[button.dataset.action];
+      return changeState(topicScenes[topic] ?? "talk", "#words");
+    case "clear-topic":
+      topic = "";
+      return changeState("talk", "#words");
+  }
+});
+render();
 </script>
 </body>
 </html>
