@@ -162,14 +162,18 @@ describe("spoken commands: read back, then a spoken yes", () => {
     const summary = await talk("What needs me?");
     expect(said(summary)).toBe(before - 1);
     expect(summary).not.toContain(first.title);
+    const brief = await talk("Brief me");
+    expect(said(brief)).toBe(before - 1);
+    expect(brief).not.toContain(first.title);
+    expect(brief).not.toContain("First for you");
+    const named = (words: string) => /First, in .+?: .+?\./.exec(words)?.[0];
+    expect(named(brief)).toBe(named(summary));
   }, 60_000);
 
   it("names a card it hasn't read before asking for a yes to answer it", async () => {
     const source = createFixtureSource();
     await mount(source, "#/everything");
-    const [first] = (await source.cards({ open: true })).filter(needsYouNow);
     expect(await talk("answer A")).toMatch(/^For “.+”\. Option 1, /);
-    expect(first.options.length).toBeGreaterThan(0);
   }, 60_000);
 
   it.each([true, false])("'seen' leaves the outage open with outage focus set to %s", async (focused) => {

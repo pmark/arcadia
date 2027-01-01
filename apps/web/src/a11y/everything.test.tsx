@@ -77,7 +77,7 @@ it("offers each way back once on a wide screen", async () => {
   // Back would go to Projects, which stands beside it.
   expect(places.querySelector(".back-button")).toBeNull();
   expect(places.querySelectorAll(".zen-back")).toHaveLength(1);
-  expect([...places.querySelectorAll(".seg-item")].map(({ textContent }) => textContent!.replace(/\s*\d+$/, ""))).toEqual(["Everything", "Projects"]);
+  expect([...places.querySelectorAll(".seg-item")].map(({ textContent }) => textContent.replace(/\s*\d+$/, ""))).toEqual(["Everything", "Projects"]);
   await draw("#/releases");
   expect(document.querySelector(".places .back-button")).not.toBeNull();
 });

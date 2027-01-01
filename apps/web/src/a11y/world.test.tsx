@@ -579,7 +579,7 @@ describe("the rover world", () => {
     merging.mockResolvedValue({ ok: true, line: "Moving.", view: ready() });
     await draw();
     // In the list it is a row of its own, and asked about only there.
-    expect(document.querySelector(".world-list")!.textContent!.match(/old change/gi)).toHaveLength(1);
+    expect(document.querySelector(".world-list")!.textContent.match(/old change/gi)).toHaveLength(1);
     await press("Decide what to do with an old change");
     expect(text()).toContain("Archive anyway");
     await press("Get it moving");
@@ -874,8 +874,6 @@ describe("the rover world", () => {
       expect(document.querySelectorAll('.world-table th[scope="row"]')).toHaveLength(4);
       const { violations } = await axe.run(document.querySelector("main")!, { rules: { "color-contrast": { enabled: false }, region: { enabled: false } } });
       expect(violations.map(({ id, nodes }) => [id, nodes[0].html])).toEqual([]);
-      // Every place behind "Something else" has its own way here, so the list leaves it out.
-      expect(button("Something else")).toBeUndefined();
       expect(document.querySelector('.world-list a[href="#/everything"]')?.textContent).toBe("See everything");
       await press("Back to the rovers");
       expect(document.querySelector(".world-scene")).not.toBeNull();

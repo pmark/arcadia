@@ -35,8 +35,8 @@ import { useSession } from "../client/session.tsx";
 import { placeLabel, useHandoff } from "../client/handoff.ts";
 import { rememberedPairs } from "../client/pairing.ts";
 import { HELP_SENTENCE, matchProject, parse, resolveOption, type Command } from "./grammar.ts";
-import { cardSentence, confirmSentence, earlierSentence, planStartResult, planStartSentence, portfolioSummary, projectSentence, replyReadBack, threadSentence } from "./sentences.ts";
-import { namesFirst } from "../design/brief.ts";
+import { cardSentence, confirmSentence, earlierSentence, frontSentence, planStartResult, planStartSentence, portfolioSummary, projectSentence, replyReadBack, threadSentence } from "./sentences.ts";
+import { waitsOnYou } from "../design/brief.ts";
 import { needsSentence, NEEDS_UNKNOWN, type Needs } from "../views/one.ts";
 import { useNeeds } from "../views/oneFacts.ts";
 import { startRefusal } from "../design/plans.ts";
@@ -300,6 +300,13 @@ function Voice({ children }: { children: ReactNode }) {
     return { list, index: i < 0 ? 0 : i };
   };
 
+  /** The card just named is the one an answer is for. When something else was named, no card is, so an answer names its card first. */
+  const focusFirst = (needs: Needs): boolean => {
+    const card = needs.first?.kind === "ask" && (!overHttp || hostReachable()) ? needs.first.card.id : null;
+    setFocusCardId(card);
+    return card !== null;
+  };
+
   const readCard = (list: DecisionCard[], index: number) => {
     const card = list[index];
     setFocusCardId(card.id);
@@ -393,7 +400,7 @@ function Voice({ children }: { children: ReactNode }) {
           const zen = zenState(p, list, priority ? eligible : undefined, priority?.unread, priority?.ranked);
           const top = priority?.ranked[0];
           const live = !overHttp || homeReadsLive();
-          if (live && top?.target.kind === "card") setFocusCardId(top.target.id);
+          setFocusCardId(live && top?.target.kind === "card" ? top.target.id : null);
           // As Zen shows it: "There's a next step" only when nothing counts as needing the operator.
           const lead = top && top.target.kind !== "card" && zen.asks.length + zen.steps.length === 0 ? { sentence: "There’s a next step.", line: zenWords(top.title, p.projects) ?? "There’s work ready to review." } :
             held.length > 0 && zen.sentence === "All calm." ? { sentence: "Open requests are waiting for verification.", line: "" } : zen;
@@ -401,20 +408,16 @@ function Voice({ children }: { children: ReactNode }) {
           return say(`${live ? "" : "Saved status. "}${tellMe(lead, finishedLine(p.projects, lastLooked(now), now))}`);
         }
         const needs = needsRef.current;
-        const firstCard = needs.first?.kind === "ask" ? needs.first.card.id : null;
-        if (firstCard && (!overHttp || hostReachable())) setFocusCardId(firstCard);
-        return say(portfolioSummary(p, needs) + (firstCard ? " Say read the card to hear it." : ""));
+        return say(portfolioSummary(p, needs) + (focusFirst(needs) ? " Say read the card to hear it." : ""));
       }
       case "brief": {
         // Reading changes nothing, so it never waits for a yes (docs/design/calm/README.md §3.6).
         if (!source.brief) return say("This host can't compose the morning brief yet.", "refused");
         const brief = await source.brief();
         const needs = needsRef.current;
-        // Put off on this device, the host's first thing isn't first any more.
-        const lines = needs.count === 0 ? brief.lines.filter((line) => !namesFirst(line)) : brief.lines;
-        const firstCard = needs.count !== 0 && brief.needYou[0]?.kind === "card" ? brief.needYou[0] : undefined;
-        if (firstCard) setFocusCardId(firstCard.id);
-        return say([brief.headline, needsSentence(needs), ...lines].join(" ") + (firstCard ? " Say read the card to hear it." : ""));
+        // The host can't know what was put off on this device, so what comes first is the screen's to say.
+        const lines = [...(needs.first ? [frontSentence(needs.first, titleOf)] : []), ...brief.lines.filter((line) => !waitsOnYou(line))];
+        return say([brief.headline, needsSentence(needs), ...lines].join(" ") + (focusFirst(needs) ? " Say read the card to hear it." : ""));
       }
       case "project-summary": {
         const slug = cmd.slug ?? currentSlug();
@@ -567,7 +570,7 @@ function Voice({ children }: { children: ReactNode }) {
           const stage = goOnStage({ name: "portfolio" }, "the portfolio");
           if (!stage) go({ name: "portfolio" });
           const p = await source.portfolio();
-          return say(`${stage ? `Showing the portfolio on ${stage}.` : "Portfolio."} ${portfolioSummary(p, needsRef.current)}`);
+          return say(`${stage ? `Showing the portfolio on ${stage}.` : "Portfolio."} ${portfolioSummary(p, needsRef.current)}${focusFirst(needsRef.current) ? " Say read the card to hear it." : ""}`);
         }
         if (t.kind === "remote") {
           go({ name: "remote" });

@@ -37,8 +37,9 @@ export function greeting(now: Date, timeZone?: string): string {
 }
 
 const FIRST = "First for you";
-/** Whether a line names the operator's first thing: not said once nothing is left for them. */
-export const namesFirst = (line: string): boolean => line.startsWith(FIRST);
+const STOPPED = "has stopped at your step";
+/** Whether a line is about what waits on the operator. The voice says that from the device's own list, which knows what was put off. */
+export const waitsOnYou = (line: string): boolean => line.startsWith(FIRST) || (line.startsWith("“") && line.includes(` ${STOPPED} “`));
 
 /** The first item in the host's shared work order (src/loop/workPriority.ts rankReadyWork), as the brief needs it. */
 export type BriefFirst = { project: string; title: string; target?: { kind: string; id: string } };
@@ -92,7 +93,7 @@ export function composeBrief(
     digest.merged.length + digest.stuck.length === 0 ? `${when}: nothing merged and nothing stuck.` : `${when}: ${digest.merged.length} merged, ${digest.stuck.length} stuck.`;
 
   const say = (r: Pick<DigestRow, "project" | "title">, word: string) => `${word} in ${titleOf(r.project)}: ${clip(r.title)}.`;
-  const stopLine = (s: YourStep) => `“${clip(s.plan.title)}” in ${titleOf(s.project)} has stopped at your step “${clip(s.title)}”; ${waitWords(s)}.`;
+  const stopLine = (s: YourStep) => `“${clip(s.plan.title)}” in ${titleOf(s.project)} ${STOPPED} “${clip(s.title)}”; ${waitWords(s)}.`;
   const firstStep = first ? stopped.find((s) => sameStep(first, s)) : undefined;
   const firstLine = firstStep
     ? `${FIRST} in ${titleOf(firstStep.project)}: your step “${clip(firstStep.title)}”. “${clip(firstStep.plan.title)}” has stopped at it; ${waitWords(firstStep)}.`

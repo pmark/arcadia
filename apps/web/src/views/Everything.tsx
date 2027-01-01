@@ -63,7 +63,7 @@ export function EverythingPage() {
       <Stale read={cards} />
       {fronts.length + held.length > 0 && (
         <Part id="everything-needs" title="Needs you">
-          <Requests fronts={asks} projects={projects} projectOf={projectOf} onLater={(key) => setLater(new Set([...later, key]))} />
+          <Requests fronts={asks} projects={projects} projectOf={projectOf} onLater={(key) => { setLater(new Set([...later, key])); document.getElementById("everything-needs")?.focus(); }} />
           {put.length > 0 && <TapFold title={`You put off ${put.length}`}><Requests fronts={put} projects={projects} projectOf={projectOf} /></TapFold>}
           {held.length > 0 && (
             <TapFold title={`${held.length} ${held.length === 1 ? "waits" : "wait"} for something else first`}>
@@ -132,7 +132,7 @@ const Two = ({ what, fact }: { what: string; fact: string }) => <><span>{what}</
 const made = (slug: string, done: readonly Lately[]) => ({ slug, title: done.find(({ project }) => project === slug)?.product ?? slug, brand: null });
 
 function Part({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
-  return <section className="panel stack brief-group" aria-labelledby={id}><h2 className="t-title" id={id}>{title}</h2>{children}</section>;
+  return <section className="panel stack brief-group" aria-labelledby={id}><h2 className="t-title" id={id} tabIndex={-1}>{title}</h2>{children}</section>;
 }
 
 /** The first few, and the rest in a fold. */

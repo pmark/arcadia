@@ -11,7 +11,7 @@ import { STATUS_WORD, projectHealth } from "../design/status.ts";
 import { nextStep, planState, STATE_WORD } from "../design/plans.ts";
 import { assignmentSpeech } from "../design/replyAssignments.ts";
 import { personaName } from "../contract/personaNames.ts";
-import { frontProject, frontTitle, needsSentence, type Needs } from "../views/one.ts";
+import { frontProject, frontTitle, needsSentence, type Front, type Needs } from "../views/one.ts";
 
 const PERSONA_NAME = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
 
@@ -28,6 +28,12 @@ function list(items: string[]): string {
   return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
 
+/** "First, in Arcadia: Pick a layout." */
+export function frontSentence(first: Front, title: (slug: string) => string): string {
+  const project = frontProject(first);
+  return `First${project ? `, in ${title(project)}` : ""}: ${frontTitle(first).replace(/[.!?]+$/, "")}.`;
+}
+
 /**
  * "2 things need you. First, in Arcadia: … Four projects: one working, two
  * waiting." The count and the first thing are the home screen's own
@@ -36,10 +42,7 @@ function list(items: string[]): string {
 export function portfolioSummary(portfolio: Portfolio, needs: Needs): string {
   const title = (slug: string) => portfolio.projects.find((p) => p.slug === slug)?.title ?? slug;
   const parts: string[] = [needsSentence(needs)];
-  if (needs.first) {
-    const project = frontProject(needs.first);
-    parts.push(`First${project ? `, in ${title(project)}` : ""}: ${frontTitle(needs.first).replace(/[.!?]+$/, "")}.`);
-  }
+  if (needs.first) parts.push(frontSentence(needs.first, title));
   parts.push(projectsLine(portfolio.projects));
   const working = portfolio.projects.reduce((n, p) => n + (p.counts.running ?? 0), 0);
   if (working > 0) parts.push(`${cap(plural(working, "task"))} ${working === 1 ? "is" : "are"} being worked on.`);

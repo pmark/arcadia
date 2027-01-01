@@ -43,7 +43,7 @@ export function useOneFacts() {
 
 /** What needs the operator, for what only tells it: the header's number, the voice. */
 export function useNeeds(): Needs {
-  const { ready, known, unsure, fronts } = useFronts();
+  const { ready, known, unsure, fronts, held } = useFronts();
   const [later, setLater] = useState(() => loadLater().later);
   useEffect(() => {
     const again = () => setLater(loadLater().later);
@@ -51,7 +51,7 @@ export function useNeeds(): Needs {
     laterWatchers.add(again);
     return () => void laterWatchers.delete(again);
   }, []);
-  return ready ? needsOf(fronts, later, known && !unsure) : NEEDS_UNKNOWN;
+  return ready ? needsOf(fronts, later, known && !unsure, held) : NEEDS_UNKNOWN;
 }
 
 /** The one count. Null when it can't say: nothing read yet, or a zero it isn't sure of. */

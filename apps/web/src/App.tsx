@@ -338,9 +338,10 @@ function Places() {
   // The Focus Board counts its own steps and cards, so it shows that number alone.
   const badge = waiting > 0 && place.name !== "board";
   const tabs = !calmHome && (tab || (!phone && detail));
-  // On a desk, Back to a place that has its own way beside it would be the same way twice.
+  // On a desk, Back to a place that has its own way beside it would be the same way twice. A new
+  // project being written keeps it, because Back asks before the words are lost.
   const back = backTarget(useTrail());
-  const beside = !phone && !calmHome && place.name !== "remote" && (isZenHome(back, savedHome) || (tabs && (back.name === "portfolio" || back.name === "everything")));
+  const beside = !phone && !calmHome && place.name !== "remote" && place.name !== "new" && ((isZenHome(back, savedHome) && !(back.name === "board" && back.home === "start")) || (tabs && (back.name === "portfolio" || back.name === "everything")));
   const markToZen = phone && !calmHome && place.name !== "remote";
   return (
     <nav className="places" aria-label="Places" data-busy={busy ? "" : undefined} data-place={place.name}>

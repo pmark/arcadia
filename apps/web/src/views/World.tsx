@@ -533,11 +533,11 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
           {(card || told) && !flat && !lost ? <SpotCard key={spotKey} words={(card ?? told)!} note={note} label={card ? "What is happening here" : `Status report ${tour.at + 1} of ${stops.length}`} more={opened} onMore={(on) => setMore(on ? spotKey : null)} /> : stop && <Caption stop={stop} label={`Status report ${tour.at + 1} of ${stops.length}`} />}
           <div className="world-three">
             {!flat && !lost && asks.length > 0 && <button type="button" className="btn btn-large" onClick={isReady}>I'm ready</button>}
-            {lost && !settling ? <a className="btn" href={href({ name: "diary" })}>Operator diary</a> : !flat && other}
+            {lost && !settling ? <a className="btn" href={href({ name: "diary" })}>Operator diary</a> : other}
           </div>
         </div>
       )}
-      {/* The list has a row for them, and every move behind "Something else" a place of its own. */}
+      {/* The list has a row of its own for them. */}
       {!lost && !launching && !flat && oldChanges && <button type="button" className="btn" aria-haspopup="dialog" onClick={openOld}>See old changes</button>}
       <PassingIdea project={alone || lost || launching || grounded || refused !== null || decision ? undefined
         : projects.find(({ slug }) => slug === catchUpProject(above ? null : visiting, projects))} />

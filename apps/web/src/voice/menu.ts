@@ -61,10 +61,10 @@ export interface Waiting {
 
 const end = (s: string) => s.trim().replace(/[.?!:;,]*$/, "");
 
-/** Of what needs the operator: the cards, oldest first; then their own Focus Board steps not done or parked. */
+/** Of what needs the operator: the cards, oldest first, with any that arrived since the list was made; then their own Focus Board steps not done or parked. */
 export function waitingItems({ cards, steps, needs }: Pick<Waiting, "cards" | "steps" | "needs">): { cards: DecisionCard[]; steps: BoardStep[] } {
   return {
-    cards: cards.filter((c) => needsYouNow(c) && needs.keys.has(`card:${c.id}`)).sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    cards: cards.filter((c) => needsYouNow(c) && !needs.aside.has(`card:${c.id}`)).sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     steps: steps.filter((s) => s.kind === "you" && !s.doneAt && !s.parked && needs.keys.has(`step:${s.code}`))
   };
 }
@@ -110,7 +110,7 @@ export function topMenu(w: Waiting, page = 0): Menu {
   return {
     title: "What needs you",
     // An answer just given is out of the list before the records are read again, so the number is counted from the list.
-    intro: needsSentence({ count: n + w.elsewhere || (w.needs.count === null ? null : 0), putOff: w.needs.putOff }) +
+    intro: needsSentence({ count: n + w.elsewhere || (w.needs.sure ? 0 : null), putOff: w.needs.putOff }) +
       (w.elsewhere === 0 ? "" : n === 0 ? w.elsewhere === 1 ? " It waits on your screen." : " They wait on your screen." : ` ${w.elsewhere} ${w.elsewhere === 1 ? "waits" : "wait"} on your screen.`),
     items,
     prompt: n === 0 ? "" : more(n, page) ? "Say a number, or say more." : "Say a number.",
@@ -122,7 +122,8 @@ export function topMenu(w: Waiting, page = 0): Menu {
 /** What needs the operator that the menu doesn't list. */
 export function elsewhereOf(w: Pick<Waiting, "cards" | "steps" | "needs">): number {
   const { cards, steps } = waitingItems(w);
-  return Math.max(0, (w.needs.count ?? 0) - cards.length - steps.length);
+  const counted = cards.filter(({ id }) => w.needs.keys.has(`card:${id}`)).length + steps.length;
+  return Math.max(0, (w.needs.count ?? 0) - counted);
 }
 
 /** A card's own menu: its options with their consequences, the recommended one named. */
@@ -295,10 +296,6 @@ export function changes(action: MenuAction): boolean {
 
 function more(n: number, page: number): boolean {
   return n > (page + 1) * PAGE;
-}
-
-function cap(s: string): string {
-  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 function firstSentence(text: string): string {

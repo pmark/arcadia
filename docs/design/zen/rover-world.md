@@ -409,8 +409,7 @@ the data that the view uses to render the scene", which "should be something
 that's a totally usable interface when I don't want to have a graphical view".
 **Everything in a list**, behind **Something else**, puts it in the scene's
 place, and that choice is kept on the device; **Back to the rovers** goes back.
-The list leaves **Something else** out: each place behind it has its own way
-there, and **See everything** opens the one list across every project. It also stands in wherever the scene can't be drawn
+There, **See everything** opens the one list across every project. It also stands in wherever the scene can't be drawn
 (`apps/web/src/views/WorldList.tsx`).
 
 - Every fact has its name, what it looks like in the scene, and what the record

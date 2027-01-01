@@ -117,7 +117,7 @@ export function WorldList({ world, asked, next, projects, live, released, maybeM
         {handled && <p>{handled}</p>}
         {landed.length > 0 && <p>{`Merged since you last looked: ${named(landed)}.`}</p>}
         <p>{world.weather.said}</p>
-        <div className="row">
+        <div className="row row-wrap">
           <a className="btn" href={href({ name: "everything" })}>See everything</a>
           {wide && <button type="button" className="btn" onClick={() => setTable(!table)}>{table ? "Show as a list" : "Show as a table"}</button>}
           {onRovers && <button type="button" className="btn" onClick={onRovers}>Back to the rovers</button>}

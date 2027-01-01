@@ -582,14 +582,12 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
   const readWeather = (): Promise<SystemWeather> =>
       Promise.resolve().then(() => {
         const status = api.status();
-        const failed = api.listProjects().reduce((n, p) => n + p.counts.failed, 0);
         // How Arcadia itself is doing. What needs the operator has its own number (views/one.ts needCount), which this never
         // repeats; a failure that already asks them is theirs to answer, not an alarm as well.
-        const cards = api.listCards({ open: true });
-        const steps = stepsNeedingYou(cards, stops());
-        const open = cards.some(needsYouNow) || steps.length > 0;
+        const asked = new Set(api.listCards({ open: true }).filter((c) => c.kind === "failed" && c.taskId && needsYouNow(c)).map((c) => `${c.project}\u0000${c.taskId}`));
+        const failed = api.listProjects().reduce((n, p) => n + (p.counts.failed && api.getProject(p.slug).tasks.filter((t) => t.status === "failed" && !asked.has(`${p.slug}\u0000${t.id}`)).length), 0);
         const gate = status.gate;
-        const health: Status = failed && !open ? "failed" : gate.state === "on" ? "working" : "idle";
+        const health: Status = failed ? "failed" : gate.state === "on" ? "working" : "idle";
         const line = gate.state === "killed"
             ? "Autopilot is off and the OFF switch is set."
             : gate.state === "disabled"
