@@ -102,7 +102,9 @@ export function World({ recap, recapOn = false }: { recap?: React.ReactNode; /**
     const seen = () => {
       if (document.hidden) return leave();
       const field = document.activeElement;
-      const writing = (field instanceof HTMLTextAreaElement || (field instanceof HTMLInputElement && field.type === "text")) && field.value.trim() !== "";
+      const writing = (field instanceof HTMLTextAreaElement || (field instanceof HTMLInputElement && field.type === "text")) && field.value.trim() !== ""
+        // Its question takes the cursor while the words wait in the box.
+        || !!document.querySelector<HTMLTextAreaElement>(".say-bar textarea")?.value.trim();
       if (!shown.current || !wasAway() || writing) return;
       shown.current = null;
       setVisit(({ n }) => ({ n: n + 1, since: lastSeen() }));
@@ -180,8 +182,8 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   const [rest, setRest] = useState(false);
   const [showing, setShowing] = useState<string | null>(null);
   const [elsewhere, setElsewhere] = useState(false);
-  /** Words in the message box hold the tour where it is. */
-  const [writing, setWriting] = useState(false);
+  /** The operator is at the message box, so the tour waits where it is. */
+  const [saying, setSaying] = useState(false);
   const [sure, setSure] = useState<{ id: string; does: Does } | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
   const launches = useLaunches();
@@ -245,7 +247,7 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   // Each finished change is its own OK to give; everything else is one request.
   const asked = fronts.filter(({ key }) => !later.has(key)).reduce((n, item) => n + (item.kind === "merge" ? item.count : 1), 0);
   // The tour waits while something is asked, while the operator turns the view, and while nothing current can be shown.
-  const busy = !!lost || sheet || elsewhere || writing || roster || refused !== null;
+  const busy = !!lost || sheet || elsewhere || saying || roster || refused !== null;
   // A launch waits while an answer can still be undone, so its Undo stays in reach.
   const undoing = usePendingAnswer(id ?? "")?.kind === "waiting";
   const { act } = facts;
@@ -393,7 +395,7 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
         if (arrows.current(event.key === "ArrowRight" ? 1 : -1)) event.preventDefault();
         return;
       }
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || (event.target as Element).closest?.(".say-bar")) return;
       escape.current();
     };
     window.addEventListener("keydown", key);
@@ -475,8 +477,6 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   const note = nth >= 0 ? `${navRover!.name}. Robot ${nth + 1} of ${navRover!.crew.length}` : null;
   const opened = more !== null && more === spotKey;
 
-  const sayBar = (!lost || settling) && !alone && projects.length > 0 && <SayBar projects={projects} onWriting={setWriting} />;
-
   return (
     <div className="world" data-alone={alone ? "" : undefined} data-lost={lost && !settling ? "" : undefined} data-flat={flat ? "" : undefined} data-says={launching || grounded || refused !== null || (lost && !settling) || answering ? "" : undefined}>
       {!flat && started.current && world && <Scene world={{ ...world, rovers: drawn }} live={!lost && !sheet} still={paused} close={visiting} look={look} part={lookPart} quick={launching} launch={launched ? (above ? `${cheer.length}${cheer.at(-1)!.key}\n*` : `${launched.key}\n${launched.look}`) : cheer.length || next ? "hold" : null} shown={shown} onPick={(slug, bot) => (slug === null ? zoomOut() : bot ? goTo(slug, bot, { play: false }) : goTo(slug))} onTouch={() => setHeld((n) => n + 1)} onPlain={toggle} onFail={() => setUndrawn(true)} />}
@@ -536,9 +536,8 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
       {!lost && !launching && oldChanges && <button type="button" className="btn" aria-haspopup="dialog" onClick={() => { setReviewOld(true); open(MERGE); }}>See old changes</button>}
       <PassingIdea project={alone || lost || launching || grounded || refused !== null || decision ? undefined
         : projects.find(({ slug }) => slug === catchUpProject(above ? null : visiting, projects))} />
-      {!flat && sayBar}
       </div>
-      {flat && sayBar}
+      {projects.length > 0 && <SayBar projects={projects} onUse={setSaying} />}
       {roster && world && <BotList world={world} projects={projects} maybeMore={sessionRead.state === "error" || !!sessionRead.data?.gaps.length} onGo={(to) => goTo(to.slug, to.part, { play: !isBot(to.part), among: isBot(to.part) })} onClose={() => setRoster(false)} />}
       {elsewhere && (
         <SomethingElse decision={decision} onSay={answer} onLater={() => decision && putOff(decision.key)} onOpen={() => decision && open(decision.key)} onClose={() => setElsewhere(false)}>

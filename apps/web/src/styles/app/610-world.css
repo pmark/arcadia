@@ -599,8 +599,10 @@
   display: none;
 }
 /* ---------- The message box, always at the foot (views/SayBar.tsx) ---------- */
-.world[data-flat] {
-  --say-bar-room: calc(var(--size-target-min) + 4 * var(--space-gap-related));
+.world {
+  /* Its height, kept true by the box itself. */
+  --say-bar-room: calc(var(--size-target-min) + 2 * var(--space-gap-tight));
+  --say-bar-end: max(var(--space-gap-tight), env(safe-area-inset-bottom));
 }
 /* One solid card: the list never shows through the words, the question or the answer. */
 .say-bar {
@@ -613,16 +615,33 @@
   background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
   box-shadow: var(--elevation-overlay-shadow);
 }
+.world > .say-bar {
+  /* Over the page, under every sheet. */
+  z-index: 1;
+}
+.world:not([data-flat]) > .say-bar {
+  position: fixed;
+  inset-block-end: var(--say-bar-end);
+  inset-inline-start: var(--space-gap-related);
+  width: 100%;
+  max-width: min(calc(9 * var(--size-target-min)), calc(100% - 2 * var(--space-gap-related)));
+}
 .world[data-flat] > .say-bar {
   position: sticky;
-  z-index: var(--elevation-overlay-z);
-  inset-block-end: max(var(--space-gap-tight), env(safe-area-inset-bottom));
+  inset-block-end: var(--say-bar-end);
   width: min(100%, calc(16 * var(--size-target-min)));
   justify-self: center;
 }
-/* What was just asked or answered rests above the box, never under it. */
+/* Whatever else rests at the foot stands above the box, never under it. */
+.world:not([data-flat]):has(> .say-bar) > .world-foot,
 .world[data-flat][data-says]:has(> .say-bar) > .world-foot {
-  inset-block-end: var(--say-bar-room);
+  inset-block-end: calc(var(--say-bar-room) + var(--say-bar-end) + var(--space-gap-related));
+}
+/* A long question or answer leaves the rovers' controls less room: then they scroll, and none is out of reach. */
+.world:not([data-flat]):has(> .say-bar :is(.ask-question, .one-exchange)) > .world-foot {
+  max-height: calc(100dvh - var(--say-bar-room) - var(--say-bar-end) - 2 * var(--space-gap-related));
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .say-bar .ask-composer {
   padding: 0;
@@ -643,18 +662,18 @@
 .say-reply:empty {
   display: none;
 }
-.say-reply {
-  max-height: 45dvh;
+.say-bar :is(.say-reply, .ask-question) {
+  max-height: 35dvh;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 /* At rest it is one line: words, the microphone and Send. */
-.say-bar:not(:focus-within):has(textarea:placeholder-shown) :is(.ask-to, .ask-tools > :not(.ask-talk, [type="submit"])) {
+.say-bar:not([data-used]):has(textarea:placeholder-shown) :is(.ask-to, .ask-tools > :not(.ask-talk, [type="submit"])) {
   display: none;
 }
-.say-bar:not(:focus-within):has(textarea:placeholder-shown) .ask-tools {
+.say-bar:not([data-used]):has(textarea:placeholder-shown) .ask-tools {
   flex: none;
 }
-.say-bar:not(:focus-within):has(textarea:placeholder-shown) textarea {
+.say-bar:not([data-used]):has(textarea:placeholder-shown) textarea {
   flex-basis: 0;
 }

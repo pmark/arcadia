@@ -426,6 +426,31 @@ describe("the rover world", () => {
     expect(window.location.hash).toBe("#/settings/pings");
   });
 
+  it("leaves the rovers where they are when Escape is pressed in the message box", async () => {
+    drawn.on = true;
+    await draw(sample([3, 6]));
+    const field = document.querySelector<HTMLTextAreaElement>(".say-bar textarea")!;
+    await act(async () => { field.focus(); await settle(); });
+    expect(document.querySelector(".say-bar")!.hasAttribute("data-used")).toBe(true);
+    const asked = question();
+    await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await settle(); });
+    expect(question()).toBe(asked);
+    await act(async () => { document.querySelector(".world-foot")!.dispatchEvent(new Event("pointerdown", { bubbles: true })); await settle(); });
+    expect(document.querySelector(".say-bar")!.hasAttribute("data-used")).toBe(false);
+  });
+
+  it("keeps the message box, and the question in it, while the host is asked again", async () => {
+    const source = createFixtureSource({ latencyMs: 0 });
+    await draw(source);
+    const field = document.querySelector<HTMLTextAreaElement>(".say-bar textarea")!;
+    await typeMessage(field, "Make copying easier.");
+    await sendMessage();
+    expect(document.querySelector(".ask-question")).not.toBeNull();
+    await act(async () => { window.dispatchEvent(new Event("offline")); document.dispatchEvent(new Event("visibilitychange")); await settle(); });
+    expect(document.querySelector(".say-bar textarea")).toBe(field);
+    expect(document.querySelector(".ask-question")).not.toBeNull();
+  });
+
   it("routes new words from the message box beside an open request", async () => {
     const source = createFixtureSource({ latencyMs: 0 });
     const say = vi.fn(source.say.bind(source));
