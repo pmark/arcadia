@@ -31,7 +31,7 @@ Operator's job here is to keep the list small and honest, then make starting eas
 | Work that waits for it, most first | It frees agents |
 | Waited 5 days or more | It should not be put off again |
 | Opens later steps of its group, most first | It moves a launch along |
-| Everything else | Oldest, then shortest |
+| Everything else | Oldest day, then shortest |
 
 Groups written by hand are lists in order, so a later step waits for the first open one, unless that one was put off with no day to come back. The operator's own steps in the first three rows never wait for their group. An agent's step always waits for the one before it, put off or not, because that one may be the operator's OK; only the operator's first choice passes. Deploys and plan steps only share a heading and never hold each other back.
 

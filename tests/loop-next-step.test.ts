@@ -77,6 +77,13 @@ describe("the next best step", () => {
     expect(entry("tell-brief", { verdict: "watch", until: days(2) }, { verdict: "tell-now", until: days(1) })).toBe(days(2));
     expect(entry("tell-brief", { verdict: "unread", until: days(1) })).toBe(days(9));
     expect(entry("watch")).toBeNull();
+    expect(operatorSince({ verdict: "tell-brief", earlier: [], firstSeenAt: days(9), reopenedAt: days(1), endedAt: null })).toBe(days(1));
+  });
+
+  it("asks about a step with every part ticked, even behind an open one", () => {
+    const ticked = { instructions: [{ text: "Save it" }], checked: [0] };
+    const { finished, behind } = sort([{ code: "ONE", group: "G" }, { code: "TWO", group: "G", step: ticked }]);
+    expect([finished.map(({ code }) => code), behind]).toEqual([["TWO"], []]);
   });
 
   it("sends a bare step to be prepared first, unless it is urgent", () => {

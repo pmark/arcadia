@@ -6,10 +6,10 @@ import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { PRIORITY_STALE, priorityHref, useWorkPriority } from "../components/WorkPriority.tsx";
 import { useBump, useOverHttp, useRead, useSourceWithRefresh, useWrite } from "../client/data.tsx";
-import { launchRefusal } from "../client/launchProgress.ts";
+import { launchRefusal, mayAskAgain, pendingLaunch } from "../client/launchProgress.ts";
 import { newLaunch, sendLaunch } from "../client/launchStep.ts";
 import { homeReadsLive, useHomeReadRetry, useHomeReadsLive } from "../client/network.ts";
-import { endVisit, useNextVisit } from "../client/nextVisit.ts";
+import { endVisit, placeIn, useNextVisit } from "../client/nextVisit.ts";
 import { href } from "../client/router.ts";
 import { useSitesWaiting } from "../client/siteWaiting.ts";
 import { useTalk } from "../client/talk.tsx";
@@ -74,9 +74,7 @@ export function NextStepView({ next, projects, board, live, requests = 0 }: { ne
   const [left, setLeft] = useState<Undo | null>(null);
   const projectOf = (slug: string) => projects.find((project) => project.slug === slug) ?? null;
   const { run } = visit;
-  const going = run ? run.ids.flatMap((id) => next.order.find((step) => step.id === id) ?? []) : [];
-  const list = run && going.length ? going : next.order;
-  const index = Math.max(0, list.findIndex(({ id }) => !visit.skipped.includes(id)));
+  const { going, list, index } = placeIn(next.order, visit);
   const current = list[index];
   // Passing over the last one comes back round to the first.
   const pass = () => setVisit({ skipped: list.every(({ id }) => id === current.id || visit.skipped.includes(id)) ? visit.skipped.filter((id) => !list.some((step) => step.id === id)) : [...visit.skipped, current.id] });
@@ -187,7 +185,7 @@ function NotForMe({ step, board, live, onLeft }: { step: NextStep; board: Board 
   const [asked, setAsked] = useState<"asking" | "failed" | keyof typeof SENT | null>(null);
   const code = step.target.id;
   const row = board?.steps.find((other) => other.code === code);
-  const mark = (patch: StepPatch, line: string, back: StepPatch) => void run((source) => source.markStep(code, { ...patch, ...(row?.selectionRevision ? { expectedRevision: row.selectionRevision } : {}) }))
+  const mark = (patch: StepPatch, line: string, back: StepPatch) => void run((source) => source.markStep(code, { ...patch, ...(step.revision ? { expectedRevision: step.revision } : {}) }))
     .then((saved) => saved && onLeft({ line, undo: (source) => source.markStep(code, back) }));
   const week = dateChoices(new Date())[0];
   const ask = async () => {
@@ -345,7 +343,9 @@ function Hand({ hand, named, board, live }: { hand: HandOver[]; named: (slug: st
   const { source, refresh } = useSourceWithRefresh();
   // What the operator chose to leave for now starts unticked.
   const [ticks, setTicks] = useState<Readonly<Record<string, boolean>>>({});
-  const ticked = ({ code, held }: HandOver) => ticks[code] ?? !held;
+  // A tick from before it was put on hold doesn't count after.
+  const tickOf = ({ code, held }: HandOver) => `${code}${held ? ":held" : ""}`;
+  const ticked = (step: HandOver) => ticks[tickOf(step)] ?? !step.held;
   const [sending, setSending] = useState(false);
   const [said, setSaid] = useState("");
   const blocked = board && (!board.launch.on ? board.launch.reason ?? "Starting agents is off on this computer." : board.killed ? "The OFF switch is set, so nothing starts." : null);
@@ -361,7 +361,9 @@ function Hand({ hand, named, board, live }: { hand: HandOver[]; named: (slug: st
         count.changed++;
         continue;
       }
-      const entry = newLaunch(step);
+      // An earlier press nobody knows the end of is asked again with its own key, never as a second start.
+      const earlier = pendingLaunch(code);
+      const entry = mayAskAgain(step, earlier) ? earlier : newLaunch(step);
       if (!entry) continue;
       const answer = await sendLaunch(source, step, entry);
       if (answer) count[answer.kind === "saved" ? "started" : answer.kind === "refused" ? "refused" : "unknown"]++;
@@ -379,7 +381,7 @@ function Hand({ hand, named, board, live }: { hand: HandOver[]; named: (slug: st
           return (
             <li key={step.code}>
               <label className="row next-pick">
-                <input type="checkbox" checked={ticked(step)} disabled={sending} onChange={({ target }) => setTicks((was) => ({ ...was, [step.code]: target.checked }))} />
+                <input type="checkbox" checked={ticked(step)} disabled={sending} onChange={({ target }) => setTicks((was) => ({ ...was, [tickOf(step)]: target.checked }))} />
                 <span className="grow">{handTitle(step)}<span className="t-small next-where">{named(step.project)}{step.held ? ". You left this for now." : ""}</span></span>
               </label>
               {why && <p className="t-small"><StatusGlyph status="waiting" size="sm" /> {why}</p>}
@@ -411,7 +413,8 @@ function Prepare({ steps, named, live }: { steps: NamedStep[]; named: (slug: str
     // One at a time: a project's coordinator answers one message before the next.
     for (const { code, project, revision } of left) {
       const result = await send(project, PREPARE_WORDS, { about: { kind: "step", code }, quiet: true });
-      if (!result) failed++;
+      // Sent, but no answer came or only an error did: it can be asked again.
+      if (!result || result.reply === null || result.reply?.from.kind === "system") failed++;
       else {
         remember(code, revision ?? "");
         sent++;

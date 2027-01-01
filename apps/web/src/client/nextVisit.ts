@@ -4,6 +4,7 @@
  * nothing about it, and a closed tab starts from the best step again.
  */
 import { useState } from "react";
+import type { NextStep } from "../../../../src/loop/nextStep.ts";
 
 export interface Run { ids: string[]; minutes: number }
 export interface Visit { skipped: string[]; run: Run | null }
@@ -15,7 +16,7 @@ const KEY = "arcadia.next-step";
 const NONE: Visit = { skipped: [], run: null };
 const words = (value: unknown): value is string[] => Array.isArray(value) && value.every((entry) => typeof entry === "string");
 
-function saved(): Visit {
+export function savedVisit(): Visit {
   try {
     const value = JSON.parse(sessionStorage.getItem(KEY) ?? "null") as (Partial<Visit> & { at?: number }) | null;
     if (!value || Date.now() - (value.at ?? 0) > LASTS_MS) return NONE;
@@ -34,11 +35,18 @@ function store(visit: Visit): void {
   }
 }
 
+/** The step to show now, and the steps it is one of: those of the sitting while any is left, else all of them. Zen's home names this same step. */
+export function placeIn(order: readonly NextStep[], { skipped, run }: Visit): { going: NextStep[]; list: readonly NextStep[]; index: number } {
+  const going = run ? run.ids.flatMap((id) => order.find((step) => step.id === id) ?? []) : [];
+  const list = going.length ? going : order;
+  return { going, list, index: Math.max(0, list.findIndex(({ id }) => !skipped.includes(id))) };
+}
+
 /** The sitting is over and has been said so: the next visit starts from the best step. */
 export const endVisit = (): void => store(NONE);
 
 export function useNextVisit(): [Visit, (change: Partial<Visit>) => void] {
-  const [visit, setVisit] = useState(saved);
+  const [visit, setVisit] = useState(savedVisit);
   return [visit, (change) => {
     const next = { ...visit, ...change };
     setVisit(next);

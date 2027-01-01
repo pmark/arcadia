@@ -335,6 +335,8 @@ export interface TriageEntry {
   why: string;
   /** When the verdict or level last changed. */
   changedAt: string;
+  /** When it last came back after it had ended. */
+  reopenedAt?: string;
   /** Earlier verdicts, oldest first, at most ten. */
   earlier: { verdict: TriageVerdict; until: string }[];
   /** Whether it was ever the operator's to act on. */
@@ -365,10 +367,11 @@ export function readTriageRecord(stateDir: string): TriageRecord {
 const told = (verdict: TriageVerdict) => verdict === "tell-now" || verdict === "tell-brief" || verdict === "let-go";
 
 /** Since when this item has been the operator's to act on without a break: never counted from before its turn came, or from while it was parked. Null while it isn't theirs. */
-export function operatorSince(entry: Pick<TriageEntry, "verdict" | "earlier" | "firstSeenAt" | "endedAt">): string | null {
+export function operatorSince(entry: Pick<TriageEntry, "verdict" | "earlier" | "firstSeenAt" | "endedAt" | "reopenedAt">): string | null {
   if (entry.endedAt || !told(entry.verdict)) return null;
   // A read that failed in between says nothing about whose turn it was.
-  return entry.earlier.filter(({ verdict }) => !told(verdict) && verdict !== "unread").at(-1)?.until ?? entry.firstSeenAt;
+  const turn = entry.earlier.filter(({ verdict }) => !told(verdict) && verdict !== "unread").at(-1)?.until ?? entry.firstSeenAt;
+  return entry.reopenedAt && Date.parse(entry.reopenedAt) > Date.parse(turn) ? entry.reopenedAt : turn;
 }
 
 /** Older records appended a second entry when a key returned. Keep its latest state and earlier operator involvement. */
@@ -426,6 +429,7 @@ export function foldTriage(record: TriageRecord, result: Triage, endedBy: (key: 
       entry.endedAt = null;
       entry.ending = null;
       entry.changedAt = at;
+      entry.reopenedAt = at;
     }
     if (entry.verdict !== item.verdict) entry.earlier = [...entry.earlier, { verdict: entry.verdict, until: at }].slice(-10);
     if (entry.verdict !== item.verdict || entry.level !== item.level) entry.changedAt = at;
