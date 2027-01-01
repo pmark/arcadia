@@ -129,11 +129,66 @@ brief stays available as the fallback.
    on purpose. It runs only as an approved Plan task that names its bound: at most 3 pairs per
    case (at most 18 worker runs in all), inside the Project's existing `maxStartsPerDay` and
    `maxAttempts`, and under the spend guard (`arcadia spend check` before any claim of spend).
-   Missing approval is reported before anything runs. The lean brief exists behind its switch
-   (below), but no approved task yet authorizes extra worker runs for sampling. Saved evidence
-   and fixtures are the only inputs so far.
+   Card `card_310d8b0c0b`, option `a`, approves this benchmark. Verify the operator's answer
+   and use the sample-only launch below. If the guarded path is unavailable, record zero starts
+   and prepare the candidate before collecting live evidence.
 5. **Publish** the script's output with the revision of the code that produced it, in
    `docs/reports/`, next to the JSON.
+
+### Launching a bounded sample
+
+Use the configured host's `arcadia` and leave its worker and coordinator defaults alone.
+Before starting, confirm the CLI and every watcher of this loop state (the app and any timer)
+are running the revision that recognizes sample claims. An older watcher could restart a
+failed sample automatically and invalidate the cap.
+Create a separate Arcadia plan named `Worker startup benchmark samples`. Keep it paused
+and give it fresh agent tasks with no dependencies on ordinary work. Create matched task
+copies with identical titles, acceptance criteria and persona on both sides. Use synthetic,
+local-only work whose result can be graded from a summary and local diff or check output.
+For the multi-agent case, use two independent tasks against one short synthetic request, with
+Ellis for member 1 and Mira for member 2. Give both members exactly the same request text in
+both arms and dispatch them together when the Project's concurrency limit allows it.
+
+Record the task IDs, case, pair number, side, member, expected checkout revision, harness,
+model, effort and intended cache condition before dispatch. Run `arcadia spend check
+--provider <claude|codex> --launch-env stripped --json` and retain the verdict for each
+provider used. Proceed only on a fresh clear verdict. Then run one command per worker:
+
+```sh
+arcadia loop startup-sample <task-id> <slot> --harness <claude|codex> --model <model> --effort <effort> --request '<same synthetic request, up to 1200 characters>' --json
+```
+
+The slot is `build`, `investigate` or `multi`, followed by `1` to `3`, `current` or `lean`,
+and the worker member number, all separated by dashes. `build-1-current-1` starts the first
+Ellis control. `multi-1-lean-2` starts Mira on the lean side of the first multi-agent pair.
+The command rechecks authorization and spend and uses the normal locked worker launch,
+including the Project's daily and concurrency rails. It reserves one slot per attempt, including
+a claimed start that fails before telemetry. Each multi-agent worker consumes its own slot.
+The 18-start ceiling applies across all slots. Samples use fresh sessions, with restart,
+retry and Resume disabled for sample attempts. Record any refused or unknown start. Keep
+its receipt even if it has no transcript. A failed claim consumes its slot and is never reused.
+The command uses short requests and fresh sessions. Report long-request or resume strata
+as unmeasured.
+
+### Evidence for Quinn
+
+- Match by case, pair number and member before aggregating a multi-agent arm. Every member
+  needs an opposite-arm match. Each arm needs its own timing from its first dispatch to its
+  earliest useful action and last end. Sum its tokens, attempts and steps independently.
+  The request digest groups workers within an arm, but it can repeat across arms.
+- For each claimed slot preserve the attempt/run IDs, expected and observed variant, revision,
+  model, effort, harness, fresh/resumed and cache state, permission fingerprint, guard outcomes,
+  first-call total/uncached/cached input, dispatch-to-useful-action time, and whole-attempt time,
+  input/output, context retrievals, steps and retries. Record launcher failures, fallbacks,
+  absent useful actions, refusals and unknown values. A lean slot that falls back to current
+  stays counted but cannot form a pair. A known pin mismatch also excludes that pair.
+- Validate pairs with `pairMismatches`, keep cold and warm separate, and retain the reasons
+  for exclusions. Report actual starts and claimed starts against 18, plus pairs by case
+  against 3. Review both sides' guard outcomes independently of their matching fingerprints.
+- Give matched outputs, local diffs or check results, and the original acceptance rubric to
+  Quinn under neutral labels. Remove variant labels, IDs, paths and identifying references.
+  Keep the label key and side-labelled telemetry separate until Quinn has returned blind grades.
+  Suppress private prompt and transcript text from the published measurements.
 
 ## Task-scoped brief
 

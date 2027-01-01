@@ -16,6 +16,7 @@ import { isHostDeployTask, isOperatorTask, isVisionBoardProof } from "./model.js
 import { notYours } from "./notYours.js";
 import { PERSONAS } from "./personas.js";
 import type { DecisionCard, LoopPlan, LoopProject, LoopTask, TaskAttempt } from "./types.js";
+import { sampleAttempt } from "./startupSample.js";
 
 /** Set to 0 to put every failure back in front of the operator at once. */
 export const RECOVERY_ENV = "ARCADIA_RECOVERY";
@@ -95,7 +96,7 @@ export function recoveryFor(project: LoopProject, task: LoopTask, card: Decision
   if (plan.status !== "approved" && !isHandPlan(plan)) return null;
   if (task.onHold || isOperatorTask(task) || isHostDeployTask(project, task, env) || task.boardCode?.startsWith("DEPLOY-")) return null;
   // Help over time's grant covers one attempt, and the vision proof is only as good as an unprompted run.
-  if (attempt.launchedBy === "help" || attempt.resetByOperator || isVisionBoardProof(project.slug, plan.title, task)) return null;
+  if (attempt.launchedBy === "help" || sampleAttempt(attempt) || attempt.resetByOperator || isVisionBoardProof(project.slug, plan.title, task)) return null;
   // The same ceiling the loop puts on a question that keeps coming back.
   if (task.attempts.filter((item) => !item.usageLimited).length >= project.settings.maxAttempts * 3) return null;
 

@@ -728,6 +728,18 @@ export function registerLoopCommands(program: Command): void {
       ]);
     })());
 
+  common(loop.command("startup-sample <taskId> <slot>").description("Launch one guarded worker startup benchmark sample")
+    .requiredOption("--harness <id>", "Pin claude or codex for this sample", directHarnessId)
+    .requiredOption("--model <id>", "Pin the worker model")
+    .requiredOption("--effort <level>", "Pin the worker effort")
+    .requiredOption("--request <text>", "Quote the same short synthetic request for every worker in a pair"))
+    .action((taskId: string, slot: string, options: Opts & { harness: string; model: string; effort: string; request: string }) => run(async () => {
+      const loopApi = api(options);
+      const harness = resolveHarness(options.harness);
+      const result = await loopApi.launchStartupSample(taskId, slot, harness, options, { launcher: workerLauncher(loopApi, { harness: harness.id }) });
+      print(options, result, () => [`Claimed startup sample ${slot} as attempt ${result.attemptId}.`]);
+    })());
+
   common(loop.command("run").description("Run a tick every few minutes until stopped. Does nothing while the loop is off; safe to leave running")
     .option("--every <minutes>", "Minutes between ticks", "10")
     .option("--harness <id>", HARNESS_HELP, directHarnessId)

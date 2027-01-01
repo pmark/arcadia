@@ -2,6 +2,24 @@
   "schema": "arcadia-not-built-v1",
   "items": [
     {
+      "id": "NB-worker-startup-live-samples",
+      "asked": "Use the three case types and paired protocol in docs/design/worker-startup/README.md. Respect the project daily-start cap, attempt cap, and a fresh spend check on each provider used. Use only normal authorized worker launch paths.",
+      "askedSource": "Collect bounded paired startup samples, acceptance criterion 2 (worker brief)",
+      "built": "A host-only startup-sample command uses the existing locked launch, with a card-bound budget and a variant isolated to each fresh sample. The design records the run and evidence procedure.",
+      "missing": "Live Ellis, Mira and multi-agent pairs on the configured host after the guarded launch candidate is available there. No benchmark provider was used.",
+      "share": "0 of 18 maximum sample starts",
+      "status": "open"
+    },
+    {
+      "id": "NB-worker-startup-blind-qa-evidence",
+      "asked": "Give Quinn anonymized paired outputs for blind grading, startup and whole-attempt telemetry, permission fingerprints, guard outcomes and the count of starts against the cap. Identify missing or unmatchable evidence.",
+      "askedSource": "Collect bounded paired startup samples, acceptance criterion 5 (worker brief)",
+      "built": "The worker startup design defines the blind packet, per-worker startup and whole-attempt fields, guard outcomes, matching and exclusions, and separate accounting for each multi-agent worker.",
+      "missing": "An anonymized output packet with matched live startup and whole-attempt telemetry, permission fingerprints and guard results. Sampling must precede blind QA.",
+      "share": "0 live pairs",
+      "status": "open"
+    },
+    {
       "id": "NB-one-conversation-ideas-live-agents",
       "asked": "At least 40 invented messages (ideas, requests, questions and mixes, some as spoken) run through each coordinator agent the host has. No idea starts work. Every miss is listed in the report.",
       "askedSource": "Keep ideas with a Start button, and start clear requests at once, acceptance criterion 4 (worker brief)",

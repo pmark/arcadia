@@ -36,7 +36,8 @@ import { STANDING_OPTION, addStanding, readStanding, standingMatch, standingShap
 import { answerForOption, ASK_DETAIL_MAX, askOptions, describeAsk, readAsks, permitWaitMinutes, recordAskCard, sameAsk, sameRequest, workerAutoMode, writeAskAnswer, type PermitAsk } from "./permit.js";
 import { parseFrontmatter } from "../timeline/collectors/governed.js";
 import { neverAutoApproved, plainForPermit, worthAnotherWay, type PlainAsk } from "./plain.js";
-import { chooseScope, type BriefFallback, type BriefVariant } from "./briefScope.js";
+import { chooseScope, LEAN_BRIEF_ENV, type BriefFallback, type BriefVariant } from "./briefScope.js";
+import { sampleAttempt, sampleVariant } from "./startupSample.js";
 import { buildPersonaBrief, personaName, readMemoryIndex } from "./personas.js";
 import { listProjectSkills } from "./skills.js";
 import { activePlugins } from "./plugins.js";
@@ -56,6 +57,8 @@ import type { VisionCheckpoints } from "./visionCheckpoint.js";
 import { beginDispatch } from "./startupTelemetry.js";
 
 export interface TickDeps {
+  /** Host-only inputs for one locked startup benchmark launch. */
+  startupSample?: { taskId: string; requestKey: string; choice: ModelChoice; request: string };
   deployHost?: DeployHost;
   deployApp?: DeployApp | null;
   store: LoopStore;
@@ -746,6 +749,7 @@ async function restartAttempt(deps: TickDeps, slug: string, taskId: string, stal
   if (!task || !stalled || task.status !== "running") return { ok: false, reason: "the task changed meanwhile." };
   // Help over time's grant covers exactly one attempt; a replacement would need its own authority.
   if (stalled.launchedBy === "help") return { ok: false, reason: "it was help over time's one authorized attempt, which is never restarted." };
+  if (sampleAttempt(stalled)) return { ok: false, reason: "startup sample attempts are never restarted." };
   if (task.withdrawn) return { ok: false, reason: "the task was withdrawn from its plan." };
   if (task.scheduleId && scheduledHeld(deps, at)) return { ok: false, reason: "scheduled work is paused by the loop or an attention setting." };
   if (deps.store.isKilled()) return { ok: false, reason: "the loop's OFF switch is set." };
@@ -848,7 +852,7 @@ interface BriefChoice {
   reason?: BriefFallback;
 }
 
-function briefFor(deps: TickDeps, project: LoopProject, plan: LoopPlan, task: LoopTask, attemptId: string, suffix = ""): BriefChoice {
+function briefFor(deps: TickDeps, project: LoopProject, plan: LoopPlan, task: LoopTask, attemptId: string, suffix = "", sample?: BriefVariant): BriefChoice {
   const history = [
     ...task.attempts.filter((attempt) => attempt.summary).map((attempt) => `Attempt by ${attempt.persona} ended ${attempt.outcome}: ${attempt.summary}`),
     ...answersForTask(deps.store.readCards(), project.slug, task.id, task.askedKeys)
@@ -860,14 +864,15 @@ function briefFor(deps: TickDeps, project: LoopProject, plan: LoopPlan, task: Lo
   const previous = job && project.tasks.filter((item) => item.scheduleId === job.id && item.id !== task.id)
     .reverse().map((item) => item.attempts.at(-1)?.summary).find((summary) => summary && summary !== "No change.");
   const scheduled = job ? `\n\nThis is one scheduled run. Use read-only tools for checks. Deploying, publishing, spending, deleting, and sending messages each need fresh approval. If you verified there is nothing new to report, return a done outcome with summary exactly "No change." and no links or artifacts.\nPrevious result: ${previous ?? "No previous run."}` : "";
-  const input = { project, plan, task, attemptId, history, artifacts: artifactsEnabled(deps.env), plugins };
+  const input = { project, plan, task, attemptId, history, artifacts: artifactsEnabled(deps.env), plugins, startupSample: sample !== undefined };
   // The vision checkpoint is observed once per dispatch, whichever brief goes out.
   const vision = deps.visionCheckpoints?.observe("handoff", { kind: "worker", project: project.slug, task: task.id })?.lines;
   const finish = (brief: string): string => `${brief}${scheduled}${vision?.length ? `\n\n${vision.join("\n")}` : ""}${suffix}`;
   const current = finish(buildPersonaBrief(input));
   // Selection runs after dispatch chose the task, persona and agent; it changes none of them.
+  const scopeEnv = sample ? { [LEAN_BRIEF_ENV]: sample === "lean" ? "1" : "0" } : deps.env;
   const choice = chooseScope({
-    project, task, stateDir: deps.store.stateDir, env: deps.env, skills: listProjectSkills(project.repoPath),
+    project, task, stateDir: deps.store.stateDir, env: scopeEnv, skills: listProjectSkills(project.repoPath),
     memoryIndex: readMemoryIndex(project, Number.MAX_SAFE_INTEGER), planWords: [plan.title, plan.outcome]
   });
   if (choice.variant === "current") return { brief: current, variant: "current", reason: choice.fallback };
@@ -1396,12 +1401,23 @@ export async function startTask(
     report.skipped = "Deployments wait for Launch on the Focus Board.";
     return null;
   }
+  const readCards = () => deps.store.readCards();
+  const variant = sampleVariant(project, plan, task, readCards, requestKey);
+  const sample = variant ? deps.startupSample : undefined;
+  if (variant && (sample?.taskId !== task.id || sample.requestKey !== requestKey || launchedBy !== "operator" || recovery || retry || fixTarget(task))) {
+    throw new Error("Startup samples can only be launched explicitly as fresh benchmark tasks.");
+  }
+  const workerTask = sample ? { ...task, modelChoice: sample.choice, ask: sample.request } : task;
+  // The ordinary request reader resolves the task in its project. The short,
+  // synthetic request is provided in full for this sample and never persisted.
+  const briefProject = sample ? { ...project, tasks: project.tasks.map((item) => item.id === taskId ? workerTask : item) } : project;
   const attemptId = newId("att");
   // Dispatch is timed from here, before the brief's context is selected (startupTelemetry.ts).
   const dispatch = beginDispatch();
-  const chosen = briefFor(deps, project, plan, task, attemptId, recovery ? `\n\n${recoveryNote(recovery)}` : "");
+  const suffix = recovery ? `\n\n${recoveryNote(recovery)}` : "";
+  const chosen = briefFor(deps, briefProject, plan, workerTask, attemptId, suffix, variant);
   const brief = chosen.brief;
-  const startup = dispatch.end(project, task, launchedBy, chosen);
+  const startup = dispatch.end(project, workerTask, launchedBy, chosen);
   const prior = priorOf(task, attemptId);
   // One worker per task: an earlier worker that is somehow still running blocks a new one.
   if (prior?.workerId) {
@@ -1444,6 +1460,14 @@ export async function startTask(
       }
       // A caller's own final check (a hand launch's reviewed revision, help over time's live request); ticks pass none.
       recheck?.(fresh, at);
+      if (variant) {
+        const freshTask = fresh.tasks.find((item) => item.id === taskId);
+        const freshPlan = fresh.plans.find((item) => item.id === planId);
+        if (!freshTask || !freshPlan || !isDeepStrictEqual(task, freshTask) || !isDeepStrictEqual(plan, freshPlan)) {
+          throw new Error("The startup sample changed before its attempt could be claimed.");
+        }
+        sampleVariant(fresh, freshPlan, freshTask, readCards, requestKey);
+      }
       if (retry) {
         const stopped = fresh.tasks.find((item) => item.id === taskId);
         if (!stopped || !isDeepStrictEqual(stopped, retry)) throw new Error(`"${retry.title}" changed meanwhile, so nothing was started.`);
@@ -1488,7 +1512,7 @@ export async function startTask(
       return { taskId: task.id, attemptId, persona: task.persona };
     }
     preparingRelease = false;
-    handle = await deps.launcher.start({ agent, project, plan, task, attemptId, brief, prior, startup, ...(chosen.fallback ? { fallback: chosen.fallback } : {}) });
+    handle = await deps.launcher.start({ agent, project, plan, task: workerTask, attemptId, brief, prior, startup, ...(chosen.fallback ? { fallback: chosen.fallback } : {}) });
   } catch (error) {
     const summary = `${preparingRelease ? "Deployment did not start" : "The worker did not start"}: ${(error as Error).message}`;
     const starts = startsBeforeRetry;
@@ -1953,6 +1977,7 @@ export function resumableAttempt(task: LoopTask): TaskAttempt | null {
 
 /** Why the operator can't resume this task's session right now, or null. */
 export function resumeRefusal(task: LoopTask): string | null {
+  if (task.attempts.some(sampleAttempt)) return "Startup sample attempts cannot be resumed.";
   if (task.withdrawn) return `"${task.title}" was withdrawn from its plan.`;
   if (task.status === "running") return `${task.title} is running; wait for it to finish, then resume.`;
   if (task.status === "ready") return task.attempts.length ? `"${task.title}" is queued for a fresh worker already.` : `"${task.title}" hasn't run yet; launch it instead.`;

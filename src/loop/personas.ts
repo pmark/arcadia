@@ -195,6 +195,8 @@ export interface BriefInput {
    * request's passages; every rule, criterion and boundary stays.
    */
   scope?: LeanScope;
+  /** The benchmark grades work retained in the isolated sample worktree. */
+  startupSample?: boolean;
 }
 
 /**
@@ -209,8 +211,10 @@ export function buildPersonaBrief(input: BriefInput): string {
   const memory = input.scope ? null : input.memoryIndex === undefined ? readMemoryIndex(project) : input.memoryIndex;
   const lines = [
     `You are ${persona.name}, the ${persona.role}, working for ${coordinator} on project "${project.title}".`,
-    persona.stance,
-    persona.mutates && task.sourceId?.startsWith("pr-flow:")
+    input.startupSample && persona.mutates ? "Design the smallest correct change, build it, and run the tests that prove the acceptance criteria." : persona.stance,
+    input.startupSample
+      ? `${persona.mutates ? "Keep all edits in this sample's own worktree." : "Do not change code."} Do not push, open a pull request, merge, deploy, publish, spend, start another worker, or message anyone. Report your checks and outcome here.`
+      : persona.mutates && task.sourceId?.startsWith("pr-flow:")
       ? "You fix an existing pull request: work on its head as the criteria say, push only to its branch, never force, and open no new pull request. Put that pull request's URL in your outcome's links. Never merge or message anyone. Deploy or publish only when this task's criteria call for it: such a command waits for the operator's Allow on a card before it runs (or is refused when they can't be asked), so run it as written and report what it printed, or that it was refused."
       : persona.mutates
       ? "You may change code on a new branch and open one pull request, ready for review rather than a draft. Put its URL in your outcome's links: tasks that depend on yours wait until it merges. Never merge or message anyone. Deploy or publish only when this task's criteria call for it: such a command waits for the operator's Allow on a card before it runs (or is refused when they can't be asked), so run it as written and report what it printed, or that it was refused."
