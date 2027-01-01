@@ -52,9 +52,6 @@ const personas = Object.keys(specialties) as PersonaId[];
 const filler = new Set(["a", "an", "the", "this", "my", "some", "to", "for", "at", "can", "you", "please", "who", "should", "someone", "agent"]);
 const wordsOf = (words: string) => words.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 const taskWords = (words: string) => wordsOf(words).filter((word) => !filler.has(word));
-const taskCues = personas.flatMap((persona) =>
-  specialties[persona].cues.map((cue) => ({ persona, words: taskWords(cue) }))
-).sort((a, b) => b.words.length - a.words.length);
 
 function oneTypo(query: string, word: string): boolean {
   if (query.length < 5 || Math.abs(word.length - query.length) > 1) return false;
@@ -92,28 +89,4 @@ export function agentsMatching(query: string, nameOf: (persona: PersonaId) => st
   return candidates.filter(({ words }) => queryWords.every((word) =>
     words.has(word) || [...words].some((candidate) => oneTypo(word, candidate))
   ));
-}
-
-const phraseAt = (words: readonly string[], phrase: readonly string[], start: number) =>
-  phrase.length > 0 && phrase.every((word, i) => word === words[start + i]);
-
-/** Local cues while writing. A name wins within its clause; longer work phrases win over overlapping words. */
-export function draftAgentSuggestions(text: string, nameOf: (persona: PersonaId) => string) {
-  const names = personas.map((persona) => ({ persona, words: wordsOf(nameOf(persona)) }));
-  const ids = new Set<PersonaId>();
-  for (const clause of text.split(/[.!?;\n]+|\bseparately\b/i)) {
-    const originalWords = wordsOf(clause);
-    const named = names.filter(({ words: name }) => originalWords.some((_, i) => phraseAt(originalWords, name, i)));
-    if (named.length) {
-      named.forEach(({ persona }) => ids.add(persona));
-      continue;
-    }
-    const words = originalWords.filter((word) => !filler.has(word));
-    for (let i = 0; i < words.length;) {
-      const cue = taskCues.find(({ words: phrase }) => phraseAt(words, phrase, i));
-      if (cue) ids.add(cue.persona);
-      i += cue?.words.length ?? 1;
-    }
-  }
-  return [...ids].map((persona) => ({ persona, name: nameOf(persona), label: specialties[persona].label }));
 }

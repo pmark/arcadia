@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { usePersonaNames } from "../client/personaNames.tsx";
 import { personaName } from "../contract/personaNames.ts";
-import { agentsMatching, draftAgentSuggestions } from "../design/agentMentions.ts";
+import { agentsMatching } from "../design/agentMentions.ts";
 import { Insignia } from "./Insignia.tsx";
 
 /** An @ mention being written, as opposed to an email address or a finished mention. */
@@ -26,7 +26,6 @@ export function useAgentMentions(field: RefObject<HTMLTextAreaElement | null>, t
   const searching = lookup !== null;
   const target = lookup ?? mention;
   const agents = target ? agentsMatching(target.query, personaName, searching ? "task" : "name") : [];
-  const suggestions = target ? [] : draftAgentSuggestions(text, personaName);
 
   useLayoutEffect(() => {
     if (searching) searchField.current?.focus();
@@ -132,25 +131,7 @@ export function useAgentMentions(field: RefObject<HTMLTextAreaElement | null>, t
       </p>}
     </div>
   );
-  const hints = (
-    <div className="ask-agent-hints row-tight" aria-live="polite" aria-atomic="true">
-      {suggestions.length > 0 && (
-        <>
-          <span className="t-small">Agent suggestions</span>
-          <ul className="row-tight" aria-label="Agent suggestions">
-            {suggestions.map(({ persona, name, label }) => (
-              <li className="row-tight t-small" key={persona}>
-                <Insignia persona={persona} size="sm" decorative />
-                {name} · {label}
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-    </div>
-  );
-
-  return { button, picker, hints, close, edit, keyDown, closeIfMoved: (input: HTMLTextAreaElement) => {
+  return { button, picker, close, edit, keyDown, closeIfMoved: (input: HTMLTextAreaElement) => {
     if (mention && (input.selectionStart !== caret || input.selectionEnd !== caret)) close();
   } };
 }
