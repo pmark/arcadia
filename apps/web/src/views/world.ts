@@ -142,7 +142,7 @@ export interface Rover {
   justArrived: boolean;
   said: string;
   exact?: string;
-  /** The request in front: what waits on it and its minutes (`whyOf`). Absent when no record says. */
+  /** The request in front: what waits on it and its minutes (`whyFor`). Absent when no record says. */
   why?: string;
   lastDoneAt: string | null;
 }
@@ -266,10 +266,13 @@ function factsOf(front: Front, ranked: readonly RankedWork[]): Facts | null {
  * (src/loop/workSnapshot.ts). With nothing on record it says nothing, never
  * "unknown". Names too technical to show are only counted.
  */
-export function whyOf(facts: Facts | null, projects: Portfolio["projects"]): string | null {
+export function whyFor(front: Front, ranked: readonly RankedWork[], projects: Portfolio["projects"]): string | null {
+  const facts = factsOf(front, ranked);
   if (!facts) return null;
+  const own = inPlainWords(frontTitle(front), projects, "").title.replace(/[.?!]+$/, "");
   const names = facts.waitsOn ?? [];
-  const plain = names.map((name) => zenWords(plainTitle(name), projects)).filter((name): name is string => !!name).map((name) => name.replace(/[.?!]+$/, ""));
+  // Work that carries the request's own name is counted, so the line under it never repeats it.
+  const plain = names.map((name) => zenWords(plainTitle(name), projects)).filter((name): name is string => !!name).map((name) => name.replace(/[.?!]+$/, "")).filter((name) => name !== own);
   const waits = waitsOnWords(plain, names.length - plain.length);
   const minutes = facts.effort ? (facts.effort.minutes < 1 ? "under a minute" : facts.effort.minutes === 1 ? "about a minute" : `about ${facts.effort.minutes} minutes`) : null;
   const said = [waits && `${waits}.`, minutes && `It takes ${minutes}.`].filter(Boolean).join(" ");
@@ -279,9 +282,6 @@ export function whyOf(facts: Facts | null, projects: Portfolio["projects"]): str
 /** A rover's words with why its request matters after them, as their own sentence. */
 export const saidWithWhy = ({ said, why }: Pick<Rover, "said" | "why">): string =>
   why ? `${/[.?!…”"]$/.test(said.trim()) ? said.trim() : `${said.trim()}.`} ${why}` : said;
-
-/** Why one request matters and how long it takes, or null when no record says. */
-export const whyFor = (front: Front, ranked: readonly RankedWork[], projects: Portfolio["projects"]): string | null => whyOf(factsOf(front, ranked), projects);
 
 /** What is stuck here with nobody asking the operator about it: Arcadia has it, so the words say what it does next. */
 function handled(project: ProjectSummary, status: ProjectWorkStatus | undefined, projects: Portfolio["projects"], now: number): { ids: string[]; said: string } | null {
@@ -369,7 +369,7 @@ export function worldOf({ portfolio, statuses, fronts: asked, later, since, unch
   };
   const asksOf = (from: readonly Front[], fallback: string): Ask[] =>
     from.map((front): Ask => {
-      const why = whyOf(factsOf(front, ranked), portfolio.projects);
+      const why = whyFor(front, ranked, portfolio.projects);
       return { key: front.key, ...askWords(front, portfolio.projects, fallback), later: later.has(front.key), ...(why ? { why } : {}) };
     }).sort((a, b) => Number(a.later) - Number(b.later));
   const statusOf = new Map(statuses.map((status) => [status.project, status]));
@@ -393,7 +393,7 @@ export function worldOf({ portfolio, statuses, fronts: asked, later, since, unch
     const finished = since ? (project.recentTasks ?? []).filter((task) => task.outcome === "done" && !pending.has(task.id) && Date.parse(task.endedAt) > Date.parse(since)) : [];
     // Only this goal's own finished steps move its rover; on an older host, which doesn't say, nothing replays.
     const lately = goal ? finished.filter((task) => task.planId === goal.planId).length : 0;
-    const why = front && !unread ? whyOf(factsOf(front, ranked), portfolio.projects) : null;
+    const why = front && !unread ? whyFor(front, ranked, portfolio.projects) : null;
     const words = front ? askWords(front, portfolio.projects, SAID[state]) : { title: has && (state === "broken" || state === "hill") ? has.said : saidOf(state, project, status) };
     return {
       slug: project.slug,
@@ -476,8 +476,8 @@ export function airOf(rovers: readonly Rover[], unchecked: boolean): Air {
   if (!stuck.length && !hidden.length) return { kind: "clear", dust: 0, said: "Every project was read, and nothing has broken down." };
   const theirs = stuck.filter((rover) => !rover.you);
   const asked = stuck.filter((rover) => rover.you);
-  const who = !stuck.length ? "" : !asked.length ? " Arcadia has it in hand." : theirs.length ? ` Arcadia has ${named(theirs)} in hand, and asks you about ${named(asked)}.` : " Arcadia asks you about it.";
-  const why = [stuck.length && `${named(stuck)} broke down or ${stuck.length === 1 ? "is" : "are"} stuck`, hidden.length && `Arcadia can't read ${named(hidden)} and keeps trying`].filter(Boolean).join(", and ");
+  const who = !stuck.length ? "" : !asked.length ? " Arcadia has it in hand." : theirs.length ? ` Arcadia has ${named(theirs)} in hand, and ${named(asked)} ${asked.length === 1 ? "needs" : "need"} your answer.` : " It needs your answer.";
+  const why = [stuck.length && `Work stopped at ${named(stuck)}`, hidden.length && `Arcadia can't read ${named(hidden)} and keeps trying`].filter(Boolean).join(", and ");
   return { kind: "dust", dust: DUST_ON ? 0.3 + 0.4 * ((stuck.length + hidden.length) / rovers.length) : 0, said: `${why}.${who}` };
 }
 

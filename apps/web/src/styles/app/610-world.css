@@ -476,19 +476,21 @@
   flex: none;
   color: var(--color-ink-secondary);
 }
-.world-two > span {
+.world-two > span:not(.world-bar-steps) {
   display: block;
 }
+.next-step.world-next .tap-rows {
+  padding-block: var(--space-gap-related);
+}
 .world-requests li + li,
-.world-requests > details,
-.world-quiet > li + li {
+.world-projects > li + li {
   border-block-start: 1px solid var(--color-line-subtle);
 }
 .world-note {
   color: var(--color-ink-secondary);
 }
 .world-requests ul,
-.world-quiet {
+.world-projects {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -557,9 +559,16 @@
   display: grid;
   gap: var(--space-gap-tight);
 }
-.world-blocks {
-  display: grid;
-  gap: var(--space-gap-group);
+.world-projects > li > details > summary {
+  padding-block: var(--space-inset-control);
+}
+.world-projects [data-you] {
+  color: var(--color-ink-primary);
+}
+.world-projects .world-bar-steps {
+  max-width: calc(5 * var(--size-target-min));
+  height: var(--space-gap-tight);
+  margin-block: var(--space-gap-related) 0;
 }
 .world-table {
   /* Holds the cells' .sr-only words, which would otherwise widen the page past the scroll. */

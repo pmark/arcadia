@@ -129,7 +129,7 @@
   gap: var(--space-inset-control);
   min-width: 0;
 }
-.tap-row .grow > span {
+.tap-row .grow > span:not(.mark, .world-bar-steps) {
   display: block;
 }
 .tap-rows > * + *,

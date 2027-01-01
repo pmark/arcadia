@@ -1,10 +1,10 @@
 /**
  * The rover world without the graphics (docs/design/zen/rover-world.md, "The
  * list"): the operator's next best step, then every fact the scene is drawn
- * from, what each looks like out there, and the same moves. A table where there
- * is room for one; where there isn't, a card for each project that needs the
- * operator and a row for each that doesn't. It also stands in wherever the scene can't
- * be drawn.
+ * from, what each looks like out there, and the same moves. One card holds every
+ * project, a row each: what it wants or does now, and how far its goal is. The
+ * row opens to the rest. Where there is room, a button sets them out as a table.
+ * It also stands in wherever the scene can't be drawn.
  */
 import type { FlowPr } from "../contract/prFlow.ts";
 import type { Cover } from "./cover.ts";
@@ -53,16 +53,18 @@ export function WorldList({ world, asked, next, projects, live, released, maybeM
   onRovers: (() => void) | null;
 } & Moves) {
   const wide = useMedia("(min-width: 75rem)");
+  const [table, setTable] = useState(false);
   const working = world.rovers.reduce((n, rover) => n + rover.bots, 0);
   const moves = { onOpen, onLater };
   const groups = worldGroups(world.rovers);
   const names = new Map(world.rovers.map(({ slug, name }) => [slug, name]));
   const ready = world.launch ? [world.pad, ...world.rovers.map(({ pad }) => pad)].reduce((n, pad) => n + pad.ready.filter(({ phase }) => !phase).length, 0) : 0;
   const landed = [world.pad, ...world.rovers.map(({ pad }) => pad)].flatMap((pad) => pad.landed.map(({ title }) => title.replace(/[.\s]+$/, "")));
+  // With a step on top and a count on each row, what needs the operator is already said.
   const counts = [
-    asked > 0 && `${asked} ${asked === 1 ? "thing needs" : "things need"} you.`,
+    !next && asked > 0 && `${asked} ${asked === 1 ? "thing needs" : "things need"} you.`,
     working > 0 && `${working} ${working === 1 ? "agent is" : "agents are"} working.`,
-    released !== null && released > 0 && `${released} ${released === 1 ? "release" : "releases"} reached customers this week.`
+    released !== null && released > 0 && `${maybeMore ? `At least ${released}` : released} ${released === 1 ? "release" : "releases"} reached customers this week.`
   ].filter(Boolean).join(" ");
   return (
     <section className="world-list" aria-label="Every project, as a list">
@@ -87,7 +89,7 @@ export function WorldList({ world, asked, next, projects, live, released, maybeM
           <Changes titles={world.pad.ready.map(({ title }) => title)} />
         </section>
       )}
-      {wide ? <Table groups={groups} names={names} {...moves} /> : <Blocks groups={groups} names={names} {...moves} />}
+      {wide && table ? <Table groups={groups} names={names} {...moves} /> : <Projects groups={groups} names={names} {...moves} />}
       {world.guests.length > 0 && (
         <section className="panel world-block" aria-labelledby="world-guests">
           <h2 id="world-guests" className="t-heading">Working in no project here</h2>
@@ -97,11 +99,16 @@ export function WorldList({ world, asked, next, projects, live, released, maybeM
       <section className="panel world-block" aria-labelledby="world-today">
         <h2 id="world-today" className="t-title">Everything else</h2>
         {counts && <p>{counts}</p>}
-        {maybeMore && <p>Some releases couldn't be read, so there may be more.</p>}
+        {maybeMore && !released && <p>Some releases couldn't be read.</p>}
         {handled && <p>{handled}</p>}
         {landed.length > 0 && <p>{`Merged since you last looked: ${landed.slice(0, NAMED).join(", ")}${landed.length > NAMED ? `, and ${landed.length - NAMED} more` : ""}.`}</p>}
         <p>{world.weather.said}</p>
-        {onRovers && <button type="button" className="btn" onClick={onRovers}>Back to the rovers</button>}
+        {(wide || onRovers) && (
+          <div className="row">
+            {wide && <button type="button" className="btn" onClick={() => setTable(!table)}>{table ? "Show as a list" : "Show as a table"}</button>}
+            {onRovers && <button type="button" className="btn" onClick={onRovers}>Back to the rovers</button>}
+          </div>
+        )}
       </section>
     </section>
   );
@@ -138,39 +145,42 @@ function Table({ groups, names, ...moves }: { groups: Groups; names: ReadonlyMap
   );
 }
 
-/** What needs the operator gets a card for each project. Everyone else is one row in the card of its group. */
-function Blocks({ groups, names, onOpen }: { groups: Groups; names: ReadonlyMap<string, string> } & Moves) {
+/** Every project in one card, a row each, whatever needs the operator first. A row opens to its requests, the way into it, and how it's going. */
+function Projects({ groups, names, onOpen }: { groups: Groups; names: ReadonlyMap<string, string> } & Moves) {
   const now = new Date();
-  return groups.map(({ name, rovers }) => rovers.some(({ asks }) => asks.length > 0) ? (
-    <div key={name} className="world-blocks">
-      <h2 className="sr-only">{name}</h2>
-      {rovers.map((rover) => (
-        <Scope key={rover.slug} kind="project" brand={rover.brand}>
-          <section className="panel world-block" aria-label={rover.name}>
-            <h3 className="t-title"><Name rover={rover} size="lg" /></h3>
-            {(rover.state === "storm" || !rover.asks.length) && <p>{rover.said}</p>}
-            <Requests asks={rover.asks} onOpen={onOpen} />
-            {rover.tied.length > 0 && <p className="t-small world-note">{tiedWords(rover, names)}</p>}
-            <Fold title={<>How it's going<span className="sr-only">{` at ${rover.name}`}</span></>}><Facts rover={rover} now={now} /></Fold>
-          </section>
-        </Scope>
-      ))}
-    </div>
-  ) : (
-    <section key={name} className="panel world-block" aria-label={name}>
-      <h2 className="t-title">{name}</h2>
-      <ul className="world-quiet">
+  const rovers = groups.flatMap((group) => group.rovers);
+  return rovers.length > 0 && (
+    <section className="panel world-block" aria-labelledby="world-projects">
+      <h2 id="world-projects" className="t-title">Your projects</h2>
+      <ul className="world-projects">
         {rovers.map((rover) => (
           <Scope key={rover.slug} as="li" kind="project" brand={rover.brand}>
-            <Fold title={<><Mark brand={rover.brand} size="lg" fallback={rover.name} project={rover.slug} decorative /><span className="world-two"><span className="t-heading">{rover.name}</span><span className="t-small world-note">{rover.said}</span></span></>}>
-              <Facts rover={rover} now={now} />
+            <Fold title={<>
+              <Mark brand={rover.brand} size="lg" fallback={rover.name} project={rover.slug} decorative />
+              <span className="grow world-two">
+                <span className="t-heading">{rover.name}</span>
+                <span className="t-small world-note" data-you={rover.you && !rover.later ? "" : undefined}>{lineOf(rover)}</span>
+                {rover.done > 0 && rover.state !== "arrived" && <Steps done={rover.done} total={rover.total} />}
+              </span>
+            </>}>
+              {rover.state === "storm" && rover.asks.length > 0 && <p>{rover.said}</p>}
+              <Requests asks={rover.asks} onOpen={onOpen} />
+              {rover.tied.length > 0 && <p className="t-small world-note">{tiedWords(rover, names)}</p>}
               <a className="btn" href={roomHref(rover)}>{`Go to ${rover.name}`}</a>
+              <Fold title={<>How it's going<span className="sr-only">{` at ${rover.name}`}</span></>}><Facts rover={rover} now={now} /></Fold>
             </Fold>
           </Scope>
         ))}
       </ul>
     </section>
-  ));
+  );
+}
+
+/** One short line for a project: how much it wants from the operator, or what it is doing. The requests themselves are a tap away. */
+function lineOf({ asks, said, state }: Rover): string {
+  const waiting = asks.filter(({ later }) => !later).length;
+  if (state === "storm" || !asks.length) return said;
+  return waiting === 0 ? "You put it off." : waiting === 1 ? "One thing for you" : `${waiting} things for you`;
 }
 
 /** One row until it's wanted (DESIGN.md §5a, Folds). */

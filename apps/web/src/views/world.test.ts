@@ -3,7 +3,7 @@ import type { DecisionCard, DirectSessionView, LoopTask, PersonaId, RankedWork, 
 import type { FlowLanded, FlowPr } from "../contract/prFlow.ts";
 import { fixturePrs } from "../fixtures/prFlow.ts";
 import { triesOf } from "../design/activeTasks.ts";
-import { frontsOf, withStopped, type Front } from "./one.ts";
+import { frontsOf, frontTitle, inPlainWords, withStopped, type Front } from "./one.ts";
 import { DRAWN, baseOf, drawnRovers, linksOf, worldGroups, worldOf, worldWords } from "./world.ts";
 
 const counts = { ready: 0, running: 0, "needs-you": 0, done: 0, failed: 0, skipped: 0 };
@@ -111,15 +111,15 @@ describe("the weather over the plain", () => {
   it("counts each project in trouble, draws no dust, and says so when Arcadia can't see half of them", () => {
     const one = air(broken, {}, {}, {});
     const two = air(broken, broken, {}, {});
-    expect(one).toMatchObject({ kind: "dust", said: "Project p0 broke down or is stuck. Arcadia has it in hand." });
-    expect(two.said).toBe("Project p0 and Project p1 broke down or are stuck. Arcadia has it in hand.");
-    expect(air(broken, hidden, {}, {}).said).toBe("Project p0 broke down or is stuck, and Arcadia can't read Project p1 and keeps trying. Arcadia has it in hand.");
+    expect(one).toMatchObject({ kind: "dust", said: "Work stopped at Project p0. Arcadia has it in hand." });
+    expect(two.said).toBe("Work stopped at Project p0 and Project p1. Arcadia has it in hand.");
+    expect(air(broken, hidden, {}, {}).said).toBe("Work stopped at Project p0, and Arcadia can't read Project p1 and keeps trying. Arcadia has it in hand.");
     expect(air(hidden, hidden, {}, {})).toMatchObject({ kind: "storm", said: "Arcadia can't read everything right now. It can't read Project p0 and Project p1. It keeps trying." });
   });
 
   it("says which project the dust is about, and who has each", () => {
     const of = world([project("a", { troubles: [trouble()] }), project("b"), project("c"), project("d", { troubles: [trouble({ who: "nobody" })] })], [status("a", "failed"), status("d", "failed")], fronts(card("1", "d", { kind: "failed", taskId: "t" })));
-    expect(of.weather.said).toBe("Project a and Project d broke down or are stuck. Arcadia has Project a in hand, and asks you about Project d.");
+    expect(of.weather.said).toBe("Work stopped at Project a and Project d. Arcadia has Project a in hand, and Project d needs your answer.");
   });
 
   it("calls work a hill only for its own tries, not another task's", () => {
@@ -312,6 +312,12 @@ describe("why a request matters and how long it takes", () => {
   it("only counts names too technical to show", () => {
     expect(read([ranked("1", { waitsOn: ["Run `pnpm build`"] })]).rovers[0].why).toBe("One step waits on it.");
     expect(read([ranked("1", { waitsOn: ["Ship the garden", "Run `pnpm build`"] })]).rovers[0].why).toBe("“Ship the garden” and 1 more wait on it.");
+  });
+
+  it("never says that a request waits on itself", () => {
+    const cards = [card("1", "a", { title: "Check the garden gate" })];
+    const titled = fronts(...cards).map((front) => inPlainWords(frontTitle(front), [], "").title)[0];
+    expect(read([ranked("1", { waitsOn: [titled] })], cards).rovers[0].asks[0].why).toBe("One step waits on it.");
   });
 
   it("names what waits on any request of a shared cause, without guessing minutes for several", () => {
