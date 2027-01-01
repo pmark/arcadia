@@ -5,12 +5,14 @@
  *   pnpm --filter arcadia-web build
  *   node apps/web/scripts/check-words-fit.mjs
  *
- * It opens every screen on the fixtures at 320 and 390 px, plus the folds and
+ * It opens every screen on the fixtures at 320, 390 and 430 px, plus the folds and
  * the message sheet, and fails where
  *
  *   broken   a word is split over two lines, letter by letter
  *   column   words are squeezed into a column of four or more lines narrower than a few words
  *   cut      words are cut off by their own box with no ellipsis, or a field's prompt doesn't fit it
+ *   spills   words run out of the button or panel they are in
+ *   over     words are drawn over other words
  *   wide     the page scrolls sideways
  *
  * It serves dist through Playwright's request routing (no port is opened) and
@@ -41,6 +43,19 @@ function look() {
   const shown = (el) => el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !el.closest(".sr-only, [aria-hidden='true'], pre, code, svg");
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   const range = document.createRange();
+  /** The part of a box its clipping ancestors let show (an ellipsis hides the rest). */
+  const seen = (el, { left, right, top, bottom }) => {
+    for (let box = el; box && box !== document.body; box = box.parentElement) {
+      const style = getComputedStyle(box);
+      const edge = box.getBoundingClientRect();
+      if (style.overflowX !== "visible") [left, right] = [Math.max(left, edge.left), Math.min(right, edge.right)];
+      if (style.overflowY !== "visible") [top, bottom] = [Math.max(top, edge.top), Math.min(bottom, edge.bottom)];
+    }
+    return { left, right, top, bottom };
+  };
+  /** Where each run of words in the page itself stands; what floats over the page on purpose is left out. */
+  const placed = [];
+  const floats = (el) => { for (let box = el; box && box !== document.body; box = box.parentElement) if (["fixed", "sticky"].includes(getComputedStyle(box).position)) return true; return false; };
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const el = node.parentElement;
     const text = node.textContent;
@@ -61,6 +76,10 @@ function look() {
     const width = Math.max(...boxes.map((box) => box.right)) - Math.min(...boxes.map((box) => box.left));
     if (lines.size >= 4 && width < size * 7) found.add(`column ${said(el, text)}`);
     const own = range.getBoundingClientRect();
+    const holder = el.closest(".btn, .panel, button");
+    const held = holder?.getBoundingClientRect();
+    if (held && held.width > 1 && (seen(el, own).right > held.right + 2 || seen(el, own).left < held.left - 2)) found.add(`spills ${said(el, text)}`);
+    if (!floats(el)) for (const box of boxes) placed.push({ el, text, box: seen(el, box) });
     for (let box = el; box && box !== document.body; box = box.parentElement) {
       const style = getComputedStyle(box);
       if (style.overflowX === "visible" && style.overflowY === "visible") continue;
@@ -71,6 +90,15 @@ function look() {
       break;
     }
   }
+  placed.forEach((a, i) => {
+    for (const b of placed.slice(i + 1)) {
+      if (a.el === b.el) continue;
+      const across = Math.min(a.box.right, b.box.right) - Math.max(a.box.left, b.box.left);
+      const down = Math.min(a.box.bottom, b.box.bottom) - Math.max(a.box.top, b.box.top);
+      // Two lines set close share a few pixels of leading; words over words share half a line.
+      if (across > 2 && down > Math.min(a.box.bottom - a.box.top, b.box.bottom - b.box.top) / 2) found.add(`over ${said(a.el, a.text)} and ${said(b.el, b.text)}`);
+    }
+  });
   const pen = document.createElement("canvas").getContext("2d");
   for (const field of document.querySelectorAll("textarea[placeholder], input[placeholder]")) {
     if (!shown(field) || field.value) continue;
@@ -116,6 +144,8 @@ async function visit(size, [name, [query, hash, saved = {}]]) {
   await page.locator("main").waitFor();
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(700);
+  // The samples keep no ideas, so the button a real Arcadia has beside the brief is put there (the operator, 2027-01-01: it ran off the panel).
+  if (name === "focus") await page.evaluate(() => document.querySelector(".focus-header .brief-link").insertAdjacentHTML("beforebegin", '<button type="button" class="btn">Keep an idea</button>'));
   const check = async (part) => {
     const found = await page.evaluate(look);
     for (const line of found) problems.push(`${size} ${part}: ${line}`);
@@ -139,7 +169,7 @@ async function visit(size, [name, [query, hash, saved = {}]]) {
   await context.close();
 }
 if (SHOTS) await mkdir(SHOTS, { recursive: true });
-for (const size of [320, 390]) {
+for (const size of [320, 390, 430]) {
   const left = Object.entries(SCREENS);
   await Promise.all(Array.from({ length: 4 }, async () => {
     for (let next = left.shift(); next; next = left.shift()) await visit(size, next).catch((error) => problems.push(`${size} ${next[0]}: not read, ${String(error.message).split("\n")[0]}`));
