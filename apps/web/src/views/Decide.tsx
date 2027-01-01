@@ -119,7 +119,7 @@ export function Decide({ aloud, decision, project, sure, onSure, onSay, onOpen, 
   );
   return (
     <Scope kind="project" brand={project?.brand ?? null}>
-      <section className="panel world-ask" aria-labelledby="world-ask">
+      <section className="panel world-ask" aria-labelledby="world-ask" data-unanswered={result === null ? "" : undefined}>
         {project && (
           <p className="t-small row world-ask-where">
             <Mark brand={project.brand} size="md" fallback={project.title} project={project.slug} decorative />

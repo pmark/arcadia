@@ -659,8 +659,8 @@
   /* At its end, the scroll goes on to the foot. */
   overscroll-behavior: auto;
 }
-/* One thing is asked at a time: the request steps aside while their own message asks where to go. */
-.world:not([data-flat]):has(> .say-bar .ask-question) > .world-foot .world-ask {
+/* One thing is asked at a time: an unanswered request steps aside while their own message asks where to go. An Undo, or what went wrong, stays. */
+.world:not([data-flat]):has(> .say-bar .ask-question) > .world-foot .world-ask[data-unanswered] {
   display: none;
 }
 .say-bar .ask-composer {

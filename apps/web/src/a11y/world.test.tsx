@@ -166,8 +166,11 @@ describe("the rover world", () => {
     expect(document.querySelector(".world")).not.toBeNull();
     // Out in the world the answer still waits, with its Undo, where the operator can reach it.
     expect(choices()).toEqual(["Undo"]);
+    // Only an unanswered request may step aside for the message box's own question (610-world.css).
+    expect(document.querySelector(".world-foot .world-ask")?.hasAttribute("data-unanswered")).toBe(false);
     await press("Undo");
     expect(button("Undo")).toBeUndefined();
+    expect(document.querySelector(".world-ask:not([data-unanswered])")).toBeNull();
     expect(sent).toEqual([]);
     // Undone, it is asked again, there in its project's block.
     expect([...block("Beacon Workshop 6").querySelectorAll("button")].map((el) => el.textContent)).toEqual(["Renew the web address for another year?"]);

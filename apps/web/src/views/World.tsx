@@ -463,7 +463,7 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   const spotKey = spot ? `${spot.slug}\n${spot.part}` : "";
   const spoken = launching ? (launched ? `${launched.title}. ${launched.said}` : null) : grounded ? [grounded.title, ...grounded.lines].join(" ") : refused ?? (rover && !decision && !lost ? `${card!.title}. ${card!.said}` : null);
   // What a visit says comes often, so the device says it: the host's voice is kept for what matters more.
-  useAloud(!recapOn && !sheet && !elsewhere && !roster && !alone && !flat && !(cover && glass === cover.key) ? spoken : null, overHttp && (launching || !!grounded || refused !== null));
+  useAloud(!recapOn && !saying && !sheet && !elsewhere && !roster && !alone && !flat && !(cover && glass === cover.key) ? spoken : null, overHttp && (launching || !!grounded || refused !== null));
   const other = (
     <button type="button" className="btn btn-quiet" aria-haspopup="dialog" onClick={() => setElsewhere(true)}>
       Something else
