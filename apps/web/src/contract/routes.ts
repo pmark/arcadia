@@ -82,7 +82,7 @@ export function checkPortfolioPatch(body: unknown): PortfolioSettingsPatch {
     return value;
   };
   const raw = object(body, "settings");
-  only(raw, ["digestEveryMinutes", "quietNights", "triage", "appUrl", "ntfy", "pushover", "discord", "agents", "personaNames"], "shared");
+  only(raw, ["digestEveryMinutes", "quietNights", "triage", "startSteps", "appUrl", "ntfy", "pushover", "discord", "agents", "personaNames"], "shared");
   const out: PortfolioSettingsPatch = {};
   if (raw.digestEveryMinutes !== undefined) {
     const v = raw.digestEveryMinutes;
@@ -91,6 +91,7 @@ export function checkPortfolioPatch(body: unknown): PortfolioSettingsPatch {
   }
   if (raw.quietNights !== undefined) out.quietNights = flag(raw.quietNights, "quietNights");
   if (raw.triage !== undefined) out.triage = flag(raw.triage, "triage");
+  if (raw.startSteps !== undefined) out.startSteps = flag(raw.startSteps, "startSteps");
   if (raw.appUrl !== undefined) out.appUrl = text(raw.appUrl, "appUrl", true) ?? null;
   if (raw.ntfy !== undefined) {
     const n = object(raw.ntfy, "ntfy");

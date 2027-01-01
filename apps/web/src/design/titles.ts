@@ -37,5 +37,5 @@ export function withoutCodes<T extends WorkPriority | null | undefined>(priority
 
 function nextWithoutCodes(next: NextSteps): NextSteps {
   const named = <I extends { title: string }>(item: I): I => ({ ...item, title: withoutCode(item.title) });
-  return { ...next, order: next.order.map(named), hand: next.hand.map(named), prepare: next.prepare.map(named), finished: next.finished.map(named), behind: next.behind.map(named) };
+  return { ...next, order: next.order.map(named), hand: next.hand.map(named), ...(next.started ? { started: next.started.map(named) } : {}), prepare: next.prepare.map(named), finished: next.finished.map(named), behind: next.behind.map(named) };
 }

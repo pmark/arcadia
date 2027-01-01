@@ -65,12 +65,13 @@ export const fieldDomId = (row: string, field: string) => `settings-${row}-${fie
  * stored on the host. The design's caps for new projects, time zone, morning
  * brief and this-device rows are not built yet.
  */
-export const PORTFOLIO_ROWS = ["autopilot", "triage", "agents", "models", "names", "push", "digest", "app-link"] as const;
+export const PORTFOLIO_ROWS = ["autopilot", "triage", "starts", "agents", "models", "names", "push", "digest", "app-link"] as const;
 export type PortfolioRow = (typeof PORTFOLIO_ROWS)[number];
 
 export const PORTFOLIO_FIELDS: { readonly [R in PortfolioRow]: readonly string[] } = {
   autopilot: ["switch"],
   triage: ["switch"],
+  starts: ["switch"],
   agents: ["on", "split"],
   models: ["claude", "codex"],
   names: ["rowan", "ellis", "mira", "nadia", "iris", "sage", "quinn", "clara", "vida"],

@@ -179,6 +179,15 @@ describe("the portfolio's Settings view", () => {
     expect((await source.portfolioSettings!()).triage).toBe(true);
   });
 
+  it("makes agents' steps wait for a press from shared Settings", async () => {
+    const source = createFixtureSource();
+    await draw(source, portfolioSettingsHref("starts"));
+    expect(line("starts").textContent).toContain("Start by themselves, except deploys");
+    click(row("starts").querySelector<HTMLInputElement>("input[type=checkbox]")!);
+    expect(await saveRow("starts")).toEqual(["Agents' steps: Start by themselves, except deploys → Wait for your press"]);
+    expect((await source.portfolioSettings!()).startSteps).toBe(false);
+  });
+
   it("shows accepted standing rules and removes one from Settings", async () => {
     const rule = { id: "allow_test", label: "Deny · tail -n <files or words in its copy>", createdAt: "2026-12-27T00:00:00Z", project: null };
     let rules = [rule];

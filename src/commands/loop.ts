@@ -657,10 +657,13 @@ export function registerLoopCommands(program: Command): void {
     .option("--worker <shell>", WORKER_HELP))
     .action((options: Opts & WorkerOpts) => run(async () => {
       const loopApi = api(options);
-      const report = await loopApi.tick({ ...tickDeps(loopApi, options), tickLockWaitMs: TIMER_LOCK_WAIT_MS });
+      const deps = tickDeps(loopApi, options);
+      const report = await loopApi.tick({ ...deps, tickLockWaitMs: TIMER_LOCK_WAIT_MS });
+      const step = await loopApi.startAgentSteps(deps);
       print(options, report, () => [
         `Tick: ${report.gate}${report.reason ? ` (${report.reason})` : ""}`,
         ...report.projects.map((p) => `  ${p.project}: polled ${p.polled.length}; ${p.started ? `started ${p.started.taskId} as ${p.started.persona}` : `started nothing (${p.skipped ?? "no reason"})`}`),
+        ...(step ? [`Started ${step} from the Focus Board.`] : []),
         ...(report.batch ? [report.batch.headline] : [])
       ]);
     })());
@@ -734,7 +737,19 @@ export function registerLoopCommands(program: Command): void {
       // Each tick re-reads config, so `loop discord`, `loop enable` and `loop off` take effect without a restart.
       await runLoopTimer({
         intervalMinutes: every,
-        tick: () => loopApi.tick({ ...tickDeps(loopApi, options), tickLockWaitMs: TIMER_LOCK_WAIT_MS, tickSignal: controller.signal }),
+        tick: async () => {
+          const deps = tickDeps(loopApi, options);
+          const report = await loopApi.tick({ ...deps, tickLockWaitMs: TIMER_LOCK_WAIT_MS, tickSignal: controller.signal });
+          if (controller.signal.aborted) return report;
+          try {
+            // An agent's Focus Board step that needs no press (src/loop/selfStart.ts), after the plans had their turn.
+            const step = await loopApi.startAgentSteps(deps);
+            if (step) process.stdout.write(`Started ${step} from the Focus Board.\n`);
+          } catch (error) {
+            process.stdout.write(`Starting an agent's step failed: ${(error as Error).message}\n`);
+          }
+          return report;
+        },
         log: (line) => process.stdout.write(`${line}\n`),
         signal: controller.signal,
         newCode: await watchCode(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")),

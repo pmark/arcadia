@@ -105,6 +105,8 @@ export interface RefreshDeps {
 export interface LaunchApiLike {
   launchBoardStep(code: string, deps: LaunchDeps, expectedRevision?: string, requestKey?: string): Promise<unknown>;
   pollWorkers(deps: LaunchDeps): Promise<unknown>;
+  /** Starts one agents' step that needs no press (src/loop/selfStart.ts); optional, so an older loop still launches the rest. */
+  startAgentSteps?(deps: LaunchDeps): Promise<string | null>;
   /** Optional, so an older loop still launches; without it Resume stays off. */
   resumeTask?(slug: string, taskId: string, message: string, deps: LaunchDeps): Promise<unknown>;
   /** Optional: without them, notes to a running worker are sent but not shown. */
@@ -605,6 +607,12 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
         .pollWorkers!({ launcher: deps.launcher, provider: deps.provider, deployApp: selfRestart ?? null, mergeCheck: withMerges ? deps.mergeCheck : undefined, readFixPr: deps.readFixPr, notify: deps.notify, returnPing: deps.returnPing, notifyOn: deps.notifyOn, quietNow: deps.quietNow })
         .catch((error: unknown) => log(`Watching workers failed: ${error instanceof Error ? error.message : String(error)}`))
         .then(() => void reporter?.check()) // not awaited: a report turn never holds up watching the workers
+        // After watching, which may have freed a place for another agent.
+        .then(async () => {
+          const code = server.listening ? await launchApi.startAgentSteps?.({ ...deps, deployApp: null }) : null;
+          if (code) log(`Started ${code} by itself.`);
+        })
+        .catch((error: unknown) => log(`Starting an agent's step failed: ${error instanceof Error ? error.message : String(error)}`))
         .finally(() => {
           pollingWorkers = false;
         });

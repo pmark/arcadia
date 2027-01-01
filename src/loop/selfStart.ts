@@ -1,0 +1,53 @@
+/**
+ * Agents' steps that start by themselves (docs/design/next-step/README.md).
+ *
+ * pmark, 2027-01-01: Arcadia may start agents' steps without a press, except
+ * deploys. A step written for an agent on the Focus Board starts once nothing
+ * before it in its group is open. These still wait for a press:
+ *
+ * - a deploy, or a step whose words say it puts something live or in a store;
+ * - a step that gives its worker extra permissions: the press is the yes to them;
+ * - a step the operator left for now, parked, stopped, or that failed
+ *   (recovery.ts has its own rules for trying again).
+ *
+ * The worker's own permission cards still guard every outward command, so the
+ * words below are a second net, not the only one. Every rail of a hand launch
+ * holds, and the loop must be on. Settings has the switch. Pure.
+ */
+import { DEPLOY_GROUP } from "./deployStep.js";
+import type { BoardStep } from "./board.js";
+import type { LoopStore } from "./store.js";
+import type { LoopProject, LoopTask } from "./types.js";
+
+/** Absent means on. */
+export const selfStartOn = (store: Pick<LoopStore, "readConfig">): boolean => store.readConfig().startSteps !== false;
+
+/** Words that may mean customers see or get it. Reading one into a harmless step only costs a press. */
+const GOES_LIVE = /\b(?:re-?)?deploy\w*|\b(?:un)?publish\w*|\b(?:go(?:es|ing)?|went|make|put|switch\w*|turn\w*|push\w*|set)\b[^.;]{0,40}\blive\b|\blive\b[^.;]{0,20}\b(?:payments?|keys?|mode)\b|\bproduction\b|\bprod\b|\brelease[sd]?\b|\breleasing\b|\btest ?flight\b|\bapp store\b|\bfastlane\b|\bwrangler\b|\broll\w* ?(?:out|back)\b|\bship(?:s|ped|ping)?\b/i;
+
+/** Why this agent's step waits for the operator's press, or null when it may start by itself. `task`: its loop task, once it has one. */
+export function pressReason(step: BoardStep, task: LoopTask | undefined): string | null {
+  if (step.kind === "you") return "It is the operator's own step.";
+  if (step.deploys?.length || step.group === DEPLOY_GROUP || step.code.startsWith("DEPLOY-")) return "It is a deploy.";
+  if (step.parked || step.doneAt || step.letGo) return "It isn't open.";
+  if (step.allowTools?.length || task?.allowTools?.length) return "It gives its worker extra permissions.";
+  if (GOES_LIVE.test([step.title, step.detail, ...(step.acceptance ?? [])].join("\n"))) return "Its words say it may put something live.";
+  if (!task) return null;
+  if (task.status !== "ready" || task.withdrawn || task.onHold) return "Its task isn't ready to start.";
+  const last = task.attempts.at(-1);
+  // Out of usage, or its question was answered: it was under way and only needs a worker again. Anything else that ended is not started over here.
+  return !last || (last.endedAt && (last.usageLimited || last.outcome === "needs-you")) ? null : "It was started before.";
+}
+
+/** Whether the project itself lets work start: registered and not paused. */
+export const mayStartIn = (project: LoopProject | null | undefined): boolean => !!project && !project.settings.paused;
+
+const DAY_MS = 86_400_000;
+
+/** Whether Arcadia, not a press, first started this step within the last day. */
+export function startedByItself(task: LoopTask | undefined, now: Date): boolean {
+  const first = task?.attempts[0];
+  if (!first || (first.launchedBy ?? "loop") !== "loop") return false;
+  const age = now.getTime() - Date.parse(first.startedAt);
+  return age >= 0 && age < DAY_MS;
+}

@@ -6,8 +6,11 @@ const few = (n: number, one: string, many: string) => (n === 1 ? `one ${one}` : 
 const count = (n: number) => (n === 1 ? "one" : String(n));
 const capital = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
 
+/** Agents' steps that need a press: what starts by itself asks nothing (src/loop/selfStart.ts). */
+export const toPress = (next: NextSteps): HandOver[] => next.hand.filter(({ starts }) => !starts);
+
 /** What the operator chose to leave for now isn't counted as something to clear. */
-const toHand = (next: NextSteps): number => next.hand.filter(({ held }) => !held).length;
+const toHand = (next: NextSteps): number => toPress(next).filter(({ held }) => !held).length;
 
 /** How many steps could leave the operator's list, or wait for an agent, before they do anything themselves. */
 export const canLeave = (next: NextSteps): number => toHand(next) + next.prepare.length + next.finished.length;
@@ -41,6 +44,16 @@ export function handTitle({ title, deploys }: Pick<HandOver, "title" | "deploys"
   deploys = Math.max(deploys, deploys && Number(/^Deploy (\d+) merged changes$/.exec(title)?.[1] ?? 0));
   if (deploys > 1) return `Put ${deploys} finished changes live`;
   return deploys === 1 ? `Put live: ${plainTitle(title.replace(/^Deploy:\s*/i, ""))}` : plainTitle(title);
+}
+
+/** What agents' steps do without the operator, or null when there is nothing to tell. */
+export function byItselfWords(next: NextSteps): string | null {
+  const soon = next.hand.filter(({ starts }) => starts).length;
+  const started = next.started?.length ?? 0;
+  return [
+    started && `Arcadia started ${few(started, "agent's step", "agents' steps")} by itself today.`,
+    soon && `${capital(few(soon, started ? "more starts" : "agent's step starts", started ? "more start" : "agents' steps start"))} by ${soon === 1 ? "itself" : "themselves"} when an agent is free.`
+  ].filter(Boolean).join(" ") || null;
 }
 
 /** What came of one press that started several: what started, and what didn't, never more than is known. */

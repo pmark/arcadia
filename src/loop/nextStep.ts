@@ -13,7 +13,8 @@
  * - `order`: what is left, best first. The first is the next best step.
  *
  * Derived on every read from the records other modules own. Nothing here
- * starts, answers, sends or writes anything. Pure: no files, no clock.
+ * starts, answers, sends or writes anything; selfStart.ts says which of `hand`
+ * Arcadia starts without a press. Pure: no files, no clock.
  */
 import { DEPLOY_GROUP, stepDeploys } from "./deployStep.js";
 import { stepMinutes, stepNeedsDesk } from "./dayFit.js";
@@ -62,6 +63,8 @@ export interface HandOver {
   deploys: number;
   /** The operator chose to leave it for now (task.onHold): offered, never ticked for them. */
   held?: true;
+  /** Arcadia starts it by itself when an agent is free (selfStart.ts): nothing to press. */
+  starts?: true;
   /** The step as read, so a press on words that changed is refused (board.ts stepSelectionRevision). */
   revision?: string;
 }
@@ -78,6 +81,8 @@ export interface NextSteps {
   prepare: NamedStep[];
   finished: NamedStep[];
   still: StillYours[];
+  /** Agents' steps Arcadia started by itself in the last day. */
+  started?: NamedStep[];
   /** Later steps of an ordered group, each with the code it waits for. */
   behind: (NamedStep & { after: string })[];
 }
@@ -92,7 +97,7 @@ const allTicked = (step: BoardStep): boolean => !!step.instructions?.length && s
 const putOff = (step: BoardStep): boolean => !!step.parked && step.parked.wake.kind !== "date" && step.parked.wake.kind !== "after";
 
 /** The first open step of this step's group that comes before it, or null. One put off without a day lets the operator's own steps past, never an agent's: it may have been the OK to start. */
-function before(step: BoardStep, steps: readonly BoardStep[], isOpen: (step: BoardStep) => boolean): BoardStep | null {
+export function before(step: BoardStep, steps: readonly BoardStep[], isOpen: (step: BoardStep) => boolean): BoardStep | null {
   if (!ordered(step)) return null;
   const first = steps.find((other) => other.project === step.project && other.group === step.group && isOpen(other) && !allTicked(other) && !(step.kind === "you" && putOff(other)));
   return first && first !== step && steps.indexOf(first) < steps.indexOf(step) ? first : null;
@@ -149,6 +154,10 @@ export interface NextInput {
   done?: ReadonlySet<string>;
   /** Codes of agents' steps the operator chose to leave for now. */
   held?: ReadonlySet<string>;
+  /** Codes of agents' steps that start by themselves (selfStart.ts). */
+  starts?: ReadonlySet<string>;
+  /** Codes of agents' steps Arcadia started by itself in the last day. */
+  started?: ReadonlySet<string>;
   projects: readonly AsideProject[];
   /** Since when each item has been the operator's to act on, by its id (triage.ts operatorSince). */
   since: ReadonlyMap<string, string>;
@@ -158,8 +167,10 @@ export interface NextInput {
   now: Date;
 }
 
-export function nextSteps({ ranked, steps, done = new Set(), held = new Set(), projects, since, answers = [], choice, now }: NextInput): NextSteps {
+export function nextSteps({ ranked, steps, done = new Set(), held = new Set(), starts = new Set(), started = new Set(), projects, since, answers = [], choice, now }: NextInput): NextSteps {
   const out: NextSteps = { order: [], hand: [], prepare: [], finished: [], still: stillYours(steps, projects, since, answers, now), behind: [] };
+  const recent = steps.filter(({ code }) => started.has(code));
+  if (recent.length) out.started = recent.map(({ code, project, title }) => ({ code, project, title }));
   const byCode = new Map(steps.map((step) => [step.code, step]));
   const placed = new Map(ranked.map((work, index) => [work.id, { index, impact: work.waitsOn?.length || work.impact || 0, due: work.consequenceAt ? Date.parse(work.consequenceAt) : Infinity }]));
   const isOpen = (step: BoardStep) => !step.doneAt && !step.letGo && !done.has(step.code);
@@ -182,7 +193,7 @@ export function nextSteps({ ranked, steps, done = new Set(), held = new Set(), p
         continue;
       }
       if (step.kind !== "you") {
-        out.hand.push({ ...named, deploys: step.deploys?.length || step.group === DEPLOY_GROUP ? Math.max(1, stepDeploys(step).length) : 0, ...(held.has(step.code) ? { held: true as const } : {}) });
+        out.hand.push({ ...named, deploys: step.deploys?.length || step.group === DEPLOY_GROUP ? Math.max(1, stepDeploys(step).length) : 0, ...(held.has(step.code) ? { held: true as const } : starts.has(step.code) ? { starts: true as const } : {}) });
         continue;
       }
     } else if (work.launchUnchecked) continue;
