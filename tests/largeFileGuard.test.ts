@@ -1,6 +1,9 @@
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs script without types
-import { evaluate, FILE_LIMIT, TREE_LIMIT, mediaAllowed } from "../scripts/check-large-files.mjs";
+import { evaluate, FILE_LIMIT, TREE_LIMIT, mediaAllowed, trackedSizes } from "../scripts/check-large-files.mjs";
 
 describe("large file guard (#2488)", () => {
   it("rejects a new large file, allows a recorded one, rejects growth", () => {
@@ -12,6 +15,22 @@ describe("large file guard (#2488)", () => {
   it("rejects a tree over the cap", () => {
     const files = [{ path: "x", size: TREE_LIMIT + 1 }];
     expect(evaluate(files, { x: TREE_LIMIT + 1 }).errors[0]).toContain("cap");
+  });
+  it("counts a link as git does, not as what it points to", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "arcadia-sizes-"));
+    try {
+      mkdirSync(path.join(root, "skills"));
+      writeFileSync(path.join(root, "skills/big.md"), "x".repeat(5000));
+      symlinkSync("skills", path.join(root, "folder"));
+      symlinkSync("skills/big.md", path.join(root, "file"));
+      expect(trackedSizes(root, ["skills/big.md", "folder", "file", "deleted.md"])).toEqual([
+        { path: "skills/big.md", size: 5000 },
+        { path: "folder", size: "skills".length },
+        { path: "file", size: "skills/big.md".length }
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
   it("refuses development media outside the committed-media roots", () => {
     const committed = { roots: ["site/", "apps/"], files: ["docs/logo.png"] };
