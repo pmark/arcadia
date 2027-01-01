@@ -71,6 +71,22 @@ describe("the morning brief", () => {
     return { s, requests };
   }
 
+  it("greets and leads to the list while what happened is still being read", async () => {
+    const s = awaySource();
+    const brief = await s.brief!();
+    let answer!: () => void;
+    s.brief = () => new Promise((done) => { answer = () => done(brief); });
+    await draw(s, "#/brief", false);
+    expect(document.querySelector(".brief h1")?.textContent).toMatch(/^Good /);
+    expect(document.querySelector(".brief .zen-line")?.textContent).toBe("One moment.");
+    expect(document.querySelector('.brief a[href="#/todo"]')).not.toBeNull();
+    expect(document.querySelector('[aria-label="What happened"]')).toBeNull();
+    answer();
+    await tick();
+    expect(document.querySelector(".brief .zen-line")?.textContent).not.toBe("One moment.");
+    expect(document.querySelector('[aria-label="What happened"]')).not.toBeNull();
+  });
+
   it("opens a live outage on the existing Focus card route without an answer button", async () => {
     const { s, requests } = await noSteps(1);
     requests[0] = {
