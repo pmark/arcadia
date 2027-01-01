@@ -11,6 +11,8 @@
  *   #/settings                        the portfolio's Settings (shared by every project)
  *   #/settings/:row[/:field]          one of its rows open, optionally one field
  */
+import { PING_KINDS } from "../../../../src/loop/pingKinds.ts";
+
 export const ROOM_ROWS = ["name", "instructions", "repository", "review", "push", "caps", "look", "icon", "links"] as const;
 export type RoomRow = (typeof ROOM_ROWS)[number];
 
@@ -76,7 +78,7 @@ export const PORTFOLIO_FIELDS: { readonly [R in PortfolioRow]: readonly string[]
   models: ["claude", "codex"],
   names: ["rowan", "ellis", "mira", "nadia", "iris", "sage", "quinn", "clara", "vida"],
   push: ["ntfy", "pushover", "discord"],
-  pings: ["merge"],
+  pings: PING_KINDS,
   digest: ["window"],
   "app-link": ["url"]
 };

@@ -75,6 +75,20 @@ describe("which cards ping", () => {
     expect(sent.slice(1)).toEqual([["question"]]);
   });
 
+  it("keeps an outage off the phone when the operator switched that off, a met goal included", async () => {
+    const { api, sent, raise, check } = host();
+    api.updatePortfolioSettings({ pings: { broken: false } });
+    const { day } = api.dailyGoal();
+    api.changeDailyGoal({ day, action: "set", title: "Open the shop" });
+    api.changeDailyGoal({ day, action: "meet" });
+    raise("down", "product-outage");
+    await check();
+    expect(sent).toEqual([]);
+    api.updatePortfolioSettings({ pings: { broken: true } });
+    await check();
+    expect(sent).toEqual([["down"]]);
+  });
+
   it("pings a question once its project has stopped", async () => {
     const { api, sent, raise, plan, check } = host();
     const task = plan("Opening hours");

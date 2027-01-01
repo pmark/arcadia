@@ -1725,6 +1725,7 @@ function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
   const at = now();
   const quiet = deps.quietNow?.(at) === true;
   const pings = pingsFor(deps.store);
+  const { broken } = pingChoices(deps.store.readConfig());
   const before = deps.store.readCards();
   const focus = activeFocus(before.focus, at);
   let order: ReturnType<typeof focusOrder> | null = null;
@@ -1743,13 +1744,13 @@ function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
     if (offDuty) return claimOffDutyException(file, offDuty, at, (card) => offDutyAllows(offDuty, card, quiet));
     // A met goal ends the day's asks, but a live product outage is customer harm now.
     if (currentFocus?.kind !== "creative" && dailyGoalHolds(file, at)) {
-      if (quiet || !deps.notify || !(deps.notifyOn?.() ?? true)) return null;
+      if (quiet || !broken || !deps.notify || !(deps.notifyOn?.() ?? true)) return null;
       return claimOutage(file, at);
     }
     if (currentFocus) {
       const alerts = currentFocus.id === focus?.id && currentFocus.since === focus.since ? focusAlerts(currentFocus, order ?? [], file.cards) : [];
       // Outages keep quiet nights, as they do outside a focus; a decision with a cost before the return doesn't wait.
-      const outages = new Set(quiet ? file.cards.filter((card) => card.kind === "product-outage").map(({ id }) => id) : []);
+      const outages = new Set(quiet || !broken ? file.cards.filter((card) => card.kind === "product-outage").map(({ id }) => id) : []);
       const alert = alerts.find((entry) => !outages.has(entry.cardId) && undelivered(file)(entry));
       holdFocusCards(file, at, alert?.cardId);
       if (!alert || !deps.notify || !(deps.notifyOn?.() ?? true)) return null;
