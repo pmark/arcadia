@@ -66,7 +66,7 @@ The operator app's Settings view (`#/p/<slug>/settings`, one link per row: `name
 
 ### The portfolio's Settings
 
-`#/settings` (rows `autopilot`, `push`, `digest`, `app-link`; links `#/settings/<row>[/<field>]`) holds what every project shares. Autopilot keeps its own switch (`setLoopOn`); the rest go through `LoopApi.updatePortfolioSettings` into the loop's `config.json`, with the same checks as `arcadia loop discord` and `loop notify`: `digestEveryMinutes` (0 to 1,440), `quietNights`, `appUrl`, ntfy's `enabled`/`server`/`topic` (a private random topic when it turns on with none), Pushover's `enabled` (refused until its keys are in the environment or the secrets file) and Discord's `enabled`/`channel`. Keys never pass through it: `portfolioSettings()` reports each only as set or not. A loop refusal that names a rail ("daily cap reached", "workers running", "project is paused", the OFF switch) shows a link to the Settings row that changes it (`settingsFixFor`).
+`#/settings` (rows such as `autopilot`, `push`, `pings`, `digest`, `app-link`; links `#/settings/<row>[/<field>]`) holds what every project shares. Autopilot keeps its own switch (`setLoopOn`); the rest go through `LoopApi.updatePortfolioSettings` into the loop's `config.json`, with the same checks as `arcadia loop discord` and `loop notify`: `digestEveryMinutes` (0 to 1,440), `quietNights`, `pings` (see [Pings](#pings)), `appUrl`, ntfy's `enabled`/`server`/`topic` (a private random topic when it turns on with none), Pushover's `enabled` (refused until its keys are in the environment or the secrets file) and Discord's `enabled`/`channel`. Keys never pass through it: `portfolioSettings()` reports each only as set or not. A loop refusal that names a rail ("daily cap reached", "workers running", "project is paused", the OFF switch) shows a link to the Settings row that changes it (`settingsFixFor`).
 
 ### Safe to repeat
 
@@ -100,6 +100,25 @@ Both are off by default.
   - The ping always goes to the resolved Arcadia workspace's outbox, even when `--state` points at a throwaway loop state, so keep Discord off for experiments.
   - A ping that cannot be queued (hourly cap, bad channel) is logged; the tick and its digest still stand, and the cards are in the app.
   - Turning it on in production makes the loop message the operator unattended, which the Constitution treats as messaging: record a messaging Decision first.
+
+## Pings
+
+The operator, 2027-01-01: "My Discord notifications are out of control." In the week before, 337 pings came and about ten needed them. So a ping is for what only the operator can move, and each thing is said once. Everything else waits in the app. The kinds live in `src/loop/pingKinds.ts`, and **Settings › What pings me** (`pings` in `config.json`) switches each one:
+
+| Kind | Starts | What pings |
+| --- | --- | --- |
+| `merge` | on | A change ready for the operator to merge, once, after 15 minutes, at most one ping an hour. Drafts, stuck changes and ones safe to archive wait in the app. |
+| `stopped` | on | A question in a project with approved work left, none of it running or able to start. |
+| `broken` | on | A confirmed product outage. |
+| `setup` | on | A fix-it card: Arcadia itself can't work. |
+| `dates` | on | The operator's own step with a recorded date, once, in the day before it; and whatever comes back from the back burner. |
+| `questions` | off | Every other question, and a site's new version that is ready for a look. A question still open when its project stops pings then. |
+| `permission` | off | A worker asking about a technical step. Unanswered for 30 minutes it becomes a no, and the worker goes on without it. |
+| `reminders` | off | The climbing reminders about a merge that waits. |
+| `done` | off | Finished work. |
+| `agents` | off | Notes agents send with `arcadia ping`: every `fyi` and `look`, and the session budget's pages. By default they are recorded (`arcadia ping` says so) and not delivered. `--kind attention`, for a blocker only the operator can clear, still goes out, and so does the morning report on the night's production, once a day. |
+
+Turning a kind on later doesn't bring back finished work, permission asks or agents' notes that were kept in the app. A question still open, or a date still ahead, can ping then. Quiet nights, focus and off duty hold what is left, as before.
 
 ## Phone push (ntfy, Pushover)
 

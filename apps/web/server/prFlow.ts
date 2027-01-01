@@ -27,7 +27,9 @@ import { dirname } from "node:path";
 import {
   DEFAULT_FLOW_SETTINGS,
   archiveCase,
+  announce,
   escalate,
+  type MergePings,
   holdEscalation,
   LEFT_DRAFT_HOLD,
   dropOldLanded,
@@ -99,6 +101,8 @@ export interface PrFlowOptions {
   ping?: (ping: FlowPing) => void | Promise<void>;
   /** Whether pings are held now (src/loop/quietNights.ts); absent means never. */
   quietNow?: (now: Date) => boolean;
+  /** Which merges ping, as Settings has it now (src/loop/pingKinds.ts); absent means all, with reminders. */
+  mergePings?: () => MergePings;
   /** Base URL of the app, for ping links. */
   appUrl?: string | null;
   /** Notes merges and archives in the owning Project's conversation. */
@@ -534,13 +538,17 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
     };
     prs = unmerged(prs);
     const nextEscalation = { ...ledger, escalation: { ...ledger.escalation } };
-    const ping = escalate(nextEscalation, prs, at, opts.appUrl);
+    const pings = opts.mergePings?.() ?? { merge: true, reminders: true };
+    // Reminders climb the ladder; without them each change is mentioned once.
+    const ping = !pings.merge ? null : pings.reminders ? escalate(nextEscalation, prs, at, opts.appUrl) : announce(nextEscalation, prs, at, opts.appUrl);
     const held = ping && opts.ping && opts.api.holdFocusNotices?.(prs.filter(waitsOnOperator).map((pr) => ({
       id: `pr:${prKey(pr)}`, title: pr.title, project: slugOf.get(prKey(pr)) ?? pr.repo
     })));
     const quiet = held || opts.quietNow?.(at) === true;
-    if (quiet) holdEscalation(ledger, prs);
-    else ledger.escalation = nextEscalation.escalation;
+    // Without reminders a quiet night changes nothing: what was mentioned stays so, and the rest is mentioned after it.
+    const before = ledger.escalation;
+    if (!quiet && (pings.reminders || !ping || opts.ping)) ledger.escalation = nextEscalation.escalation;
+    else if (quiet && pings.reminders) holdEscalation(ledger, prs);
     // Kept to ask about again; placing the open ones lets go of the rest.
     for (const [key, was] of asked) ledger.prs[key] = was;
     const left = ledger.leftDrafts?.filter((key) => key in ledger.prs);
@@ -556,6 +564,8 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
         opts.onLog?.(`PR flow: pinged (rung ${ping.rung}): ${ping.message}`);
       } catch (error) {
         problems.push(`The ping wasn't sent: ${error instanceof Error ? error.message : String(error)}`);
+        // Said only once, so one that reached nobody is said at the next sweep. Read again: a merge may have been noted meanwhile.
+        if (!pings.reminders) opts.api.savePrFlowLedger({ ...opts.api.prFlowLedger(), escalation: before });
       }
     }
     // Once more: a merge can be pressed while the ping is on its way.

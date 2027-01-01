@@ -386,6 +386,10 @@ export interface LivenessPingInput {
   episodeKey?: string;
   episodeAfter?: string | null;
   now: Date;
+  /** Housekeeping among agents (ping.ts). */
+  routine?: boolean;
+  /** Arcadia's own daily report (ping.ts). */
+  report?: boolean;
 }
 
 export interface ProductionLivenessDependencies {

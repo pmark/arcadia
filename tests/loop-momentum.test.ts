@@ -65,6 +65,7 @@ describe("done plans with stranded agent tasks", () => {
 
   it("flags the December 18 done-plan case once and can reopen it from the card", async () => {
     const { api, draft, tick, launcher } = setup();
+    api.updatePortfolioSettings({ pings: { questions: true } });
     draft("December 18 regression");
     const id = "plan_cfa9db4acd";
     // Recreate the reported legacy state without writing to the real project.

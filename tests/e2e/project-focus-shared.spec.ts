@@ -147,7 +147,9 @@ test("REQ-07 Project and Focus share the MIDI recommendation at 360 and 1280", a
     await desk.clock.fastForward(POLL);
     await expect(panel(desk).locator(".shared-title", { hasText: WORDING })).toHaveCount(0);
     await expect(panel(desk)).toHaveAttribute("data-work-revision", (await panel(phone).getAttribute("data-work-revision"))!);
-    await expect(panel(desk).getByText(/^(1|0) of 2 steps$/)).toBeVisible();
+    // The listing has one step finished now, the release none: each count under its own milestone.
+    const listing = await panel(desk).getByRole("heading", { name: /Store listing/ }).count();
+    await expect(panel(desk).getByText(listing ? "1 of 2 steps" : "0 of 2 steps", { exact: true })).toBeVisible();
     // Nothing was started by any of this.
     expect(host.api.store.listProjectSlugs().flatMap((slug) => host.api.getProject(slug).tasks.flatMap((t) => t.attempts)).map(({ id }) => id)).toEqual(["att_import"]);
   } finally {

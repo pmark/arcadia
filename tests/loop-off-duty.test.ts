@@ -19,6 +19,7 @@ function evening() {
   const reopen = () => new LoopApi(dir, {}, () => now);
   const api = reopen();
   api.registerProject({ slug: "arcadia", title: "Arcadia", repoPath: dir, settings: {} });
+  api.updatePortfolioSettings({ pings: { questions: true, done: true } });
   const notify = vi.fn<NonNullable<TickDeps["notify"]>>(() => true);
   const deps = {
     store: api.store, provider: "claude", launcher: { start: async () => { throw new Error("must not start"); }, poll: async () => null },

@@ -48,6 +48,7 @@ import { recordTriagePass, triageOn } from "./triage.js";
 import { defaultSpendCheck, localDay, loopGate, projectCap, type SpendCheck } from "./rails.js";
 import { queueScheduled, reconcileScheduleQuestions } from "./recurring.js";
 import { nextOccurrence } from "./recurringTime.js";
+import { KEPT_IN_APP, pingChoices, pingsFor } from "./pingKinds.js";
 import { quietNow } from "./quietNights.js";
 import { operatorPort } from "./serveLock.js";
 import type { CardsFile, LoopStore } from "./store.js";
@@ -1723,6 +1724,8 @@ function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
   const window = deps.store.readConfig().digestEveryMinutes;
   const at = now();
   const quiet = deps.quietNow?.(at) === true;
+  const pings = pingsFor(deps.store);
+  const { broken, setup } = pingChoices(deps.store.readConfig());
   const before = deps.store.readCards();
   const focus = activeFocus(before.focus, at);
   let order: ReturnType<typeof focusOrder> | null = null;
@@ -1738,28 +1741,30 @@ function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
     const currentFocus = activeFocus(file.focus, at);
     const offDuty = activeOffDuty(file, at);
     // Off duty decides, with or without a focus: an exception the operator allowed isn't silenced by a creative block reserved for the same time.
-    if (offDuty) return claimOffDutyException(file, offDuty, at, (card) => offDutyAllows(offDuty, card, quiet));
+    if (offDuty) return claimOffDutyException(file, offDuty, at, (card) => offDutyAllows(offDuty, card, quiet) && (setup || card.kind !== "fix-it") && (broken || card.kind !== "product-outage"));
     // A met goal ends the day's asks, but a live product outage is customer harm now.
     if (currentFocus?.kind !== "creative" && dailyGoalHolds(file, at)) {
-      if (quiet || !deps.notify || !(deps.notifyOn?.() ?? true)) return null;
+      if (quiet || !broken || !deps.notify || !(deps.notifyOn?.() ?? true)) return null;
       return claimOutage(file, at);
     }
     if (currentFocus) {
       const alerts = currentFocus.id === focus?.id && currentFocus.since === focus.since ? focusAlerts(currentFocus, order ?? [], file.cards) : [];
       // Outages keep quiet nights, as they do outside a focus; a decision with a cost before the return doesn't wait.
-      const outages = new Set(quiet ? file.cards.filter((card) => card.kind === "product-outage").map(({ id }) => id) : []);
+      const outages = new Set(quiet || !broken ? file.cards.filter((card) => card.kind === "product-outage").map(({ id }) => id) : []);
       const alert = alerts.find((entry) => !outages.has(entry.cardId) && undelivered(file)(entry));
       holdFocusCards(file, at, alert?.cardId);
       if (!alert || !deps.notify || !(deps.notifyOn?.() ?? true)) return null;
       return claimFocusAlert(file, currentFocus, alert, at);
     }
     // At night only a broken setup pings; every other card waits, undelivered, for the first check after it.
-    if (quiet) return batchPending(file, now(), (card) => card.kind === "fix-it");
+    if (quiet) return batchPending(file, now(), (card) => card.kind === "fix-it" && pings.may(card));
     // Ordinary decisions that were waiting at return belong to the unread catch-up.
     // Keep new decisions and urgent work on their usual notification path.
     const returnAt = file.offDuty?.returnAt;
     const urgent = new Set(order?.flatMap(({ customerHarm, target }) => customerHarm && target.kind === "card" ? [target.id] : []));
-    const eligible = (card: DecisionCard) => !returnAt || !order || card.createdAt > returnAt || !openDecision(card) || urgent.has(card.id);
+    // News the operator keeps off their phone is in the app already, unless customers are harmed meanwhile.
+    for (const card of file.cards) if (card.batchId === null && pings.never(card) && !urgent.has(card.id)) card.batchId = KEPT_IN_APP;
+    const eligible = (card: DecisionCard) => (pings.may(card) || urgent.has(card.id)) && (!returnAt || !order || card.createdAt > returnAt || !openDecision(card) || urgent.has(card.id));
     const last = file.batches.at(-1);
     // A broken setup pings like a question: at once, not at the window.
     const asks = file.cards.some((card) => card.batchId === null && eligible(card) && (card.kind === "needs-you" || card.kind === "fix-it" || card.kind === "product-outage") && card.answer === null);
@@ -1809,6 +1814,7 @@ function takeReturns(deps: TickDeps, now: () => Date): ReturnPing[] {
     const file = deps.store.readCards();
     const at = now();
     if (activeOffDuty(file, at) || activeFocus(file.focus, at) || dailyGoalHolds(file, at)) return [];
+    if (!pingChoices(deps.store.readConfig()).dates) return [];
     return takeReturnPings(deps.store, now(), deps.store.readConfig().appUrl);
   } catch (error) {
     // The back burner never stops a tick.
@@ -1849,7 +1855,7 @@ function claimOutage(file: CardsFile, at: Date, tried: ReadonlySet<string> = new
 
 /** Outages use the same batch claim even on a host that does not watch workers. */
 export async function notifyProductOutages(deps: Pick<TickDeps, "store" | "notify" | "notifyOn" | "quietNow">, now: Date): Promise<void> {
-  if (!deps.notify || deps.notifyOn?.() === false || deps.quietNow?.(now)) return;
+  if (!deps.notify || deps.notifyOn?.() === false || deps.quietNow?.(now) || !pingChoices(deps.store.readConfig()).broken) return;
   if (!deps.store.readCards().cards.some((card) => isOutage(card) && card.batchId === null)) return;
   // Each is claimed just before its own send, so a stop part-way leaves the rest to a later check.
   const tried = new Set<string>();

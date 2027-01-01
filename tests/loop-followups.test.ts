@@ -50,7 +50,7 @@ function setup(start = "2026-12-10T12:00:00Z") {
   const api = new LoopApi(state, { ARCADIA_LOOP: "1", ARCADIA_RECOVERY: "0" }, () => now);
   api.registerProject({ slug: "ppn", title: "PPN", repoPath: repo, settings: { maxStartsPerDay: 10 } });
   api.setEnabled(true);
-  api.store.writeConfig({ ...api.store.readConfig(), digestEveryMinutes: 0 });
+  api.store.writeConfig({ ...api.store.readConfig(), digestEveryMinutes: 0, pings: { questions: true, done: true } });
   const launcher = new FakeLauncher();
   const merges = new Map<string, MergeState>();
   // A PR's head branch, when a test names one: asked about another branch, the check reads "unknown", as GitHub's does.
@@ -188,7 +188,7 @@ describe("done means merged", () => {
     const api = new LoopApi(state, { ARCADIA_LOOP: "1", ARCADIA_RECOVERY: "0" }, () => new Date("2026-12-10T12:00:00Z"));
     api.registerProject({ slug: "ppn", title: "PPN", repoPath: repo, settings: { maxStartsPerDay: 10 } });
     api.setEnabled(true);
-    api.store.writeConfig({ ...api.store.readConfig(), digestEveryMinutes: 0 });
+    api.store.writeConfig({ ...api.store.readConfig(), digestEveryMinutes: 0, pings: { questions: true, done: true } });
     const launcher = new FakeLauncher();
     const plan = api.addPlan("ppn", { title: "P", outcome: "o" });
     const task = api.addTask("ppn", { planId: plan.id, title: "Build A", acceptance: ["a"] });
