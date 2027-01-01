@@ -225,7 +225,7 @@ function allListed(gaps: NotBuiltItem[], listed: readonly string[]): boolean {
 
 /**
  * What the operator already accepted as left out: the plan's own list, shown before they pressed Start. A plan an
- * agent queued on the operator's quoted words (savePlan.ts) skipped that look, so its list isn't accepted until a Start.
+ * agent queued on the operator's quoted words (savePlan.ts) skipped that look, so its list isn't accepted.
  * The list can't grow after a Start: only a draft can be saved again, and that clears its `approvedAt`.
  */
 function acceptedGaps(plan: LoopPlan): string[] {
@@ -235,11 +235,12 @@ function acceptedGaps(plan: LoopPlan): string[] {
 
 /** Whether `text` is one of these lines, whole or its first sentences: workers shorten a long line to its first one, and drop a closing bracket. */
 function quotes(text: string, lines: readonly string[]): boolean {
-  const plain = (from: string) => sentences(from).map((part) => norm(norm(part.text).replace(/\s*\([^()]*\)$/, "")));
-  const said = plain(text).filter(Boolean);
+  const plain = (from: string) => sentences(from).map((part) => norm(part.text));
+  const said = plain(text);
   return said.length > 0 && lines.some((line) => {
     const whole = plain(line);
-    return said.every((part, i) => part === whole[i]);
+    // Only the plan's line may lose its bracket: a different one in the worker's words can mean a bigger gap.
+    return said.every((part, i) => part === whole[i] || part === norm((whole[i] ?? "").replace(/\s*\([^()]*\)$/, "")));
   });
 }
 

@@ -212,6 +212,7 @@ describe("what a started plan already said it leaves out", () => {
     expect((await holds({ notBuilt: [gap("Renaming the trail.", "The name."), GAP] }))()[0]).toMatch(/regions three to six/);
     expect((await holds({ notBuilt: [gap("Renaming the trail and its signs.", "The signs.")] }))()).toHaveLength(1);
     expect((await holds({ notBuilt: [gap("", "The signs.")] }))()).toHaveLength(1);
+    expect((await holds({ notBuilt: [gap("The map on each sign (in all six regions).", "The maps.")] }))()).toHaveLength(1);
     expect((await holds({ deferred: [LATER] }))()[0]).toMatch(/may leave out/);
     // The two exceptions add up: one gap the plan named, one the change lists.
     expect((await holds({ notBuilt: [gap("Any sound.", "Sound."), GAP] }))([ASKED])).toEqual([]);
