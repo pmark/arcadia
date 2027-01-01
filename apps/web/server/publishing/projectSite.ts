@@ -666,10 +666,12 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
     const main = /["']?\bmain["']?\s*[:=]\s*["']([^"']+)["']/.exec(config ?? "")?.[1];
     const entry = main ? relative(copy, resolve(copy, main)) : "";
     const parts = [config ?? ""];
-    if (entry && !entry.startsWith("..")) {
+    try {
       const dir = dirname(entry);
-      const files = dir === "." ? [entry] : readdirSync(join(copy, dir), { recursive: true, withFileTypes: true }).filter((file) => file.isFile()).map((file) => relative(copy, join(file.parentPath, file.name))).sort();
-      for (const file of files) if (existsSync(join(copy, file))) parts.push(file, sha256(readFileSync(join(copy, file))));
+      const files = !entry || entry.startsWith("..") ? [] : dir === "." ? [entry] : readdirSync(join(copy, dir), { recursive: true, withFileTypes: true }).filter((file) => file.isFile()).map((file) => relative(copy, join(file.parentPath, file.name))).sort();
+      for (const file of files) parts.push(file, sha256(readFileSync(join(copy, file))));
+    } catch {
+      // Wrangler makes the entry only when it publishes, or the config names none that is here: the config alone counts.
     }
     return sha256(parts.join("\n"));
   }

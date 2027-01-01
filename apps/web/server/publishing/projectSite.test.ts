@@ -1045,6 +1045,13 @@ describe("the newest merge, built by itself", () => {
     expect(made.waiting()).toEqual([]);
   });
 
+  it("builds a site whose Worker is made only when it is published", async () => {
+    const repo = project({ ownConfig: "wrangler.jsonc" });
+    commit(repo, "wrangler.jsonc", '{ "name": "rover-own", "main": "build/worker/shim.mjs", "assets": { "directory": "./dist" } }', "Add a Worker");
+    const { sites: made } = await watched(repo);
+    expect((await made.open("rover")).latest).toMatchObject({ state: "ready", why: null });
+  });
+
   it("keeps what it read of a live version's files while one of them won't answer", async () => {
     let at = Date.now();
     const fake = cloud();
