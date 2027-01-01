@@ -15,6 +15,11 @@
 .world > * {
   pointer-events: auto;
 }
+/* Words for a screen reader take no row of their own. */
+.world > .sr-only {
+  position: absolute;
+  margin: 0;
+}
 .world-scene {
   position: fixed;
   inset: 0;
@@ -74,24 +79,6 @@
   padding: var(--space-gap-related) var(--space-inset-card);
   border-radius: var(--radius-card);
   background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
-}
-.world-counts {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: var(--space-gap-related);
-  margin: var(--space-gap-related) 0 0;
-}
-.world-counts > div {
-  display: flex;
-  flex-direction: column-reverse;
-  justify-content: flex-end;
-}
-.world-counts dt {
-  color: var(--color-ink-secondary);
-}
-.world-counts dd {
-  margin: 0;
-  font-variant-numeric: tabular-nums;
 }
 .world-bar-steps {
   display: flex;
@@ -387,8 +374,8 @@
 .world-bot > .insignia {
   color: inherit;
 }
-/* In the list the way out stays at hand. */
-.world[data-flat] > .world-foot {
+/* In the list only what just happened lies over it; the ways on are at its end. */
+.world[data-flat][data-says] > .world-foot {
   position: sticky;
   inset-block-end: 0;
   justify-self: center;
@@ -466,20 +453,82 @@
   display: grid;
   gap: var(--space-gap-group);
 }
-.world-list-top,
-.world-block {
-  display: grid;
-  gap: var(--space-gap-related);
-  justify-items: start;
-  padding: var(--space-inset-card);
+.world-block,
+.world-list .world-rows,
+.world-next .panel {
   background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
 }
-.world-list-top > dl,
-.world-block > :where(dl, .world-now) {
-  width: 100%;
+.world-block {
+  display: grid;
+  gap: var(--space-inset-control);
+  padding: var(--space-gap-group);
 }
-.world-list-top .world-counts {
+.world-block > .btn {
+  justify-self: start;
+}
+.world-list .world-rows {
+  padding: var(--space-gap-related) var(--space-gap-group);
+}
+/* One reading width, whatever the window; only the table takes all of it. */
+.world-list > :not(.world-table) {
+  justify-self: center;
+  width: 100%;
+  max-width: calc(18 * var(--size-target-min));
+}
+/* A whole row to press: what it is, and a chevron at its end. */
+.world-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-inset-control);
+  width: 100%;
+  min-height: calc(var(--size-target-min) + var(--space-gap-related));
+  padding: var(--space-gap-related) 0;
+  border: 0;
+  background: none;
+  color: var(--color-ink-primary);
+  font: inherit;
+  text-align: start;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.world-row > .glyph,
+.world-name > .glyph {
+  flex: none;
+  color: var(--color-ink-secondary);
+}
+.world-row > .row {
+  flex-wrap: nowrap;
+  gap: var(--space-inset-control);
+  min-width: 0;
+}
+.world-row .grow > span,
+.world-two > span {
+  display: block;
+}
+.world-rows > * + *,
+.world-requests li + li,
+.world-requests > details,
+.world-quiet > li + li {
+  border-block-start: 1px solid var(--color-line-subtle);
+}
+.world-note {
+  color: var(--color-ink-secondary);
+}
+.world-requests ul,
+.world-quiet {
   margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.world-inside {
+  display: grid;
+  gap: var(--space-inset-control);
+  justify-items: start;
+  padding-block-end: var(--space-inset-control);
+}
+.world-inside > :where(dl, ul) {
+  width: 100%;
 }
 .world-look {
   display: block;
@@ -507,7 +556,11 @@
   min-height: var(--size-target-min);
   color: inherit;
 }
-.world-block h3,
+.world-block .world-name {
+  gap: var(--space-inset-control);
+  text-decoration: none;
+}
+.world-block :where(h2, h3, p),
 .world-now p {
   margin: 0;
 }
@@ -530,15 +583,7 @@
 }
 .world-blocks {
   display: grid;
-  gap: var(--space-gap-related);
-}
-.world-blocks-group,
-.world-scenery {
-  justify-self: start;
-  margin: 0;
-  padding: var(--space-gap-tight) var(--space-gap-related);
-  border-radius: var(--radius-card);
-  background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
+  gap: var(--space-gap-group);
 }
 .world-table {
   /* Holds the cells' .sr-only words, which would otherwise widen the page past the scroll. */
@@ -572,8 +617,8 @@
   width: 100%;
 }
 .world-more > summary {
-  display: flex;
-  align-items: center;
-  min-height: var(--size-target-min);
-  cursor: pointer;
+  list-style: none;
+}
+.world-more > summary::-webkit-details-marker {
+  display: none;
 }

@@ -12,6 +12,7 @@ import { SourceProvider } from "../src/client/data.tsx";
 import { TalkProvider } from "../src/client/talk.tsx";
 import { ASK_CARD_PREFIX, OperatorError, type DecisionCard } from "../src/contract/operator.ts";
 import { NextStepPage } from "../src/views/NextStep.tsx";
+import { World } from "../src/views/World.tsx";
 import { Zen } from "../src/views/Zen.tsx";
 import { createLoopSource, type BoardLauncher } from "./loopSource.ts";
 import { calculatePriority } from "./priority.ts";
@@ -26,10 +27,11 @@ afterEach(() => {
 
 const LAUNCH = { on: true, reason: null, launch: async () => { throw new Error("Not in this test"); } } as unknown as BoardLauncher;
 
-async function open(node: ReactNode = <NextStepPage />, only?: (next: NextSteps) => NextSteps, startSteps = true) {
+async function open(node: ReactNode = <NextStepPage />, only?: (next: NextSteps) => NextSteps, startSteps = true, opened?: string) {
   const dir = mkdtempSync(join(tmpdir(), "arcadia-next-"));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   const { api } = nextStepState(dir);
+  if (opened) api.rememberStep(opened, api.board().steps.find(({ code }) => code === opened)!.project);
   if (!startSteps) api.updatePortfolioSettings({ startSteps });
   const source = createLoopSource(api, { now: () => NEXT_AT, conversationsDir: join(dir, "conversations"), launch: LAUNCH });
   if (only) {
@@ -59,6 +61,33 @@ it("Zen leads with one button to the next step, and names the step that screen o
   expect(find("Show me")).toBeUndefined();
   expect(el.textContent).toContain("Choose the home page copy");
   expect(el.textContent).toContain("It has waited 6 days. 2 later steps start after it.");
+});
+
+it("leads the list Operator can open on with the same step, and a way on for the rest", async () => {
+  localStorage.setItem("arcadia.world.list", "1");
+  const { api, el, press, find } = await open(<World />);
+  const step = () => el.querySelector(".world-next #next-title")?.textContent;
+  expect([el.querySelectorAll("h1").length, step()]).toEqual([1, "Choose the home page copy"]);
+  expect(el.querySelector(".world-next .project-name")?.textContent).toContain("Garden Planner");
+  expect(find("3 things can leave your list first")?.getAttribute("href")).toBe("#/zen/next");
+  expect(find("Fit steps to the time I have")?.getAttribute("href")).toBe("#/zen/next");
+  await press("Show me another");
+  expect(step()).toBe("Pick the store pictures");
+  await press("I'm not doing this");
+  expect(api.board().steps.find(({ code }) => code === "PT-1")!.letGo).toBeTruthy();
+  await press("Undo");
+  // Every project that needs the operator has its logo, and a request is never just "It needs you".
+  for (const name of ["Garden Planner", "Pocket Tuner", "Corner Bakery"]) expect(el.querySelector(`.world-block[aria-label="${name}"] h3 .mark`), name).toBeTruthy();
+  expect(el.querySelector(".world-requests")!.textContent).not.toContain("It needs you.");
+  expect(el.textContent).toContain("Play the tuner on a real phone");
+});
+
+it("offers the step opened last under its project, unless it is the one shown", async () => {
+  localStorage.setItem("arcadia.world.list", "1");
+  const shown = await open(<World />, undefined, true, "GP-1");
+  expect(shown.el.textContent).not.toContain("You had this open");
+  const other = await open(<World />, undefined, true, "PT-1");
+  expect(other.find(/You had this open in Pocket Tuner/)?.textContent).toContain("Pick the store pictures");
 });
 
 it("shows one step, offers another, and comes round without losing any", async () => {

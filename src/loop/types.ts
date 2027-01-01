@@ -354,6 +354,8 @@ export interface LoopTask {
   modelChoice?: ModelChoice;
   /** The operator's own words that asked for this task in the Project's conversation (src/loop/conversation.ts). */
   ask?: string;
+  /** The operator's whole request before `ask` was clipped, kept in the state folder (briefScope.ts); absent on older tasks. */
+  askOriginal?: { chars: number; sha: string };
   conversationIdea?: { messageId: string; context: string };
   /** The plugin start this came from, and the skill its worker follows (src/loop/plugins.ts). */
   plugin?: { id: string; skill: string | null };
@@ -906,6 +908,13 @@ export interface WorkerStartRequest {
   prior?: { attemptId: string; workerId: string | null; links: string[] } | null;
   /** The dispatcher's startup stamp (startupTelemetry.ts), kept in the run's meta.json; absent from older callers. */
   startup?: DispatchStamp;
+  /**
+   * Set when `brief` is the task-scoped (lean) brief (briefScope.ts): the
+   * current brief to send instead, and the repo paths the lean one points at.
+   * The launcher sends the current brief when its harness isn't one the lean
+   * brief supports or a reference is missing at the launched revision.
+   */
+  fallback?: { brief: string; references: string[] };
 }
 
 /**

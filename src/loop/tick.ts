@@ -36,7 +36,9 @@ import { STANDING_OPTION, addStanding, readStanding, standingMatch, standingShap
 import { answerForOption, ASK_DETAIL_MAX, askOptions, describeAsk, readAsks, permitWaitMinutes, recordAskCard, sameAsk, sameRequest, workerAutoMode, writeAskAnswer, type PermitAsk } from "./permit.js";
 import { parseFrontmatter } from "../timeline/collectors/governed.js";
 import { neverAutoApproved, plainForPermit, worthAnotherWay, type PlainAsk } from "./plain.js";
-import { buildPersonaBrief, personaName } from "./personas.js";
+import { chooseScope, type BriefFallback, type BriefVariant } from "./briefScope.js";
+import { buildPersonaBrief, personaName, readMemoryIndex } from "./personas.js";
+import { listProjectSkills } from "./skills.js";
 import { activePlugins } from "./plugins.js";
 import { endHold, holdChoice } from "./hold.js";
 import { fixTarget, recoveryNote, recoveryOn, type Recovery } from "./recovery.js";
@@ -791,12 +793,14 @@ async function restartAttempt(deps: TickDeps, slug: string, taskId: string, stal
   let handle: { id: string; sessionId?: string | null };
   try {
     const dispatch = beginDispatch();
-    const brief = resume ? withVisionHandoff(deps, slug, taskId, resumeBrief(STALL_RESUME_NOTE, attemptId, "Arcadia restarted this session and says:")) : briefFor(deps, fresh, plan, current, attemptId);
+    // A resumed session continues its own conversation, so it gets only the note, never a scoped brief.
+    const chosen = resume ? null : briefFor(deps, fresh, plan, current, attemptId);
+    const brief = chosen ? chosen.brief : withVisionHandoff(deps, slug, taskId, resumeBrief(STALL_RESUME_NOTE, attemptId, "Arcadia restarted this session and says:"));
     // A restart after a stall never waited in the queue.
-    const startup = dispatch.end(null, current, "loop");
+    const startup = dispatch.end(null, current, "loop", chosen ?? undefined);
     handle = resume
       ? await deps.launcher.start({ agent, project: fresh, plan, task: current, attemptId, brief, resume, startup })
-      : await deps.launcher.start({ agent, project: fresh, plan, task: current, attemptId, brief, prior: priorOf(current, attemptId), startup });
+      : await deps.launcher.start({ agent, project: fresh, plan, task: current, attemptId, brief, prior: priorOf(current, attemptId), startup, ...(chosen?.fallback ? { fallback: chosen.fallback } : {}) });
   } catch (error) {
     applyOutcome(deps.store, slug, taskId, { kind: "failed", summary: `${summary} The restart did not start: ${(error as Error).message}`, retryable: false }, at);
     return { ok: true };
@@ -836,7 +840,15 @@ function priorOf(task: LoopTask, exceptAttemptId: string): WorkerStartRequest["p
   return null;
 }
 
-function briefFor(deps: TickDeps, project: LoopProject, plan: LoopPlan, task: LoopTask, attemptId: string): string {
+/** The brief a fresh worker gets: the current one, or the task-scoped one with the current one as its fallback (briefScope.ts). */
+interface BriefChoice {
+  brief: string;
+  fallback?: { brief: string; references: string[] };
+  variant: BriefVariant;
+  reason?: BriefFallback;
+}
+
+function briefFor(deps: TickDeps, project: LoopProject, plan: LoopPlan, task: LoopTask, attemptId: string, suffix = ""): BriefChoice {
   const history = [
     ...task.attempts.filter((attempt) => attempt.summary).map((attempt) => `Attempt by ${attempt.persona} ended ${attempt.outcome}: ${attempt.summary}`),
     ...answersForTask(deps.store.readCards(), project.slug, task.id, task.askedKeys)
@@ -844,12 +856,22 @@ function briefFor(deps: TickDeps, project: LoopProject, plan: LoopPlan, task: Lo
   const active = activePlugins({ stateDir: deps.store.stateDir, env: deps.env ?? process.env }, project.slug);
   // A scheduled run keeps a plugin's rules and skills but gets none of its connections (harness/), so its brief names none.
   const plugins = task.scheduleId ? active.map((plugin) => ({ ...plugin, connections: [] })) : active;
-  const brief = buildPersonaBrief({ project, plan, task, attemptId, history, artifacts: artifactsEnabled(deps.env), plugins });
   const job = project.schedules?.find((item) => item.id === task.scheduleId);
   const previous = job && project.tasks.filter((item) => item.scheduleId === job.id && item.id !== task.id)
     .reverse().map((item) => item.attempts.at(-1)?.summary).find((summary) => summary && summary !== "No change.");
   const scheduled = job ? `\n\nThis is one scheduled run. Use read-only tools for checks. Deploying, publishing, spending, deleting, and sending messages each need fresh approval. If you verified there is nothing new to report, return a done outcome with summary exactly "No change." and no links or artifacts.\nPrevious result: ${previous ?? "No previous run."}` : "";
-  return withVisionHandoff(deps, project.slug, task.id, brief + scheduled);
+  const input = { project, plan, task, attemptId, history, artifacts: artifactsEnabled(deps.env), plugins };
+  // The vision checkpoint is observed once per dispatch, whichever brief goes out.
+  const vision = deps.visionCheckpoints?.observe("handoff", { kind: "worker", project: project.slug, task: task.id })?.lines;
+  const finish = (brief: string): string => `${brief}${scheduled}${vision?.length ? `\n\n${vision.join("\n")}` : ""}${suffix}`;
+  const current = finish(buildPersonaBrief(input));
+  // Selection runs after dispatch chose the task, persona and agent; it changes none of them.
+  const choice = chooseScope({
+    project, task, stateDir: deps.store.stateDir, env: deps.env, skills: listProjectSkills(project.repoPath),
+    memoryIndex: readMemoryIndex(project, Number.MAX_SAFE_INTEGER), planWords: [plan.title, plan.outcome]
+  });
+  if (choice.variant === "current") return { brief: current, variant: "current", reason: choice.fallback };
+  return { brief: finish(buildPersonaBrief({ ...input, scope: choice.scope })), fallback: { brief: current, references: choice.scope.references }, variant: "lean" };
 }
 
 function withVisionHandoff(deps: TickDeps, project: string, task: string, brief: string): string {
@@ -1377,8 +1399,9 @@ export async function startTask(
   const attemptId = newId("att");
   // Dispatch is timed from here, before the brief's context is selected (startupTelemetry.ts).
   const dispatch = beginDispatch();
-  const brief = `${briefFor(deps, project, plan, task, attemptId)}${recovery ? `\n\n${recoveryNote(recovery)}` : ""}`;
-  const startup = dispatch.end(project, task, launchedBy);
+  const chosen = briefFor(deps, project, plan, task, attemptId, recovery ? `\n\n${recoveryNote(recovery)}` : "");
+  const brief = chosen.brief;
+  const startup = dispatch.end(project, task, launchedBy, chosen);
   const prior = priorOf(task, attemptId);
   // One worker per task: an earlier worker that is somehow still running blocks a new one.
   if (prior?.workerId) {
@@ -1465,7 +1488,7 @@ export async function startTask(
       return { taskId: task.id, attemptId, persona: task.persona };
     }
     preparingRelease = false;
-    handle = await deps.launcher.start({ agent, project, plan, task, attemptId, brief, prior, startup });
+    handle = await deps.launcher.start({ agent, project, plan, task, attemptId, brief, prior, startup, ...(chosen.fallback ? { fallback: chosen.fallback } : {}) });
   } catch (error) {
     const summary = `${preparingRelease ? "Deployment did not start" : "The worker did not start"}: ${(error as Error).message}`;
     const starts = startsBeforeRetry;

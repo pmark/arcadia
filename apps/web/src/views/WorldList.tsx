@@ -1,14 +1,19 @@
 /**
  * The rover world without the graphics (docs/design/zen/rover-world.md, "The
- * list"): every fact the scene is drawn from, what each looks like out there,
- * and the same moves. A table where there is room for one, and one block for
- * each project where there isn't. It also stands in wherever the scene can't
+ * list"): the operator's next best step, then every fact the scene is drawn
+ * from, what each looks like out there, and the same moves. A table where there
+ * is room for one; where there isn't, a card for each project that needs the
+ * operator and a row for each that doesn't. It also stands in wherever the scene can't
  * be drawn.
  */
 import { useEffect, useState } from "react";
 import { href } from "../client/router.ts";
 import { Mark } from "../components/Mark.tsx";
 import { Scope } from "../components/Scope.tsx";
+import type { NextSteps } from "../../../../src/loop/nextStep.ts";
+import type { ProjectSummary } from "../contract/operator.ts";
+import { HomeStep } from "./HomeStep.tsx";
+import { Chevron } from "./Settings.tsx";
 import { MERGE, worldGroups, type Ask, type Rover, type World } from "./world.ts";
 import { FACTS, factOf, looksLike, type FactKey } from "./worldRows.ts";
 
@@ -17,51 +22,75 @@ interface Moves {
   onLater: (front: string) => void;
 }
 
-export function WorldList({ world, asked, released, maybeMore, handled, onOpen, onLater }: {
+/** Requests at one project before the rest fold away. */
+const SHOWN = 2;
+/** Merged changes named before the rest are counted. */
+const NAMED = 3;
+/** A request with technical words is still named by them in a row, where "It needs you" would say nothing. Longer ones wait for "Exact words" on the screen it opens. */
+const SHORT_EXACT = 120;
+
+export function WorldList({ world, asked, next, projects, live, released, maybeMore, handled, onRovers, onOpen, onLater }: {
   world: World;
   /** How many things need the operator now. */
   asked: number;
+  /** The shared order, with the next best step; null from a host that has none. */
+  next: NextSteps | null;
+  projects: ProjectSummary[];
+  /** What is shown is current, so it can be acted on. */
+  live: boolean;
   /** Releases that reached customers this week; null when no record says. */
   released: number | null;
   /** Some releases couldn't be read, so the count may be short. */
   maybeMore: boolean;
   /** What Arcadia settled without the operator since their last visit; null when nothing is on record. */
   handled: string | null;
+  /** Back to the scene; null where it can't be drawn. */
+  onRovers: (() => void) | null;
 } & Moves) {
   const wide = useMedia("(min-width: 75rem)");
   const working = world.rovers.reduce((n, rover) => n + rover.bots, 0);
   const moves = { onOpen, onLater };
   const groups = worldGroups(world.rovers);
   const names = new Map(world.rovers.map(({ slug, name }) => [slug, name]));
+  const ready = world.launch ? [world.pad, ...world.rovers.map(({ pad }) => pad)].reduce((n, pad) => n + pad.ready.filter(({ phase }) => !phase).length, 0) : 0;
+  const landed = [world.pad, ...world.rovers.map(({ pad }) => pad)].flatMap((pad) => pad.landed.map(({ title }) => title.replace(/[.\s]+$/, "")));
+  const counts = [
+    asked > 0 && `${asked} ${asked === 1 ? "thing needs" : "things need"} you.`,
+    working > 0 && `${working} ${working === 1 ? "agent is" : "agents are"} working.`,
+    released !== null && released > 0 && `${released} ${released === 1 ? "release" : "releases"} reached customers this week.`
+  ].filter(Boolean).join(" ");
   return (
     <section className="world-list" aria-label="Every project, as a list">
-      <div className="panel world-list-top">
-        <dl className="world-counts">
-          <Count n={asked} words={asked === 1 ? "needs you" : "need you"} />
-          <Count n={working} words={working === 1 ? "agent working" : "agents working"} />
-          {released !== null && <Count n={released} words="reached customers this week" />}
-        </dl>
-        {maybeMore && <p className="t-small world-note">Some releases couldn't be read, so there may be more.</p>}
-        <dl className="world-facts">
-          <Fact name="Arcadia's own work" scene="Not drawn">{world.weather.said}</Fact>
-          {handled && <Fact name="Handled for you" scene="Not drawn">{handled}</Fact>}
-          {(world.asks.length > 0 || world.pad.ready.length > 0) && (
-            <Fact name="Belongs to no one project" scene="Home base, in the middle">
-              <Asks asks={world.asks} {...moves} />
-              <Changes titles={world.pad.ready.map(({ title }) => title)} />
-            </Fact>
-          )}
-        </dl>
-        {world.launch && <button type="button" className="btn" onClick={() => onOpen(MERGE)}>Review and merge</button>}
-      </div>
+      {next && world.unchecked && <p className="panel world-block">Arcadia couldn't check everything. It keeps trying, and there may be more than this.</p>}
+      {next && <HomeStep next={next} projects={projects} live={live} />}
+      {world.launch && (
+        <div className="panel world-rows">
+          <button type="button" className="world-row" onClick={() => onOpen(MERGE)}><span className="grow">{ready > 1 ? `Review and merge ${ready} finished changes` : "Review and merge a finished change"}</span><Chevron open={false} /></button>
+        </div>
+      )}
+      {(world.asks.length > 0 || world.pad.ready.length > 0) && (
+        <section className="panel world-block" aria-labelledby="world-home">
+          <h2 id="world-home" className="t-title">For no one project</h2>
+          <Requests asks={world.asks} onOpen={onOpen} />
+          <Changes titles={world.pad.ready.map(({ title }) => title)} />
+        </section>
+      )}
+      {wide ? <Table groups={groups} names={names} {...moves} /> : <Blocks groups={groups} names={names} {...moves} />}
       {world.guests.length > 0 && (
-        <section className="panel world-list-top" aria-labelledby="world-guests">
+        <section className="panel world-block" aria-labelledby="world-guests">
           <h2 id="world-guests" className="t-heading">Working in no project here</h2>
           <ul className="world-asks">{world.guests.map(({ id, who, title }) => <li key={id}>{`${who}: ${title}`}</li>)}</ul>
         </section>
       )}
-      {wide ? <Table groups={groups} names={names} {...moves} /> : <Blocks groups={groups} names={names} {...moves} />}
-      <p className="t-small world-scenery">Everything else in the scene, such as craters, rocks and the far mountain, is only scenery.</p>
+      <section className="panel world-block" aria-labelledby="world-today">
+        <h2 id="world-today" className="t-title">Everything else</h2>
+        {counts && <p>{counts}</p>}
+        {maybeMore && <p>Some releases couldn't be read, so there may be more.</p>}
+        {handled && <p>{handled}</p>}
+        {landed.length > 0 && <p>{`Merged since you last looked: ${landed.slice(0, NAMED).join(", ")}${landed.length > NAMED ? `, and ${landed.length - NAMED} more` : ""}.`}</p>}
+        <p>{world.weather.said}</p>
+        {onRovers && <button type="button" className="btn" onClick={onRovers}>Back to the rovers</button>}
+      </section>
     </section>
   );
 }
@@ -97,40 +126,77 @@ function Table({ groups, names, ...moves }: { groups: Groups; names: ReadonlyMap
   );
 }
 
-function Blocks({ groups, names, ...moves }: { groups: Groups; names: ReadonlyMap<string, string> } & Moves) {
+/** What needs the operator gets a card for each project. Everyone else is one row in the card of its group. */
+function Blocks({ groups, names, onOpen }: { groups: Groups; names: ReadonlyMap<string, string> } & Moves) {
   const now = new Date();
-  return groups.map(({ name, rovers }) => (
+  return groups.map(({ name, rovers }) => rovers.some(({ asks }) => asks.length > 0) ? (
     <div key={name} className="world-blocks">
-      <h2 className="t-small world-blocks-group">{name}</h2>
+      <h2 className="sr-only">{name}</h2>
       {rovers.map((rover) => (
         <Scope key={rover.slug} kind="project" brand={rover.brand}>
           <section className="panel world-block" aria-label={rover.name}>
-            <h3 className="t-heading"><Name rover={rover} /></h3>
-            <Now rover={rover} names={names} {...moves} />
-            <Facts rover={rover} now={now} />
+            <h3 className="t-title"><Name rover={rover} size="lg" /></h3>
+            {(rover.state === "storm" || !rover.asks.length) && <p>{rover.said}</p>}
+            <Requests asks={rover.asks} onOpen={onOpen} />
+            {rover.tied.length > 0 && <p className="t-small world-note">{tiedWords(rover, names)}</p>}
+            <Fold title={<>How it's going<span className="sr-only">{` at ${rover.name}`}</span></>}><Facts rover={rover} now={now} /></Fold>
           </section>
         </Scope>
       ))}
     </div>
+  ) : (
+    <section key={name} className="panel world-block" aria-label={name}>
+      <h2 className="t-title">{name}</h2>
+      <ul className="world-quiet">
+        {rovers.map((rover) => (
+          <Scope key={rover.slug} as="li" kind="project" brand={rover.brand}>
+            <Fold title={<><Mark brand={rover.brand} size="lg" fallback={rover.name} project={rover.slug} decorative /><span className="world-two"><span className="t-heading">{rover.name}</span><span className="t-small world-note">{rover.said}</span></span></>}>
+              <Facts rover={rover} now={now} />
+              <a className="btn" href={roomHref(rover)}>{`Go to ${rover.name}`}</a>
+            </Fold>
+          </Scope>
+        ))}
+      </ul>
+    </section>
   ));
 }
 
-/** Open: the goal and what waits to merge. The rest is one tap away, so a phone shows several projects at once. */
-function Facts({ rover, now }: { rover: Rover; now: Date }) {
-  const here = FACTS.filter(({ key }) => factOf(rover, key, now).length > 0);
-  const first = here.filter(({ key }) => key === "goal" || key === "merge");
-  const rest = here.filter((fact) => !first.includes(fact));
-  const list = (facts: typeof here) => <dl className="world-facts">{facts.map(({ key, name, scene }) => <Fact key={key} name={name} scene={scene}><Value rover={rover} fact={key} now={now} /></Fact>)}</dl>;
+/** One row until it's wanted (DESIGN.md §5a, Folds). */
+function Fold({ title, children }: { title: React.ReactNode; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
   return (
-    <>
-      {first.length > 0 && list(first)}
-      {rest.length > 0 && (
-        <details className="world-more">
-          <summary>{rest.length === 1 ? "One more fact" : `${rest.length} more facts`}<span className="sr-only">{` about ${rover.name}`}</span></summary>
-          {list(rest)}
-        </details>
-      )}
-    </>
+    <details className="world-more" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="world-row"><span className="row grow">{title}</span><Chevron open={open} /></summary>
+      <div className="world-inside">{children}</div>
+    </details>
+  );
+}
+
+/** What needs the operator, a row each. The row opens it on the one calm screen, where it is answered or put off. */
+function Requests({ asks, onOpen }: { asks: readonly Ask[]; onOpen: Moves["onOpen"] }) {
+  const row = ({ key, title, exact, later, why }: Ask) => (
+    <li key={key}>
+      <button type="button" className="world-row" onClick={() => onOpen(key)}>
+        <span className="grow world-two"><span>{exact && exact.length <= SHORT_EXACT ? exact : title}</span>{(later || why) && <span className="t-small world-note">{[later && "You put it off.", why].filter(Boolean).join(" ")}</span>}</span>
+        <Chevron open={false} />
+      </button>
+    </li>
+  );
+  const rest = asks.length > SHOWN + 1 ? asks.slice(SHOWN) : [];
+  return asks.length > 0 && (
+    <div className="world-requests">
+      <ul>{asks.slice(0, asks.length - rest.length).map(row)}</ul>
+      {rest.length > 0 && <Fold title={`${rest.length} more`}><ul>{rest.map(row)}</ul></Fold>}
+    </div>
+  );
+}
+
+function Facts({ rover, now }: { rover: Rover; now: Date }) {
+  return (
+    <dl className="world-facts">
+      <Fact name="Now" scene={looksLike(rover)}>{rover.asks.length ? "It needs you" : rover.said}</Fact>
+      {FACTS.filter(({ key }) => factOf(rover, key, now).length > 0).map(({ key, name, scene }) => <Fact key={key} name={name} scene={scene}><Value rover={rover} fact={key} now={now} /></Fact>)}
+    </dl>
   );
 }
 
@@ -144,13 +210,17 @@ function Fact({ name, scene, children }: { name: string; scene: string; children
 }
 
 /** What a fact looks like in the scene. */
-const Look = ({ words }: { words: string }) => <span className="t-small world-look">{words}</span>;
+const Look = ({ words }: { words: string }) => words !== "Not drawn" && <span className="t-small world-look">{words}</span>;
 
-function Name({ rover }: { rover: Rover }) {
+const roomHref = ({ slug }: Rover) => href({ name: "project", slug, tab: "map", sheet: null });
+const tiedWords = ({ tied }: Rover, names: ReadonlyMap<string, string>) => `The same thing holds up ${tied.map((slug) => names.get(slug)).join(" and ")}, so one answer settles it.`;
+
+function Name({ rover, size = "md" }: { rover: Rover; size?: "md" | "lg" }) {
   return (
-    <a className="world-name" href={href({ name: "project", slug: rover.slug, tab: "map", sheet: null })}>
-      <Mark brand={rover.brand} size="md" fallback={rover.name} decorative />
-      <span>{rover.name}</span>
+    <a className="world-name" href={roomHref(rover)}>
+      <Mark brand={rover.brand} size={size} fallback={rover.name} project={rover.slug} decorative />
+      <span className="grow">{rover.name}</span>
+      {size === "lg" && <Chevron open={false} />}
     </a>
   );
 }
@@ -161,7 +231,7 @@ function Now({ rover, names, ...moves }: { rover: Rover; names: ReadonlyMap<stri
     <div className="world-now">
       {rover.state === "storm" || !rover.asks.length ? <p>{rover.said}</p> : null}
       <Asks asks={rover.asks} {...moves} />
-      {rover.tied.length > 0 && <p className="t-small">{`The same thing holds up ${rover.tied.map((slug) => names.get(slug)).join(" and ")}, so one answer settles it.`}</p>}
+      {rover.tied.length > 0 && <p className="t-small">{tiedWords(rover, names)}</p>}
       <Look words={looksLike(rover)} />
     </div>
   );
@@ -214,15 +284,6 @@ export function useMedia(query: string): boolean {
     return () => media.removeEventListener("change", change);
   }, [query]);
   return matches;
-}
-
-function Count({ n, words }: { n: number; words: string }) {
-  return (
-    <div>
-      <dt className="t-small">{words}</dt>
-      <dd className="t-title">{n}</dd>
-    </div>
-  );
 }
 
 /** More steps than this are too thin to tell apart, so they are drawn as one bar. */

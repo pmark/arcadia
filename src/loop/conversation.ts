@@ -7,6 +7,7 @@
  * loop's own ticks never start them; only the operator's word does.
  * Design: docs/design/project-coordinator/README.md.
  */
+import { ASK_CLIP } from "./briefScope.js";
 import { choiceFromWords, cleanChoice } from "./harness/models.js";
 import { addPlan, addTask, isPersona } from "./model.js";
 import type { LoopPlan, LoopProject, LoopTask, ModelChoice, PersonaId } from "./types.js";
@@ -34,7 +35,8 @@ export interface ConversationTaskInput {
 
 const MAX_TITLE = 200;
 const MAX_CRITERIA = 8;
-const MAX_ASK = 4000;
+// The brief quotes this much; the whole request is kept beside the task (briefScope.ts).
+const MAX_ASK = ASK_CLIP;
 
 /** The Project's paused plan for conversation tasks, created on first use. */
 export function ensureConversationPlan(project: LoopProject, now: Date): LoopPlan {

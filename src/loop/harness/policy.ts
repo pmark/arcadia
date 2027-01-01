@@ -46,6 +46,8 @@ export const DEFAULT_WORKER_ALLOW = [
   "Bash(arcadia loop board)",
   "Bash(arcadia loop board show:*)",
   "Bash(arcadia loop cards:*)",
+  // The whole request behind a task-scoped brief (briefScope.ts): read-only, and refused for another project's task.
+  "Bash(arcadia loop request:*)",
   "Bash(arcadia loop vision show:*)",
   "Bash(arcadia loop vision trace:*)",
   "Bash(arcadia agent-ask vision:*)"

@@ -8,6 +8,7 @@ import { contributionBrief, contributionOf } from "./contribution.js";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { ARTIFACTS_BRIEF } from "./artifacts.js";
+import type { LeanScope } from "./briefScope.js";
 import { pluginsBrief, type LoadedPlugin } from "./plugins.js";
 import { listProjectSkills, skillsBrief, type ProjectSkill } from "./skills.js";
 import { NOT_BUILT_FILE } from "./notBuilt.js";
@@ -188,6 +189,12 @@ export interface BriefInput {
   skills?: ProjectSkill[];
   /** The plugins on for this project (plugins.ts); none when absent. */
   plugins?: readonly LoadedPlugin[];
+  /**
+   * The task-scoped (lean) brief's selection (briefScope.ts). Absent: the
+   * current brief. It narrows only the skills listed, the memory quoted and the
+   * request's passages; every rule, criterion and boundary stays.
+   */
+  scope?: LeanScope;
 }
 
 /**
@@ -199,7 +206,7 @@ export function buildPersonaBrief(input: BriefInput): string {
   const persona = { ...PERSONAS[task.persona], name: personaName(task.persona) };
   const coordinator = coordinatorName();
   const module = plan.moduleId ? project.modules.find((item) => item.id === plan.moduleId) : null;
-  const memory = input.memoryIndex === undefined ? readMemoryIndex(project) : input.memoryIndex;
+  const memory = input.scope ? null : input.memoryIndex === undefined ? readMemoryIndex(project) : input.memoryIndex;
   const lines = [
     `You are ${persona.name}, the ${persona.role}, working for ${coordinator} on project "${project.title}".`,
     persona.stance,
@@ -231,13 +238,22 @@ export function buildPersonaBrief(input: BriefInput): string {
     ...task.acceptance.map((line, index) => `${index + 1}. ${line}`),
     ""
   ];
-  if (task.ask) {
+  const scope = input.scope;
+  if (scope?.ask) {
+    // Quoted as data, verbatim, like the current brief's ask: the passages that bear on this task, and the way to the rest.
+    const quoted = scope.ask.passages.flatMap((passage, index) => [...(index > 0 ? [">", "> …", ">"] : []), ...passage.split("\n").map((line) => `> ${line}`)]);
+    lines.push(scope.ask.complete ? "## What the operator asked, in their words" : "## What the operator asked, in their words: the passages for this task", ...quoted);
+    if (!scope.ask.complete) lines.push(`These passages are verbatim, with every restriction and dependency in the request; the whole request (${scope.ask.chars} characters) is one command away when you need more: \`${scope.ask.retrieve}\`.`);
+    lines.push("");
+  } else if (task.ask) {
     // Quoted as data: the operator's request explains the task, and the rules above still bind.
     lines.push("## What the operator asked, in their words", ...task.ask.split("\n").map((line) => `> ${line}`), "");
   }
   if (task.conversationIdea) {
     lines.push("## Saved conversation and pictures", ...task.conversationIdea.context.split("\n").map((line) => `> ${line}`), "");
   }
+  if (scope?.dependencies.length) lines.push("## What this task waits on", ...scope.dependencies.map((line) => `- ${line}`), "");
+  if (scope?.siblings.length) lines.push("## Other tasks from the same request", "Other workers have these; leave them to them, and keep to the request's shared restrictions as they do.", ...scope.siblings.map((line) => `- ${line}`), "");
   const contribution = persona.mutates && !task.sourceId?.startsWith("pr-flow:") ? contributionOf(project.repoPath) : null;
   if (contribution) lines.push(...contributionBrief(contribution), "");
   // Arcadia's own records (skills, what isn't built, the memory index) go in the operator's projects, never in someone else's.
@@ -253,11 +269,13 @@ export function buildPersonaBrief(input: BriefInput): string {
   if (input.history && input.history.length > 0) {
     lines.push("## Earlier on this task", ...input.history.map((line) => `- ${line}`), "");
   }
-  lines.push(...skillsBrief(input.skills === undefined ? listProjectSkills(project.repoPath) : input.skills, keepsRecords));
+  lines.push(...(scope
+    ? skillsBrief(scope.skills, keepsRecords, scope.skillsTotal - scope.skills.length)
+    : skillsBrief(input.skills === undefined ? listProjectSkills(project.repoPath) : input.skills, keepsRecords)));
   lines.push(...pluginsBrief(input.plugins ?? [], task));
   lines.push(
     "## Project memory",
-    memory ?? (contribution ? "This repository has no memory index. Don't add one." : `No memory index yet at ${project.memoryIndex}. If you learn something a later worker needs, create it and add one line per note.`),
+    (scope ? scope.memory : memory) ?? (contribution ? "This repository has no memory index. Don't add one." : `No memory index yet at ${project.memoryIndex}. If you learn something a later worker needs, create it and add one line per note.`),
     "",
     ...(input.artifacts ? [ARTIFACTS_BRIEF, ""] : []),
     "## How to finish",
