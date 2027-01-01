@@ -685,7 +685,7 @@ const HOLD_WORDS: Partial<Record<LoopTask["status"], string>> = {
   running: ", being worked on now",
   failed: ", which failed",
   "needs-you": ", which needs you",
-  done: ", finished and about to merge"
+  done: ", finished and waiting to be merged"
 };
 
 /** What a project with nothing it can start says instead. */

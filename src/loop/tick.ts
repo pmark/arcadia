@@ -1282,7 +1282,7 @@ async function maybeStart(deps: TickDeps, slug: string, report: ProjectTickRepor
   const next = nextReadyTask(project, deps.env);
   if (!next) {
     report.skipped = heldReason(project, deps.env) ?? operatorWaitReason(project) ?? NOTHING_READY;
-    if (askToStartDrafts(deps, project, at)) report.skipped += "; asked you to start the drafted plans";
+    if (askToStartDrafts(deps, project, at)) report.skipped += " Arcadia asked you to start the drafted plans.";
     return;
   }
   const pick = chooseAgent({ ...deps, spendCheck }, at, undefined, undefined, next.task.modelChoice);
