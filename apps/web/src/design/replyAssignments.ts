@@ -12,7 +12,11 @@ export function recordedAssignment(task: LoopTask, tasks: ReadonlyMap<string, Lo
   if (task.withdrawn) status = "idle";
   else if (task.status === "failed" || (task.status === "needs-you" && attempt?.outcome === "failed")) status = "blocked";
   else if (task.openCardId || task.status === "needs-you" || (task.status === "done" && task.pendingMerges?.length)) status = "waiting";
-  else if (task.status === "ready" && task.dependsOn.some((id) => tasks.has(id) && tasks.get(id)?.status !== "done")) status = "blocked";
+  else if (task.status === "ready" && task.dependsOn.some((id) => {
+    const dependency = tasks.get(id);
+    // The launcher's dependency check clears skipped work and work that has settled.
+    return dependency && dependency.status !== "skipped" && (dependency.status !== "done" || !!dependency.pendingMerges?.length);
+  })) status = "blocked";
   else if (task.status === "running" && (attempt?.endedAt || !(attempt?.workerId || attempt?.sessionId))) status = "unknown";
   return { id: task.id, title: task.title, persona: task.status === "ready" ? task.persona : attempt?.persona ?? task.persona, status };
 }

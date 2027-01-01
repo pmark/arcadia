@@ -114,4 +114,13 @@ describe("a thread created by Rowan's work", () => {
     expect(spoken).toContain(`Check the imported email. Blocked. Lyra, Designer · ${TITLE}. Working. Lyra, Designer · Approve the wording. Waiting.`);
     expect(spoken).toContain("Prepare the preview. Unknown. Assignment details are unavailable.");
   });
+
+  it("reports a dependency waiting for merge but clears skipped and settled dependencies", async () => {
+    const { task } = await started();
+    const ready = { ...task, status: "ready" as const, dependsOn: ["prior"] };
+    const prior = { ...task, id: "prior", status: "done" as const, pendingMerges: ["https://example.test/pull/1"] };
+    expect(recordedAssignment(ready, new Map([[prior.id, prior]])).status).toBe("blocked");
+    expect(recordedAssignment(ready, new Map([[prior.id, { ...prior, status: "skipped" }]])).status).toBe("waiting");
+    expect(recordedAssignment(ready, new Map([[prior.id, { ...prior, pendingMerges: [] }]])).status).toBe("waiting");
+  });
 });
