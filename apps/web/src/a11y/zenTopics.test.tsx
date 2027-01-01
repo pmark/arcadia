@@ -3,9 +3,38 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { SourceProvider, useBump } from "../client/data.tsx";
+import { forgetPrFlow, previewPrFlow } from "../client/prFlow.ts";
 import { TalkProvider } from "../client/talk.tsx";
+import { createFixturePrFlow } from "../fixtures/prFlow.ts";
 import { createFixtureSource } from "../fixtures/source.ts";
 import { ZenTalk } from "../views/ZenTalk.tsx";
+
+it.each([
+  { problems: ["A local checkout could not fast-forward."], unreadRepos: [], status: null },
+  { problems: ["acme/garden: HTTP 502"], unreadRepos: ["acme/garden"], status: "Some pull requests couldn’t be checked." },
+])("shows verified PRs with $problems", async ({ problems, unreadRepos, status }) => {
+  const flow = createFixturePrFlow();
+  forgetPrFlow();
+  const actOnPr = vi.fn(flow.act);
+  previewPrFlow({ view: async () => ({ ...await flow.view(), problems, unreadRepos }), act: actOnPr });
+  const source = createFixtureSource({ latencyMs: 0 });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<SourceProvider source={source}><TalkProvider><ZenTalk /></TalkProvider></SourceProvider>));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 25)));
+    const topics = document.querySelector(".zen-topics")!;
+    expect(topics.querySelector('a[href="#/merge"]')?.textContent).toContain("2 pull requests are ready for your merge");
+    expect(topics.querySelector('[role="status"]')?.textContent ?? null).toBe(status);
+    expect(actOnPr).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    forgetPrFlow();
+    previewPrFlow(createFixturePrFlow());
+  }
+});
 
 it("keeps a draft but revokes its topic when a local read fails with old data still present", async () => {
   const fixtures = createFixtureSource({ latencyMs: 0 });
