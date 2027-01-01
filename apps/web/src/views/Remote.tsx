@@ -195,7 +195,7 @@ export function Remote() {
         )}
         {/* A way back to Zen on the phone while the detail stays on the big screen. Going back reads only: it answers and acknowledges nothing. */}
         <a className="btn" href={href({ name: "board", step: null, home: "zen" })}>
-          Back to Zen
+          Back to the calm view
         </a>
         <div className="remote-quick">
           <button type="button" className="btn" onClick={() => void voice.exec({ kind: "summary" })}>

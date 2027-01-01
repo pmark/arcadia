@@ -317,7 +317,7 @@ function Places() {
     <nav className="places" aria-label="Places" data-busy={busy ? "" : undefined} data-place={place.name}>
       {/* First in the header, so a phone with no browser back can go back. */}
       {!(phone && tabs) && <BackButton place={place} portfolio={p ?? null} />}
-      <a className="place place-home" href={href({ name: "board", step: null, ...(markToZen ? { home: "zen" as const } : {}) })} aria-label={markToZen ? "arcadia: Back to Zen" : "arcadia: Home"}>
+      <a className="place place-home" href={href({ name: "board", step: null, ...(markToZen ? { home: "zen" as const } : {}) })} aria-label={markToZen ? "arcadia: Back to the calm view" : "arcadia: Home"}>
         <Scope kind="portfolio" brand={p?.brand ?? null}>
           {p?.brand ? (
             <Mark brand={p.brand} size="lg" fallback="arcadia" />
@@ -336,8 +336,8 @@ function Places() {
       </a>
       {/* Out of the calm home (Full view, or a link to one place): one way back. */}
       {!phone && !calmHome && place.name !== "remote" && (
-        <a className="btn btn-quiet zen-back" href={href({ name: "board", step: null, home: "zen" })} aria-label="Back to Zen">
-          <span aria-hidden="true">‹ </span>Zen
+        <a className="btn btn-quiet zen-back" href={href({ name: "board", step: null, home: "zen" })} aria-label="Back to the calm view">
+          <span aria-hidden="true">‹ </span>Calm view
         </a>
       )}
       {tabs && (

@@ -150,7 +150,6 @@ function Names({ steps, projectOf }: { steps: NamedStep[]; projectOf: (slug: str
 }
 
 /** The end of a sitting. Once said, it isn't said again on the next visit. */
-/** A sitting that is used up. */
 export function Finished({ minutes, more, under = false, onMore }: { minutes: number; more: boolean; /** The page has a heading of its own. */ under?: boolean; onMore: () => void }) {
   const Heading = under ? "h2" : "h1";
   useEffect(endVisit, []);

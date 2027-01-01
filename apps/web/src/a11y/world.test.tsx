@@ -859,8 +859,8 @@ it("is what an ordinary visit opens, until the operator chooses Zen on this devi
   const pressed = () => home.querySelector("[aria-pressed='true']")?.textContent;
   const choose = (words: string) => act(async () => { [...home.querySelectorAll("button")].find((el) => el.textContent === words)!.click(); await settle(); });
   expect(pressed()).toBe("Rovers");
-  await choose("Zen");
-  expect([pressed(), worldOn()]).toEqual(["Zen", false]);
+  await choose("Calm view");
+  expect([pressed(), worldOn()]).toEqual(["Calm view", false]);
   await choose("Full view");
   expect(pressed()).toBe("Full view");
   await choose("Rovers");

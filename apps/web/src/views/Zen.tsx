@@ -475,7 +475,7 @@ export function ZenAsk({
     answerSoon({ cardId: card.id, optionId: optionId ?? "", label: choice.label, consequence: choice.consequence }, async () => {
       if (overHttp && (!homeReadsLive() || generation !== homeReadGeneration())) throw new Error("Refresh before answering this request.");
       const answered = await source.answerCard(card.id, {
-        optionId, note: optionId === null ? undefined : "Answered in Zen", expectedRevision: card.selectionRevision
+        optionId, note: optionId === null ? undefined : "Answered from the calm view", expectedRevision: card.selectionRevision
       });
       // Raised before the refetch, so the refusal is on screen before the card leaves the open list.
       if ((answered.answer?.refused?.length ?? 0) > 0) onRefused(answered, choice);

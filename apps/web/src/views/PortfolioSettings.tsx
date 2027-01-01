@@ -160,7 +160,7 @@ function HomeSetting() {
               url.searchParams.delete("world");
               window.history.replaceState(window.history.state, "", url);
             }
-          }}>{choice === "rovers" ? "Rovers" : choice === "zen" ? "Zen" : "Full view"}</button>
+          }}>{choice === "rovers" ? "Rovers" : choice === "zen" ? "Calm view" : "Full view"}</button>
         ))}
       </span>
     </section>
