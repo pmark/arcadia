@@ -63,6 +63,7 @@ import { applyMomentumAnswer, askedCard, isMomentumCard, MOMENTUM_ENV } from "./
 import { importGovernedPlan, type ImportReport } from "./governed.js";
 import { VELOCITY_TIME_ZONE, portfolioVelocity, projectVelocity, type PortfolioVelocity, type VelocityOptions, type VelocityView } from "./velocity.js";
 import type { NoteView } from "./notes.js";
+import { readOriginalAsk, requesterProject, saveOriginalAsk } from "./briefScope.js";
 import { prepareConversationTask, restartRefusal, stopRefusal, type ConversationTaskInput } from "./conversation.js";
 import { detectRefusal, isDetectTask, prepareDetectTask } from "./detectServices.js";
 import { draftAuthor, hasFixTask, isFixing, prepareFixTask, prGapHolds, readLedger, writeLedger, type DraftAuthor, type FlowLedger, type FlowPr } from "./prFlow.js";
@@ -1109,6 +1110,17 @@ export class LoopApi {
 
   getProject(slug: string): LoopProject {
     return this.store.requireProject(slug);
+  }
+
+  /**
+   * The operator's whole request for a task, before the brief's 4,000-character
+   * clip (briefScope.ts). The operator reads any; a worker (ARCADIA_LOOP_WORKER)
+   * reads only its own project's, and another project's is refused before anything is read.
+   */
+  originalRequest(slug: string, taskId: string, env: NodeJS.ProcessEnv = this.env): string {
+    const requester = requesterProject(this.store.stateDir, env);
+    if (requester !== null && requester !== slug) return readOriginalAsk(this.store.stateDir, { slug, tasks: [] }, taskId, requester);
+    return readOriginalAsk(this.store.stateDir, this.store.requireProject(slug), taskId, requester);
   }
 
   readableProject(slug: string): LoopProject {
@@ -3016,7 +3028,13 @@ export class LoopApi {
       const project = this.store.requireProject(slug);
       const refusal = launchRefusal(full, project, this.clock());
       if (refusal) throw new Error(refusal);
-      const taskId = this.mutate(slug, (fresh) => prepareConversationTask(fresh, input, this.clock()));
+      const taskId = this.mutate(slug, (fresh) => {
+        const id = prepareConversationTask(fresh, input, this.clock());
+        // The whole request, kept before the brief's clip, readable on demand by this project's workers only (briefScope.ts).
+        const task = fresh.tasks.find((item) => item.id === id)!;
+        task.askOriginal = saveOriginalAsk(this.store.stateDir, slug, id, input.ask.trim());
+        return id;
+      });
       return this.launchConversation(full, slug, taskId, true);
     });
   }

@@ -157,6 +157,7 @@ export const COMMAND_CLASSIFICATION: Readonly<Record<string, CommandClassificati
       )
     ])
   ),
+  "loop request": LOOP_STATE,
   "loop vision show": LOOP_STATE,
   "loop vision declare": LOOP_STATE,
   "loop vision revise": LOOP_STATE,

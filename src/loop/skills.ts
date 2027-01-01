@@ -77,15 +77,18 @@ export function frontmatterDescription(text: string): string {
  * The brief's skills section: the skills a worker can use, and (for a worker
  * that may change the repo) when and how to keep one. Short on purpose.
  */
-export function skillsBrief(skills: ProjectSkill[], mayWrite: boolean): string[] {
+export function skillsBrief(skills: ProjectSkill[], mayWrite: boolean, notMatched?: number): string[] {
   const listed = skills.slice(0, MAX_LISTED);
+  // The task-scoped brief (briefScope.ts) lists only the skills its task's words match, and says how many others there are.
+  const scoped = notMatched !== undefined;
   const lines = [
     "## Project skills",
     listed.length > 0
-      ? `This project's skills (${SKILLS_DIR}/<name>/SKILL.md): read the one that covers your task before you start, and follow it.`
-      : `This project has no skills yet (${SKILLS_DIR}/).`,
+      ? `${scoped ? "The project's skills for this task" : "This project's skills"} (${SKILLS_DIR}/<name>/SKILL.md): read the one that covers your task before you start, and follow it.`
+      : scoped && notMatched > 0 ? `None of this project's skills matches this task's words.` : `This project has no skills yet (${SKILLS_DIR}/).`,
     ...listed.map((skill) => `- ${skill.name}${skill.description ? `: ${skill.description}` : ""}`),
-    ...(skills.length > listed.length ? [`- …and ${skills.length - listed.length} more in ${SKILLS_DIR}/`] : [])
+    ...(skills.length > listed.length ? [`- …and ${skills.length - listed.length} more in ${SKILLS_DIR}/`] : []),
+    ...(scoped && notMatched > 0 ? [`${notMatched} other skill${notMatched === 1 ? "" : "s"} in ${SKILLS_DIR}/ ${notMatched === 1 ? "doesn't" : "don't"} match this task's words; list the folder if none of these covers it.`] : [])
   ];
   if (!mayWrite) return [...lines, ""];
   return [
