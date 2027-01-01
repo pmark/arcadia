@@ -118,7 +118,7 @@ import { savePlan, savePlanReply, type SavePlanInput, type SavePlanResult } from
 import { bringBack, letGo, park, planPark, planWaiting, wakeParked, type ParkWaiting, type ParkWake } from "./backBurner.js";
 import { checkPersonaNames, DEFAULT_INDEX, namedPersonas, setPersonaNameSource, type Persona } from "./personas.js";
 import { LOOP_FLAG_ENV, loopGate, projectCap, type GateState } from "./rails.js";
-import { mayStartIn, pressReason, selfStartOn, startedByItself } from "./selfStart.js";
+import { mayStartIn, notePass, passedLately, pressReason, selfStartOn, startedByItself } from "./selfStart.js";
 import { LoopStore, withFileLock, type CardsFile, type LoopConfig } from "./store.js";
 import { checkLook, keepLook as keepLookIn, readLook, type LastLook } from "./lastLook.js";
 import { ProjectDrafts } from "./drafts.js";
@@ -139,7 +139,7 @@ import { before, nextSteps, stillYours, type NextSteps } from "./nextStep.js";
 import type { RankedWork } from "./workPriority.js";
 import { HANDLED_SHOWN, handledSince, operatorSince, readTriageRecord, triage, triageFacts, triageOn, type Triage, type TriageView } from "./triage.js";
 import { troublesOf } from "./trouble.js";
-import { changeTaskNote, LaunchBusyError, LaunchClaimedError, type CommitHold, launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, taskNotes, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
+import { changeTaskNote, handLaunchHeld, LaunchBusyError, LaunchClaimedError, type CommitHold, launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, taskNotes, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
 import type {
   CardBatch,
   DecisionCard,
@@ -856,10 +856,11 @@ export class LoopApi {
     const answers = readWorkBoard(this.store.stateDir).board?.asideAnswers ?? [];
     const steps = this.boardOf(projects, damaged, false).steps.filter((step) => !damaged.has(step.project));
     const codes = (is: (step: BoardStep) => boolean) => new Set(steps.filter(is).map(({ code }) => code));
-    const starting = this.startsSteps();
     const now = this.clock();
+    // Only what some process will really start: without one, each keeps its press.
+    const starting = new Set(loopGate(this.store, this.env).state === "on" || passedLately(this.store.stateDir, now) ? this.selfStarting().map(({ code }) => code) : []);
     return nextSteps({ ranked, steps, done: codes((step) => this.boardStepDone(step)), held: codes((step) => !!this.boardTaskOf(step)?.onHold),
-      starts: codes((step) => starting && mayStartIn(projects.get(step.project)) && pressReason(step, this.boardTaskOf(step)) === null),
+      starts: starting,
       started: codes((step) => step.kind !== "you" && startedByItself(this.boardTaskOf(step), now)),
       projects: [...projects.values()], since: this.waitingSince(), answers, choice: this.focusChoice()?.id, now });
   }
@@ -2837,9 +2838,12 @@ export class LoopApi {
   private selfStarting(): BoardStep[] {
     if (!this.startsSteps()) return [];
     const { projects, damaged } = this.focusProjects();
-    const steps = this.boardOf(projects, damaged, false).steps.filter((step) => !damaged.has(step.project));
+    // The whole board, not the view: a step set aside or only ticked isn't finished, so it still holds the ones after it.
+    const { board, unknown } = readWorkBoard(this.store.stateDir);
+    if (!board || unknown) return [];
+    const steps = board.steps.filter((step) => !damaged.has(step.project));
     const isOpen = (step: BoardStep) => !step.doneAt && !step.letGo && !this.boardStepDone(step);
-    return steps.filter((step) => step.kind !== "you" && isOpen(step) && mayStartIn(projects.get(step.project)) && pressReason(step, this.boardTaskOf(step)) === null && !before(step, steps, isOpen));
+    return steps.filter((step) => step.kind !== "you" && isOpen(step) && mayStartIn(projects.get(step.project)) && pressReason(step, this.boardTaskOf(step)) === null && !before(step, steps, isOpen, () => false));
   }
 
   /**
@@ -2851,7 +2855,9 @@ export class LoopApi {
   async startAgentSteps(deps: Omit<TickDeps, "store" | "env" | "now">): Promise<string | null> {
     if (loopGate(this.store, this.env).state !== "on") return null;
     const full = this.workerDeps(deps);
+    notePass(this.store.stateDir, this.clock());
     for (const { code, project: slug } of this.selfStarting()) {
+      if (full.tickSignal?.aborted) return null;
       const project = this.store.readProject(slug);
       // Full, limited or out of spend: nothing to lock for.
       if (!project || launchRefusal(full, project, this.clock())) continue;
@@ -2880,6 +2886,7 @@ export class LoopApi {
       const recovered = requestKey ? this.attemptForRequest(step, requestKey) : null;
       if (recovered) return { step, launch: recovered, recovered: true as const };
       this.assertStepSelection(step, expectedRevision);
+      if (by === "loop" && full.tickSignal?.aborted) throw new Error("The timer was stopped.");
       if (by === "loop" && !this.selfStarting().some((other) => other.code === step.code)) throw new Error(`${step.code} waits for a press now.`);
       if (step.kind === "you") throw new Error(`${step.code} is yours to do; only agent steps launch.`);
       if (step.parked) throw new Error(`${step.code} is on the back burner. Bring it back first to launch it.`);
@@ -2911,11 +2918,17 @@ export class LoopApi {
       }
       // At the claim, after any await: the step's words and permissions are still the ones reviewed.
       const reviewed = boardStepScope(step);
-      const recheck = () => {
+      const recheck = (fresh: LoopProject, at: Date) => {
         if (boardStepScope(findStep(readBoard(this.store.stateDir), code)) !== reviewed) throw new Error("This step changed. You can't submit until you review it again.");
-        if (by === "loop" && !this.startsSteps()) throw new Error("Agents' steps no longer start by themselves.");
+        if (by !== "loop") return;
+        if (full.tickSignal?.aborted) throw new Error("The timer was stopped.");
+        // The rails a press rechecks here, and the whole rule again: a pause, a reopened step or the switch may have come meanwhile.
+        handLaunchHeld(fresh, taskId, at);
+        if (!this.selfStarting().some((other) => other.code === code)) throw new Error(`${code} waits for a press now.`);
       };
-      const launch = await launchTaskLocked(full, step.project, taskId, by, requestKey, recheck);
+      // The board is held from that check to the claim, so no mark or park lands in between.
+      const hold: CommitHold | undefined = by === "loop" ? (fn) => withFileLock(boardFile(this.store.stateDir), fn) : undefined;
+      const launch = await launchTaskLocked(full, step.project, taskId, by, requestKey, recheck, hold);
       return { step, launch };
     });
   }

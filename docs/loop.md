@@ -149,7 +149,7 @@ Pressing **Launch agent** on an agent step (in the operator app, or `arcadia loo
 - A step can carry `allowTools` (Claude Code `--allowedTools` rules, e.g. `Bash(xcodebuild:*)`) that its worker gets on top of the default list.
 - An agent step can carry `prepares: "<code>"`, naming a you step in the same project. The you step's sheet then offers that agent step as independent preparation. The agent step opens on its own sheet and launches under its own rails. A link that names no you step of the same project is dropped on import; the step and the board stay. A you step with no such agent step offers no preparation.
 
-In the app, Launch buttons work only when the host process sets `ARCADIA_BOARD_LAUNCH=1`; that process also polls running workers every 30 seconds so results land on the board while the loop is off. Polling starts no new work; its one start is the single restart of a worker that went quiet (see the stall check), under the same rails.
+In the app, Launch buttons work only when the host process sets `ARCADIA_BOARD_LAUNCH=1`; that process also polls running workers every 30 seconds so results land on the board while the loop is off. Polling itself starts no new work; its one start is the single restart of a worker that went quiet (see the stall check), under the same rails. When that process also sets `ARCADIA_LOOP=1`, Autopilot is on and `startSteps` isn't `false`, it then starts at most one agent's step that needs no press, as described above.
 
 ### Keeping the board's status fresh
 

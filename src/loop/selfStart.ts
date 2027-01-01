@@ -12,11 +12,13 @@
  *
  * The worker's own permission cards still guard every outward command, so the
  * words below are a second net, not the only one. Every rail of a hand launch
- * holds, and the loop must be on. Settings has the switch. Pure.
+ * holds, and the loop must be on. Settings has the switch.
  */
-import { DEPLOY_GROUP } from "./deployStep.js";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { DEPLOY_GROUP, isDeployStep } from "./deployStep.js";
 import type { BoardStep } from "./board.js";
-import type { LoopStore } from "./store.js";
+import { writeJsonAtomic, type LoopStore } from "./store.js";
 import type { LoopProject, LoopTask } from "./types.js";
 
 /** Absent means on. */
@@ -28,7 +30,7 @@ const GOES_LIVE = /\b(?:re-?)?deploy\w*|\b(?:un)?publish\w*|\b(?:go(?:es|ing)?|w
 /** Why this agent's step waits for the operator's press, or null when it may start by itself. `task`: its loop task, once it has one. */
 export function pressReason(step: BoardStep, task: LoopTask | undefined): string | null {
   if (step.kind === "you") return "It is the operator's own step.";
-  if (step.deploys?.length || step.group === DEPLOY_GROUP || step.code.startsWith("DEPLOY-")) return "It is a deploy.";
+  if (step.deploys?.length || step.group === DEPLOY_GROUP || isDeployStep(step)) return "It is a deploy.";
   if (step.parked || step.doneAt || step.letGo) return "It isn't open.";
   if (step.allowTools?.length || task?.allowTools?.length) return "It gives its worker extra permissions.";
   if (GOES_LIVE.test([step.title, step.detail, ...(step.acceptance ?? [])].join("\n"))) return "Its words say it may put something live.";
@@ -43,6 +45,26 @@ export function pressReason(step: BoardStep, task: LoopTask | undefined): string
 export const mayStartIn = (project: LoopProject | null | undefined): boolean => !!project && !project.settings.paused;
 
 const DAY_MS = 86_400_000;
+const PASS_FILE = "self-start.json";
+/** A process that starts steps passes at least this often: the timer's usual ten minutes, with room for a long one. */
+const PASS_FRESH_MS = 60 * 60_000;
+
+/** Records that a process able to start agents' steps just looked, so the app knows one exists. */
+export function notePass(stateDir: string, now: Date): void {
+  writeJsonAtomic(path.join(stateDir, PASS_FILE), { lastPassAt: now.toISOString() });
+}
+
+/** Whether a process able to start agents' steps looked lately. Without one, a step still offers its press. */
+export function passedLately(stateDir: string, now: Date): boolean {
+  try {
+    const file = path.join(stateDir, PASS_FILE);
+    if (!existsSync(file)) return false;
+    const age = now.getTime() - Date.parse((JSON.parse(readFileSync(file, "utf8")) as { lastPassAt: string }).lastPassAt);
+    return age >= 0 && age < PASS_FRESH_MS;
+  } catch {
+    return false;
+  }
+}
 
 /** Whether Arcadia, not a press, first started this step within the last day. */
 export function startedByItself(task: LoopTask | undefined, now: Date): boolean {

@@ -1,11 +1,11 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { calculatePriority } from "../apps/web/server/priority.ts";
 import { LoopApi } from "../src/loop/api.js";
 import type { BoardStep } from "../src/loop/board.js";
-import { pressReason } from "../src/loop/selfStart.js";
+import { notePass, pressReason } from "../src/loop/selfStart.js";
 import type { LoopTask, WorkerOutcome } from "../src/loop/types.js";
 
 const dirs: string[] = [];
@@ -69,6 +69,70 @@ describe("agents' steps that start by themselves", () => {
     expect(await api.startAgentSteps(deps)).toBeNull();
     api.markBoardStep("Y-1", { done: true });
     expect(await api.startAgentSteps(deps)).toBe("Y-2");
+  });
+
+  const yours = (code: string) => ({ code, project: "shop", group: "Launch", kind: "you", title: `Approve ${code}`, detail: "", instructions: [{ text: "Read it." }] });
+
+  it("waits for a step that is only ticked or set aside, which isn't finished", async () => {
+    const ticked = setup([yours("Y-1"), agent("Y-2", { group: "Launch" })]);
+    ticked.api.markBoardStep("Y-1", { checked: [0] });
+    expect(await ticked.api.startAgentSteps(ticked.deps)).toBeNull();
+    ticked.api.markBoardStep("Y-1", { done: true });
+    expect(await ticked.api.startAgentSteps(ticked.deps)).toBe("Y-2");
+
+    const aside = setup([yours("Z-1"), agent("Z-2", { group: "Launch" })]);
+    const file = path.join(aside.api.store.stateDir, "board.json");
+    const board = JSON.parse(readFileSync(file, "utf8"));
+    board.steps[0].parked = { at: "2027-01-01T00:00:00Z", by: "operator", wake: { kind: "someday" }, aside: { reason: "handled-elsewhere", scope: { kind: "launch", group: "Launch" } } };
+    writeFileSync(file, JSON.stringify(board));
+    expect(aside.api.board().steps.map(({ code }) => code)).toEqual(["Z-2"]);
+    expect(await aside.api.startAgentSteps(aside.deps)).toBeNull();
+    // It can't start by itself, so it keeps its press.
+    expect(calculatePriority(aside.api, true)!.next!.hand.map(({ code, starts }) => [code, starts])).toEqual([["Z-2", undefined]]);
+  });
+
+  it("knows a deploy by its code in any case", async () => {
+    const { api, deps } = setup([agent("deploy-1", { title: "Update services" })]);
+    expect(await api.startAgentSteps(deps)).toBeNull();
+  });
+
+  it("checks the pause, the order and the timer's stop again at the claim", async () => {
+    for (const change of ["pause", "reopen", "stop"] as const) {
+      const { api, deps, started, outcome, later } = setup([yours("Y-1"), agent("Y-2", { group: "Launch" })]);
+      api.markBoardStep("Y-1", { done: true });
+      expect(await api.startAgentSteps(deps)).toBe("Y-2");
+      outcome.next = { kind: "failed", summary: "Out of usage.", retryable: true };
+      // Put it back in line as the loop does after a usage limit, so its next start first polls the earlier worker.
+      api.store.updateProject("shop", (project) => {
+        const task = project.tasks[0];
+        task.status = "ready";
+        Object.assign(task.attempts[0], { endedAt: "2027-01-01T18:01:00Z", outcome: "failed", usageLimited: true });
+      });
+      later(5);
+      const stop = new AbortController();
+      const poll = async () => {
+        if (change === "pause") api.updateSettings("shop", { paused: true });
+        if (change === "reopen") api.markBoardStep("Y-1", { done: false });
+        if (change === "stop") stop.abort();
+        return outcome.next;
+      };
+      const meddled = { ...deps, tickSignal: stop.signal, launcher: { ...deps.launcher, poll } } as typeof deps;
+      expect(await api.startAgentSteps(meddled), change).toBeNull();
+      expect(started, change).toEqual(["Y-2"]);
+      expect(api.getProject("shop").tasks[0].status, change).toBe("ready");
+    }
+  });
+
+  it("offers the press while no process that starts steps has looked lately", async () => {
+    const { api, later, deps } = setup([agent("C-1", { kind: "agent" })], { env: {} });
+    const starts = () => calculatePriority(api, true)!.next!.hand[0].starts;
+    expect(starts()).toBeUndefined();
+    notePass(api.store.stateDir, new Date("2027-01-01T18:00:00Z"));
+    expect(starts()).toBe(true);
+    later(61);
+    expect(starts()).toBeUndefined();
+    expect(await api.startAgentSteps(deps)).toBeNull();
+    expect(starts()).toBeUndefined();
   });
 
   it("starts nothing while its switch, the loop or the project is off", async () => {

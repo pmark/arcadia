@@ -50,13 +50,15 @@ Groups written by hand are lists in order, so a later step waits for the first o
 
 pmark, 2027-01-01, asked whether Arcadia may start agents' steps without a press, except deploys: "Yes". `src/loop/selfStart.ts` holds the rule.
 
-An agent's step on the Focus Board starts once every step before it in its group is finished, one step at a time, by the process that has `ARCADIA_LOOP=1` (the loop's timer, or the app). Autopilot must be on, and the project's pause, its limits, the spend guard and the OFF switch all hold.
+An agent's step on the Focus Board starts once every step before it in its group is finished (one only ticked through, or set aside, isn't), one step at a time, by the process that has `ARCADIA_LOOP=1` (the loop's timer, or the app). Autopilot must be on, and the project's pause, its limits, the spend guard and the OFF switch all hold.
 
 These still wait for the press:
 
 - a deploy, and any step whose words say it puts something live: deploy, publish, release, go live, production, TestFlight, App Store and the like. Reading one into a harmless step costs one press. The worker's own permission cards stay the real guard on outward commands;
 - a step that gives its worker extra permissions, because the press is the yes to them;
 - a step the operator left for now, put off or stopped. A failed one follows the loop's own rules for trying again.
+
+The screen says a step starts by itself only while a process that starts them has looked within the hour. Without one, the step keeps its press.
 
 Turn it off in **Settings > Agents' steps**. Then every agent's step waits for a press again.
 

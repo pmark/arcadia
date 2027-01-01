@@ -738,8 +738,8 @@ export function registerLoopCommands(program: Command): void {
       await runLoopTimer({
         intervalMinutes: every,
         tick: async () => {
-          const deps = tickDeps(loopApi, options);
-          const report = await loopApi.tick({ ...deps, tickLockWaitMs: TIMER_LOCK_WAIT_MS, tickSignal: controller.signal });
+          const deps = { ...tickDeps(loopApi, options), tickSignal: controller.signal };
+          const report = await loopApi.tick({ ...deps, tickLockWaitMs: TIMER_LOCK_WAIT_MS });
           if (controller.signal.aborted) return report;
           try {
             // An agent's Focus Board step that needs no press (src/loop/selfStart.ts), after the plans had their turn.

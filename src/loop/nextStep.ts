@@ -96,10 +96,10 @@ const allTicked = (step: BoardStep): boolean => !!step.instructions?.length && s
 /** Put off with no day to come back: the group goes on without it. */
 const putOff = (step: BoardStep): boolean => !!step.parked && step.parked.wake.kind !== "date" && step.parked.wake.kind !== "after";
 
-/** The first open step of this step's group that comes before it, or null. One put off without a day lets the operator's own steps past, never an agent's: it may have been the OK to start. */
-export function before(step: BoardStep, steps: readonly BoardStep[], isOpen: (step: BoardStep) => boolean): BoardStep | null {
+/** The first open step of this step's group that comes before it, or null. One put off without a day lets the operator's own steps past, never an agent's: it may have been the OK to start. A step with every part ticked no longer holds the list up; pass `ticked` as never for what must wait for its Done. */
+export function before(step: BoardStep, steps: readonly BoardStep[], isOpen: (step: BoardStep) => boolean, ticked: (step: BoardStep) => boolean = allTicked): BoardStep | null {
   if (!ordered(step)) return null;
-  const first = steps.find((other) => other.project === step.project && other.group === step.group && isOpen(other) && !allTicked(other) && !(step.kind === "you" && putOff(other)));
+  const first = steps.find((other) => other.project === step.project && other.group === step.group && isOpen(other) && !ticked(other) && !(step.kind === "you" && putOff(other)));
   return first && first !== step && steps.indexOf(first) < steps.indexOf(step) ? first : null;
 }
 
