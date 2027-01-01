@@ -1080,7 +1080,8 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         order: p.tasks.filter((t) => t.planId === plan.id).length + 1,
         attempts: [{ id: id("att"), persona, startedAt: now(), endedAt: null, outcome: null, summary: null, links: [], sessionId: crypto.randomUUID() }],
         openCardId: null,
-        ask: input.ask.trim()
+        ask: input.ask.trim(),
+        ...(input.conversationIdea ? { conversationIdea: input.conversationIdea } : {})
       };
       p.tasks.push(task);
       return wait(task);

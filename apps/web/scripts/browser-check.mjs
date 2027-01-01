@@ -38,6 +38,7 @@ const ROOT = resolve(HERE, "..", "..", "..");
 export const CHECKS = Object.freeze({
   scheduled: { file: "check-scheduled.ts", default: false },
   "room-follow-up": { file: "check-room-follow-up.ts", default: false },
+  "conversation-ideas": { file: "check-conversation-ideas.ts", default: false },
   "lab-site": { file: "check-lab-site.mjs", default: false },
   "site-counting": { file: "check-site-counting.ts", default: false },
   "site-latest": { file: "check-site-latest.ts", default: false },

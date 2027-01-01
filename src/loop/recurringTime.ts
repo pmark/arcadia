@@ -51,18 +51,21 @@ export function scheduleMoment(at: string, timeZone: string): string {
 
 export function readSchedule(words: string, now: Date, timeZone: string, clarification?: string):
   { reminder: boolean; title: string; time: ScheduleTime; nextAt: string } | { question: string } | null {
-  const text = words.trim().replace(/^please\s+/i, "").replace(/[.!?]+$/, "");
-  const reminder = /^remind me\b/i.test(text);
-  if (!reminder && !/^(?:every|daily|weekly|repeat)\b/i.test(text)) return null;
   const weekdays = DAYS.join("|");
   const clock = "(?:at\\s+)?(noon|midnight|\\d{1,2}(?::\\d{2})?\\s*(?:am|pm)|\\d{1,2}:\\d{2})";
+  const date = `(${weekdays}|today|tomorrow|\\d{4}-\\d{2}-\\d{2})`;
+  const ordered = new RegExp(`^${date}(?:\\s+${clock})?,\\s+(?:please\\s+)?remind me(?:\\s+(.*))?$`, "i");
+  const raw = words.trim().replace(/^please\s+/i, "").replace(/[.!?]+$/, "");
+  const dateFirst = ordered.exec(raw);
+  const text = dateFirst ? `remind me ${dateFirst[1]}${dateFirst[2] ? ` at ${dateFirst[2]}` : ""}, ${dateFirst[3] ?? ""}` : raw;
+  const reminder = /^remind me\b/i.test(text);
+  if (!reminder && !/^(?:every|daily|weekly|repeat)\b/i.test(text)) return null;
   const body = text.replace(/^(?:remind me|repeat)\b\s*/i, "");
   // Without a clock, require a comma before the task. "Every Monday we meet"
   // and "Daily builds failed" should reach Rowan.
   const cadencePrefix = `(?:every\\s+(?:${weekdays}|day|week)|daily|weekly)`;
   const repeat = !reminder && new RegExp(`^${cadencePrefix}(?:,|$|\\s+(?:at\\s+\\d|${clock}(?=,|\\s|$)))`, "i").test(body);
   if (!reminder && !repeat) return null;
-  const date = `(${weekdays}|today|tomorrow|\\d{4}-\\d{2}-\\d{2})`;
   const repeating = new RegExp(`^(?:every\\s+(${weekdays}|day)|daily)(?:\\s+${clock})?(?=,|\\s|$)`, "i");
   const single = new RegExp(`^(?:on\\s+)?${date}(?:\\s+${clock})?(?=,|\\s|$)|^${clock}(?=,|\\s|$)`, "i");
   const ending = reminder ? new RegExp(`^to\\s+(.+?)\\s+(?:on\\s+)?${date}(?:\\s+${clock})?$`, "i").exec(body) : null;

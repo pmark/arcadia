@@ -46,6 +46,22 @@ const ASK = {
 };
 
 describe("work from the Project conversation", () => {
+  it("replays the same idea across concurrent callers and after the worker has finished", async () => {
+    const { api, launcher, deps } = setup();
+    const input = { ...ASK, conversationIdea: { messageId: "idea-1", context: "Use the teal layout.\n\nasset:ppn/chat/layout.png" } };
+    const [first, second] = await Promise.all([api.startConversationTask("ppn", input, deps), api.startConversationTask("ppn", input, deps)]);
+    expect(first.task.id).toBe(second.task.id);
+    expect(launcher.started).toHaveLength(1);
+    expect(launcher.started[0].brief).toContain("> Use the teal layout.\n> \n> asset:ppn/chat/layout.png");
+    const terminal = { ...deps, launcher: { ...launcher, name: launcher.name, start: launcher.start.bind(launcher), poll: async () => ({ kind: "done" as const, summary: "Completed." }) } };
+    await api.pollWorkers(terminal);
+    expect(api.getProject("ppn").tasks[0].status).toBe("done");
+    api.turnOff("bed");
+    expect((await api.startConversationTask("ppn", input, deps)).task.id).toBe(first.task.id);
+    expect(api.getProject("ppn").tasks).toHaveLength(1);
+    expect(launcher.started).toHaveLength(1);
+  });
+
   it("starts one worker at once, in a paused plan the ticks never start", async () => {
     const { api, launcher, deps } = setup();
     const { task, launch } = await api.startConversationTask("ppn", ASK, deps);

@@ -356,6 +356,7 @@ export interface LoopTask {
   ask?: string;
   /** The operator's whole request before `ask` was clipped, kept in the state folder (briefScope.ts); absent on older tasks. */
   askOriginal?: { chars: number; sha: string };
+  conversationIdea?: { messageId: string; context: string };
   /** The plugin start this came from, and the skill its worker follows (src/loop/plugins.ts). */
   plugin?: { id: string; skill: string | null };
   /** The governed Action id this task was imported from, if any. */

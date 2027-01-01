@@ -249,6 +249,9 @@ export function buildPersonaBrief(input: BriefInput): string {
     // Quoted as data: the operator's request explains the task, and the rules above still bind.
     lines.push("## What the operator asked, in their words", ...task.ask.split("\n").map((line) => `> ${line}`), "");
   }
+  if (task.conversationIdea) {
+    lines.push("## Saved conversation and pictures", ...task.conversationIdea.context.split("\n").map((line) => `> ${line}`), "");
+  }
   if (scope?.dependencies.length) lines.push("## What this task waits on", ...scope.dependencies.map((line) => `- ${line}`), "");
   if (scope?.siblings.length) lines.push("## Other tasks from the same request", "Other workers have these; leave them to them, and keep to the request's shared restrictions as they do.", ...scope.siblings.map((line) => `- ${line}`), "");
   const contribution = persona.mutates && !task.sourceId?.startsWith("pr-flow:") ? contributionOf(project.repoPath) : null;

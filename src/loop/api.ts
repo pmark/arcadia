@@ -3026,6 +3026,9 @@ export class LoopApi {
     const full = this.workerDeps(deps);
     return withLaunchLock(full, async () => {
       const project = this.store.requireProject(slug);
+      const idea = input.conversationIdea;
+      const existing = idea && project.tasks.find((task) => task.conversationIdea?.messageId === idea.messageId);
+      if (existing) return { task: existing, launch: null, failure: null };
       const refusal = launchRefusal(full, project, this.clock());
       if (refusal) throw new Error(refusal);
       const taskId = this.mutate(slug, (fresh) => {

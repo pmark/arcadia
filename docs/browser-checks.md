@@ -26,6 +26,7 @@ anything. `test-results/` is kept out of Git.
 | Name | What it proves |
 | --- | --- |
 | `scheduled` | The built Operator reads and changes schedules at both sizes through the host routes on disposable Loop records. No live workspace or port. |
+| `conversation-ideas` | A saved idea stays in its own thread with no task or plan. Start works by touch and keyboard at 390 and 1440 pixels, and the opened thread shows the work link after navigation. Uses disposable Loop records and stand-ins for the coordinator and worker models. |
 | `tour` | Each Operator place (`world`, `#/`, `#/focus`, `#/projects`, `#/p/arcadia`, `#/display`, `#/vision`, `#/releases`, `#/activity`, `#/settings`) renders at both sizes with no console error, page error or refused address. |
 | `walk-away` | `apps/web/scripts/check-walk-away.mjs`: the M2–M5 rehearsals on an iPhone-sized screen. |
 | `focus-period` | `apps/web/scripts/check-focus-period.mjs`: the focus period on an iPhone-sized screen. |
