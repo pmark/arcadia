@@ -351,6 +351,7 @@ export interface LoopTask {
   modelChoice?: ModelChoice;
   /** The operator's own words that asked for this task in the Project's conversation (src/loop/conversation.ts). */
   ask?: string;
+  conversationIdea?: { messageId: string; context: string };
   /** The plugin start this came from, and the skill its worker follows (src/loop/plugins.ts). */
   plugin?: { id: string; skill: string | null };
   /** The governed Action id this task was imported from, if any. */

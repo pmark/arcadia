@@ -26,6 +26,7 @@ import type { Receipt as MessageReceipt } from "../design/receipt.ts";
 import { ReceiptLine, receiptsOf, useReceiptVoice } from "../components/Receipt.tsx";
 import { useTalk } from "../client/talk.tsx";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
+import { StartIdea } from "../components/StartIdea.tsx";
 
 /**
  * Views > History: the Project's whole conversation with its coordinator,
@@ -273,6 +274,8 @@ export function Part({ part, project, cards, people, anchor }: { part: MessagePa
       return <OutputsPart items={part.items} project={project.slug} people={people} />;
     case "started":
       return <StartedThreads slug={project.slug} part={part} tasks={project.tasks} people={people} />;
+    case "start-idea":
+      return <StartIdea slug={project.slug} messageId={part.messageId} />;
     default:
       return null;
   }

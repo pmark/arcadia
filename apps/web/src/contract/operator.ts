@@ -534,6 +534,7 @@ export interface LoopTask {
   openCardId: string | null;
   /** The operator's own words that asked for it, when it came from the Project conversation. */
   ask?: string;
+  conversationIdea?: { messageId: string; context: string };
   /** Where the loop made it from ("places:detect" is Detect services; src/loop/types.ts). */
   sourceId?: string | null;
   /** The Focus Board step it came from (src/loop/types.ts); a DEPLOY- step is launched by the operator, never by the loop. */
@@ -1333,6 +1334,8 @@ export type MessagePart =
   | { kind: "link"; url: string }
   /** What the operator was looking at when they asked ("Ask about this"); see contract/ask.ts. */
   | { kind: "about"; about: About }
+  /** A host-issued offer to start work from the saved operator message. */
+  | { kind: "start-idea"; messageId: string }
   /** A picture the operator pasted or uploaded, kept in the workspace asset store (asset:<project>/<key>), never in git. */
   | { kind: "picture"; project: string; key: string; type: string; alt: string }
   /** Learnings this message saved, proposed or was shaped by (contract/learned.ts); the room shows them as ✦ and ↺ marks. */
@@ -1551,6 +1554,7 @@ export interface ConversationTaskInput {
   persona?: PersonaId | null;
   /** The operator's own words that asked for it. */
   ask: string;
+  conversationIdea?: NonNullable<LoopTask["conversationIdea"]>;
   /** The model and effort those words ask for ("with a smaller model"); absent, the host reads them from `ask`. */
   modelChoice?: ModelChoice | null;
 }

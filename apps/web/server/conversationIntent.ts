@@ -1,0 +1,17 @@
+/** The host decides which turns may receive write verbs, before any agent sees them. */
+export function conversationIntent(text: string): "request" | "question" | "idea" {
+  const words = text.trim().replace(/[’]/g, "'");
+  if (/\b(?:maybe|might|someday|one day|just an idea|what if|how about|wonder(?:ing)? if|thinking (?:about|out loud)|could (?:we|add|use|make|have)|don't|do not|no action)\b/i.test(words)) return "idea";
+  const command = words.replace(/^(?:(?:hey|okay|ok|um|uh)[, ]+|@\S+[, ]+|(?:yes[, ]+)?(?:please|go ahead and|can you|could you|would you|will you|i need you to|i want you to)\s+|(?:let's|let us)\s+)+/i, "");
+  if (/^(?:how|why|what|when|where|who|which|is|are|does|do (?:we|you)|did|has|have|should|explain|can (?:i|we)|could (?:i|we)|would (?:it|we))\b/i.test(command) || /^(?:tell|show|remind) me (?:how|why|what|when|where|who|which|about)\b/i.test(command)) return "question";
+  const imperative = /^(?:add|answer|apply|approve|assign|build|capture|change|check|clean|close|commit|compare|correct|create|cut|delete|deploy|design|disable|do|draft|enable|export|file|find|fix|give|implement|investigate|keep|launch|look into|make|merge|move|open|pause|pick|plan|prepare|promote|publish|put|queue|record|redo|refactor|release|remember|remind|remove|rename|replace|restart|resume|retry|review|roll|run|save|schedule|send|set|ship|shorten|simplify|skip|start|stop|switch|take|tell|test|try|turn|undo|update|use|verify|write)\b\s+\S/i;
+  const politeFollowUp = /[.!?]\s+(?:please|can you|could you|would you)\s+([^.!?]+)[.!?]?$/i.exec(words);
+  if (imperative.test(command) || (politeFollowUp && imperative.test(politeFollowUp[1]))) return "request";
+  if (/^(?:every\s+\w+|daily|weekly|monthly|weekdays)[, ]/i.test(words)) return "request";
+  if (words.endsWith("?") || /^(?:hi|hello|thanks|thank you|tldr|catch me up|sounds good)\b/i.test(command) || /^(?:ok(?:ay)?|yes|yep|sure)[.!]?$/i.test(words)) return "question";
+  return "idea";
+}
+
+export const confirmsIdea = (text: string): boolean => /^(?:yes[,. ]+)?(?:(?:please|can you|could you|would you)\s+)?(?:go ahead(?: and (?:start|do|build) (?:it|that|this))?|(?:start|do|build) (?:it|that|this)(?: idea)?)(?:\s+please)?[.!?]?$/i.test(text.trim());
+
+export const ideaTitle = (text: string): string => text.trim().replace(/\s+/g, " ").slice(0, 80) || "Saved idea";

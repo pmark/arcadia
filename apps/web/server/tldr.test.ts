@@ -259,7 +259,7 @@ describe("a TLDR turn through the coordinator", () => {
     try {
       const port = (server.address() as AddressInfo).port;
       const slug = (await source.portfolio()).projects[0].slug;
-      for (const text of ["TLDR", "How is it going?"]) {
+      for (const text of ["TLDR", "Check the layout on a phone.", "How is it going?"]) {
         const res = await fetch(`http://127.0.0.1:${port}/api/v1/projects/${slug}/conversation/stream`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
         expect(res.ok).toBe(true);
         for await (const _ of readCoordinatorEvents(res.body!)) void _;
@@ -270,6 +270,7 @@ describe("a TLDR turn through the coordinator", () => {
     expect(seen[0].skin).toBe("tldr");
     expect(seen[0].actions).toBeUndefined();
     expect(seen[1].actions).toHaveLength(1);
+    expect(seen[2].actions).toBeUndefined();
     expect(seen[0].snapshot?.join("\n")).toContain("Waiting on the operator:");
     expect(seen[0].context.join("\n")).not.toContain("TLDR snapshot");
     expect(seen[1].skin).toBeUndefined();

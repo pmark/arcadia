@@ -235,6 +235,9 @@ export function buildPersonaBrief(input: BriefInput): string {
     // Quoted as data: the operator's request explains the task, and the rules above still bind.
     lines.push("## What the operator asked, in their words", ...task.ask.split("\n").map((line) => `> ${line}`), "");
   }
+  if (task.conversationIdea) {
+    lines.push("## Saved conversation and pictures", ...task.conversationIdea.context.split("\n").map((line) => `> ${line}`), "");
+  }
   const contribution = persona.mutates && !task.sourceId?.startsWith("pr-flow:") ? contributionOf(project.repoPath) : null;
   if (contribution) lines.push(...contributionBrief(contribution), "");
   // Arcadia's own records (skills, what isn't built, the memory index) go in the operator's projects, never in someone else's.

@@ -22,6 +22,8 @@ export interface ConversationTaskInput {
   persona?: PersonaId | null;
   /** The operator's own words that asked for it, passed to the worker as they are. */
   ask: string;
+  /** The saved idea that the operator chose to start, and its original thread context. */
+  conversationIdea?: NonNullable<LoopTask["conversationIdea"]>;
   /** The model and effort their words ask for ("with a smaller model"); absent, read from `ask` itself. */
   modelChoice?: ModelChoice | null;
   /** Extra tools its worker may use without asking. Set only from a plugin the operator turned on (plugins.ts), never from a request. */
@@ -64,6 +66,7 @@ export function prepareConversationTask(project: LoopProject, input: Conversatio
   if (same) throw new Error(`"${same.title}" is already ${same.status === "running" ? "being worked on" : "waiting"} as task ${same.id}.`);
   const task = addTask(project, { planId: plan.id, title, acceptance, persona: input.persona ?? undefined }, now);
   task.ask = ask.slice(0, MAX_ASK);
+  if (input.conversationIdea) task.conversationIdea = input.conversationIdea;
   // Only what their words ask for: nothing said leaves the agent's default in Settings, else its own.
   const choice = cleanChoice(input.modelChoice ?? undefined) ?? choiceFromWords(ask);
   if (choice) task.modelChoice = choice;
