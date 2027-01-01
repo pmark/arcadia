@@ -292,6 +292,9 @@ describe("the current brief as the fallback (criterion 3)", () => {
     const launcher = new CliWorkerLauncher({ runsDir: runs, identity: null, worktree: false, command: ["true"] });
     const stamp = { dispatchedAt: new Date().toISOString(), contextMs: 1, queuedSince: null, launchedBy: "operator" as const, persona: "ellis", request: null, briefVariant: "lean" as const };
     const { id } = await launcher.start({ project: { slug: "ppn", repoPath: repo() } as never, plan: {} as never, task: { id: "task_1" } as never, attemptId: "att_1", brief: "LEAN", fallback: { brief: "CURRENT", references: [] }, startup: stamp });
+    // start returns while the detached shell is still writing into the temporary run directory.
+    const exit = path.join(runs, id, "exit");
+    await expect.poll(() => existsSync(exit) ? readFileSync(exit, "utf8").trim() : null).toBe("0");
     expect(readFileSync(path.join(runs, id, "brief.md"), "utf8")).toBe("CURRENT");
     const meta = JSON.parse(readFileSync(path.join(runs, id, "meta.json"), "utf8"));
     expect(meta.startup).toMatchObject({ briefVariant: "current", briefFallback: "unsupported-harness", briefBytes: 7 });
