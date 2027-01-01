@@ -83,9 +83,9 @@ export function Project({ slug, tab, sheet, row = null, field = null, experiment
   // One pending focus move at a time, dropped if another choice or a navigation comes first.
   const frame = useRef(0);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
-  const show = (next: "talk" | "map") => {
+  const show = (next: "talk" | "map", focus?: string) => {
     setPane(next);
-    const sel = next === "map" ? ".pane-map [aria-selected='true']" : ".project-head .views-button";
+    const sel = focus ?? (next === "map" ? ".pane-map [aria-selected='true']" : ".project-head .views-button");
     cancelAnimationFrame(frame.current);
     frame.current = requestAnimationFrame(() => {
       frame.current = requestAnimationFrame(() => {
@@ -145,7 +145,11 @@ export function Project({ slug, tab, sheet, row = null, field = null, experiment
       {/* Where this project is heading, how it is going, why it stalls and what to do next (design/compass.ts). */}
       <Compass key={`compass:${slug}`} project={p} cards={cards.data ?? []} people={crew} rows={(
         <>
-          <TapRow onPress={() => document.querySelector<HTMLTextAreaElement>(".room-composer textarea")?.focus()}>{`Talk to ${coordinatorName()}`}</TapRow>
+          <TapRow onPress={() => {
+            // A phone with a view open hides the conversation: close the view, then put the caret in the composer.
+            if (tab !== "map") go({ name: "project", slug, tab: "map", sheet });
+            show("talk", ".room-composer textarea");
+          }}>{`Talk to ${coordinatorName()}`}</TapRow>
           {recap?.phase === "idle" && <TapRow onPress={() => void recap.press(send, "project")}>{`Catch me up on ${p.title}`}</TapRow>}
         </>
       )} />

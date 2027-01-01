@@ -102,7 +102,7 @@ test("REQ-14 MIDI Opener walk-away journey", async ({ browser }, testInfo) => {
     const project = await deskContext.newPage();
     await project.goto(`${host.url}?zen=0#/p/midi`);
     const projectNext = project.getByRole("region", { name: "Do this next" });
-    await expect(projectNext.getByRole("link", { name: LISTEN })).toBeVisible();
+    await expect(projectNext.getByRole("heading", { name: LISTEN })).toBeVisible();
 
     host.advanceWithRecap();
     await Promise.all([desk.clock.fastForward(hour), phone.clock.fastForward(hour)]);
@@ -159,7 +159,7 @@ test("REQ-14 MIDI Opener walk-away journey", async ({ browser }, testInfo) => {
       await expect(page.locator(`a[href="#/board/${host.step.code}"]`).filter({ hasText: "Do this now" })).toHaveCount(0);
     }
     await expect(desk.getByRole("region", { name: "Do this next" }).getByRole("link", { name: NEXT })).toBeVisible();
-    await expect(projectNext.getByRole("link", { name: LISTEN })).toHaveCount(0);
+    await expect(projectNext.getByRole("heading", { name: LISTEN })).toHaveCount(0);
     const nextRevision = await readout(phone).getAttribute("data-work-revision");
     expect(nextRevision).toBeTruthy();
     await expect(readout(desk)).toHaveAttribute("data-work-revision", nextRevision!);
