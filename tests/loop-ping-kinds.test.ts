@@ -62,6 +62,13 @@ describe("which cards ping", () => {
     expect(sent).toEqual([["setup"]]);
     expect(api.store.readCards().cards.filter((card) => card.batchId === KEPT_IN_APP).map((card) => card.questionKey).sort()).toEqual(["finished", "permit:one"]);
 
+    // One that is still open was never asked by a ping, so the next break offers it as new.
+    raise("permit:two", "needs-you");
+    api.store.updateCards((file) => { file.cards.find((card) => card.questionKey === "permit:two")!.batchId = KEPT_IN_APP; });
+    const gathered = api.decisionBreak();
+    expect(gathered.decisions.map(({ title }) => title)).toContain("permit:two");
+    expect(gathered.stillOpen).toEqual([]);
+
     // Every kind can be switched on; what was already kept stays quiet.
     api.updatePortfolioSettings({ pings: { questions: true, done: true } });
     await check();
@@ -164,6 +171,9 @@ describe("arcadia ping", () => {
     // Kept notes never use up the hour's pings.
     expect(runPingSendCommand({ workspace: dir, message: "The sign-in expired", kind: "attention" }).data.kept).toBeUndefined();
     expect(pending(dir)).toEqual(["The sign-in expired"]);
+    // A repeat says again that it was kept, and never swallows the same words as a blocker.
+    expect(runPingSendCommand({ workspace: dir, message: "Note 1" }).data).toMatchObject({ deduplicated: true, kept: true });
+    expect(runPingSendCommand({ workspace: dir, message: "Note 1", kind: "attention" }).data).toMatchObject({ deduplicated: false, ping: { status: "pending" } });
   });
 
   it("sends them where the operator asked for them, or where no loop is set up", () => {

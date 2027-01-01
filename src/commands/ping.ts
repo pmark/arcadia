@@ -40,7 +40,12 @@ export interface PingSendOptions {
 function keptInApp(workspacePath: string, options: PingSendOptions): boolean {
   if (!options.routine && options.kind?.trim().toLowerCase() === "attention") return false;
   const stateDir = path.join(workspacePath, "loop");
-  return existsSync(path.join(stateDir, "config.json")) && !pingChoices(new LoopStore(stateDir).readConfig()).agents;
+  try {
+    return existsSync(path.join(stateDir, "config.json")) && !pingChoices(new LoopStore(stateDir).readConfig()).agents;
+  } catch {
+    // Unreadable settings never swallow a note.
+    return false;
+  }
 }
 
 export function runPingSendCommand(options: PingSendOptions): CommandSuccess<QueuedOperatorPing> {

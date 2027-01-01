@@ -530,6 +530,7 @@ export interface MergePings { merge: boolean; reminders: boolean }
  * quarter of an hour, so a quick merge never pings, and at most one ping an
  * hour. One already mentioned stays so while it is open, even if it leaves
  * the line for a while. What is stuck or safe to archive waits in the app.
+ * The sweep (apps/web/server/prFlow.ts) sends it, or `escalate` with reminders on.
  */
 export function announce(ledger: FlowLedger, prs: readonly FlowPr[], now: Date, appUrl?: string | null): FlowPing | null {
   const previous = ledger.escalation;

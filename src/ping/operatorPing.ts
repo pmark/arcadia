@@ -108,7 +108,9 @@ export function queueOperatorPing(db: Database.Database, input: OperatorPingInpu
       WHERE message = ? AND COALESCE(channel, '') = ? AND COALESCE(todo_key, '') = ? AND created_at >= ?
       ORDER BY created_at DESC LIMIT 1`)
       .get(fields.message, fields.channel ?? "", fields.todoKey ?? "", new Date(now.getTime() - OPERATOR_PING_DEDUP_WINDOW_MS).toISOString());
-    if (duplicate) return { ping: toPing(duplicate as PingRow), deduplicated: true, warnings: linkWarnings(fields) };
+    // One kept off the phone never stands in for one that should reach it.
+    const keptBefore = (duplicate as { discord_message_id?: string | null } | undefined)?.discord_message_id === KEPT_PING;
+    if (duplicate && (input.kept || !keptBefore)) return { ping: toPing(duplicate as PingRow), deduplicated: true, ...(keptBefore ? { kept: true } : {}), warnings: linkWarnings(fields) };
 
     const recent = db.prepare("SELECT COUNT(*) AS n FROM operator_pings WHERE created_at >= ? AND COALESCE(discord_message_id, '') <> ?")
       .get(new Date(now.getTime() - 60 * 60 * 1000).toISOString(), KEPT_PING) as { n: number };

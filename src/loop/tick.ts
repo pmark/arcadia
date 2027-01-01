@@ -1757,12 +1757,12 @@ function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
     }
     // At night only a broken setup pings; every other card waits, undelivered, for the first check after it.
     if (quiet) return batchPending(file, now(), (card) => card.kind === "fix-it" && pings.may(card));
-    // News the operator keeps off their phone is in the app already.
-    for (const card of file.cards) if (card.batchId === null && pings.never(card)) card.batchId = KEPT_IN_APP;
     // Ordinary decisions that were waiting at return belong to the unread catch-up.
     // Keep new decisions and urgent work on their usual notification path.
     const returnAt = file.offDuty?.returnAt;
     const urgent = new Set(order?.flatMap(({ customerHarm, target }) => customerHarm && target.kind === "card" ? [target.id] : []));
+    // News the operator keeps off their phone is in the app already, unless customers are harmed meanwhile.
+    for (const card of file.cards) if (card.batchId === null && pings.never(card) && !urgent.has(card.id)) card.batchId = KEPT_IN_APP;
     const eligible = (card: DecisionCard) => (pings.may(card) || urgent.has(card.id)) && (!returnAt || !order || card.createdAt > returnAt || !openDecision(card) || urgent.has(card.id));
     const last = file.batches.at(-1);
     // A broken setup pings like a question: at once, not at the window.
