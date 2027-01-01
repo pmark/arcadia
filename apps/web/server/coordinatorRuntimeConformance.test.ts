@@ -259,12 +259,12 @@ describe.each([claudeDriver, codexDriver])("Rowan on $name", (driver) => {
         "Who owns invoicing?", "Um, does this work on a phone?", "Would it fit at 390 pixels?"
       ],
       request: [
-        "Fix the receipt footer", "Please build a CSV export.", "Can you update the billing copy?",
-        "Could you review the dashboard layout?", "Write a guide for intake.", "Hey, please add a Back button",
+        "Fix the receipt footer", "Please build a CSV export, don't change PDF exports.", "Can you update the billing copy?",
+        "Could you review the dashboard layout?", "Write a guide for intake.", "Hi, please add a Back button",
         "Investigate the slow opening screen", "Run the unit tests.", "Draft a plan for billing cleanup.",
         "Okay, make that simpler", "The reminder uses the wrong name. Can you fix it?",
         "I want you to implement the search box.", "Go ahead and change the label.",
-        "@Ellis update the report header", "Check the phone layout, please.", "Please fix the receipt. What caused it?"
+        "@Ellis update the report header", "Check the phone layout, please.", "Please fix the receipt. What if the banner caused it?"
       ]
     };
     let append: (message: ConversationMessage) => void = () => {};

@@ -57,6 +57,10 @@ it("offers Start only on the saved idea, keeps pictures and words, and shares th
   }
   const press = (messageId: string, project = slug) => fetch(`${base}${startIdeaPath(project, messageId)}`, { method: "POST", headers: { "content-type": "application/json" } });
   try {
+    const topic = await source.addThread!(slug, { title: "Ideas for the dashboard" });
+    const inTopic = await say("Maybe make the summary graph taller", { about: topic.about });
+    expect(inTopic.about).toEqual(topic.about);
+    expect(inTopic.parts.some((part) => part.kind === "start-idea")).toBe(true);
     const text = "Maybe add a gallery for these drafts";
     const idea = await say(text, { pictures: [pic.id] });
     const offer = idea.parts.find((part) => part.kind === "start-idea")!;

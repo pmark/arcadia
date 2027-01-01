@@ -194,6 +194,9 @@ it("saves a reminder said inside a longer message through the same path, and Row
     await turn("Every Monday we meet. Can you fix the build?");
     expect(api.scheduledWork()).toHaveLength(2);
     expect(modelTurns).toHaveLength(4);
+    expect(await turn("Tomorrow at 9am, remind me to review the drafts.")).toContain("Saved a reminder for");
+    expect(api.scheduledWork()).toContainEqual(expect.objectContaining({ title: "review the drafts", reminder: true, nextAt: "2026-12-29T17:00:00.000Z" }));
+    expect(modelTurns).toHaveLength(4);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

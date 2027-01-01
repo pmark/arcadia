@@ -566,15 +566,17 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
     if (!inThread.includes(original) || !inThread.some((message) => message.from.kind === "persona" && message.parts.some((part) => part.kind === "start-idea" && part.messageId === messageId))) {
       throw new OperatorError("not_found", "This thread has no Start offer for that message.");
     }
-    const ask = original.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n");
-    const context = inThread.filter((message) => message.from.kind === "operator").flatMap((message) => message.parts.flatMap((part) => {
+    const words = original.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n").trim();
+    const followUps = inThread.slice(inThread.indexOf(original) + 1).filter((message) => message.from.kind === "operator");
+    // Keep the original and the recent refinements within a bounded worker brief.
+    const context = [original, ...followUps.slice(-4)].flatMap((message) => message.parts.flatMap((part) => {
       if (part.kind === "text" && !confirmsIdea(part.text)) return [part.text];
       return part.kind === "picture" ? [`asset:${part.project}/${part.key}`] : [];
     })).join("\n\n");
     const task = await opts.source.startTask(slug, {
-      title: ideaTitle(ask),
-      ask,
-      acceptance: ["Deliver and verify the work requested by the confirmed idea and its thread. If the intended result is unclear, ask before making changes."],
+      title: words ? ideaTitle(words) : "Review the shared pictures",
+      ask: words || "Review the pictures I shared in this thread.",
+      acceptance: [words ? "Deliver and verify the work requested by the confirmed idea and its thread. If the intended result is unclear, ask before making changes." : "Describe what the pictures show and ask what should happen next."],
       conversationIdea: { messageId, context }
     });
     return { taskId: task.id, status: task.status };
@@ -667,7 +669,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         const zone = project.settings.timeZone ?? "America/Los_Angeles";
         const intent = conversationIntent(text);
         const confirmation = confirmsIdea(text);
-        const schedule = intent === "request" && opts.source.captureSchedule && readSchedule(text, now(), zone);
+        const schedule = opts.source.captureSchedule && readSchedule(text, now(), zone);
         // A reminder or repeating job inside a longer message ("1) fix X 3) remind me Friday at 3 pm to Y"):
         // saved through the same captureSchedule, while Rowan still takes the message's other asks.
         const inside = intent !== "idea" && opts.source.captureSchedule && !schedule && !skin ? scheduleAsks(text, now(), zone) : [];
@@ -686,9 +688,10 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           (message.thread?.key ?? (message.about && threadKey(message.about))) === threadKey(threadAbout) && message.parts.some((part) => part.kind === "start-idea")
         )?.parts.find((part) => part.kind === "start-idea");
         const earlierOffer = opts.actions && !routed?.route.question ? offerInThread(turnThread) : undefined;
-        const previousOffer = earlierOffer && (confirmation || !project.tasks.some((task) => task.conversationIdea?.messageId === earlierOffer.messageId)) ? earlierOffer : undefined;
-        const keepIdea = !!opts.actions && !!opts.source.addThread && intent === "idea" && !skin && !followsSchedule && !routed?.route.question && !confirmation;
-        if (keepIdea && !previousOffer && (turnThread.kind !== "topic" || turnThread.id === GENERAL_TOPIC || !routed?.newTopic)) {
+        const explicitTopic = about?.kind === "topic" && about.id !== GENERAL_TOPIC;
+        const previousOffer = earlierOffer && (confirmation || (explicitTopic && !project.tasks.some((task) => task.conversationIdea?.messageId === earlierOffer.messageId))) ? earlierOffer : undefined;
+        const keepIdea = !!opts.actions && !!opts.source.addThread && intent === "idea" && !skin && !schedule && !followsSchedule && !routed?.route.question && !confirmation;
+        if (keepIdea && !explicitTopic && !routed?.newTopic) {
           turnThread = (await opts.source.addThread!(slug, { title: ideaTitle(text) })).about;
         }
         /** The tasks verbs started this turn, in order: one takes the turn over; several each get a thread of their own under the reply. */
