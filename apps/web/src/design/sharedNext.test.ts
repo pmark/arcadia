@@ -14,5 +14,5 @@ it("leads a project with the step the opening list puts first there, and says wh
   // The record behind the order compared c with what follows it there, never with a.
   expect(view.passed).toBeUndefined();
   expect(sharedView(priority, null).top?.id).toBe("a");
-  expect(sharedView({ ...priority, next: undefined } as WorkPriority, "ppn")).toMatchObject({ top: { id: "a" }, why: null, passed: { id: "b" } });
+  expect(sharedView({ ...priority, next: undefined }, "ppn")).toMatchObject({ top: { id: "a" }, why: null, passed: { id: "b" } });
 });
