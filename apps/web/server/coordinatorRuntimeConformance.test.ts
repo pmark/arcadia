@@ -17,7 +17,7 @@ import { createInterface } from "node:readline";
 import { parse as parseToml } from "smol-toml";
 import type { ConversationMessage } from "../src/contract/operator.ts";
 import { createFixtureSource } from "../src/fixtures/source.ts";
-import type { CoordinatorRuntime, CoordinatorTurnInput, RuntimeEvent } from "./coordinator.ts";
+import { createCoordinatorChat, type CoordinatorRuntime, type CoordinatorTurnInput, type RuntimeEvent } from "./coordinator.ts";
 import { createCoordinatorActions, type CoordinatorAction, type PullRequests, type PullState } from "./coordinatorActions.ts";
 import { ACTIONS_SERVER, coordinatorBrief, createAgentSdkRuntime, REPLY_RULES, turnPrompt } from "./agentSdkRuntime.ts";
 import { codexCoordinatorArgv, createCodexRuntime, type CodexChild } from "./codexRuntime.ts";
@@ -240,6 +240,65 @@ const turnFor = (repo: string, words: string, actions: CoordinatorAction[]): Coo
 });
 
 describe.each([claudeDriver, codexDriver])("Rowan on $name", (driver) => {
+  it("keeps ideas and questions out of write tools on the shared conversation front door", async () => {
+    const cases = {
+      idea: [
+        "Maybe add weekly exports", "What if invoices had a history?", "A pinned timeline would be nice.",
+        "Um, I was thinking about a calmer home screen", "Someday we should make the receipts searchable.",
+        "Just an idea: a single button for intake", "I wonder if a map would be useful.",
+        "Could we make the billing page smaller?", "Make a map someday, if it seems worthwhile.",
+        "Maybe remind me Friday at 3 pm to look at that.", "Please don't start anything. A CSV could help.",
+        "Fix the labels, or maybe show icons instead?", "What if we add notes? How are releases looking?",
+        "Uh, customer reports and maybe a little daily chart", "Thinking out loud: start a billing refresh",
+        "One day, please add automatic summaries."
+      ],
+      question: [
+        "How is billing doing?", "Why does the build fail?", "Is the update ready?", "Which checks passed?",
+        "Could you tell me what changed?", "Do we support uploads?", "When will the next reminder run?",
+        "What would it take to add a map?", "Hey, can you show me where the build failed?",
+        "Who owns invoicing?", "Um, does this work on a phone?", "Would it fit at 390 pixels?",
+        "The build is red. Can you tell me what changed?", "lol", "brb", "Looks good.",
+        "The dashboard is blank after signing in.", "Don't merge that PR yet.", "Could we see what changed?"
+      ],
+      request: [
+        "Fix the receipt footer", "Please build a CSV export, don't change PDF exports.", "Can you update the billing copy?",
+        "Could you review the dashboard layout?", "Write a guide for intake.", "Hi, please add a Back button",
+        "Investigate the slow opening screen", "Run the unit tests.", "Draft a plan for billing cleanup.",
+        "Okay, make that simpler", "The reminder uses the wrong name. Can you fix it?",
+        "I want you to implement the search box.", "Go ahead and change the label.",
+        "@Ellis update the report header", "Check the phone layout, please.", "Please fix the receipt. What if the banner caused it?",
+        "Fix the build, or maybe revert", "Why is CI red? Please fix it.", "Can we fix the label?",
+        "Fix the footer. Can you tell me what changed?", "Why did the deploy fail? Fix it.",
+        "I'd like you to add a status link.", "Keep the snapshot for one day."
+      ]
+    };
+    let append: (message: ConversationMessage) => void = () => {};
+    const source = createFixtureSource({ exposeLog: (log) => (append = log) });
+    const misses: string[] = [];
+    let launched = 0;
+    const offers: boolean[] = [];
+    const chat = createCoordinatorChat({
+      source,
+      log: { append: (message) => append(message) },
+      actions: () => [{ name: "start_task", description: "Start requested work", params: {}, run: async () => { launched += 1; return "Started"; } }],
+      runtime: { async *turn(input) {
+        const out = await driver.drive(input, [{ kind: "verb", name: "start_task", args: {} }]);
+        offers.push(out.offered.includes("start_task"));
+        yield* out.events;
+      } }
+    });
+    for (const [expected, messages] of Object.entries(cases)) {
+      for (const text of messages) {
+        const before = launched;
+        const beforeOffers = offers.length;
+        const result = await chat.ask!("ppn", text);
+        const reply = (await source.conversation("ppn")).at(-1);
+        if (!("reply" in result) || offers.length !== beforeOffers + 1 || offers.at(-1) !== (expected === "request") || launched - before !== Number(expected === "request") || !!reply?.parts.some((part) => part.kind === "start-idea") !== (expected === "idea")) misses.push(`${expected}: ${text}`);
+      }
+    }
+    expect(misses).toEqual([]);
+  }, 60_000);
+
   it("offers its read tools and this turn's verbs, nothing else", async () => {
     const { repo } = project();
     const { actions } = verbs("merge https://github.com/acme/ppn/pull/7 please");

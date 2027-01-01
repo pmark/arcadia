@@ -28,7 +28,8 @@ import { GENERAL_KEY, GENERAL_TOPIC, threadKey } from "../src/contract/threads.t
 import { mdLink, nameIds, readNames, threadHref } from "../src/contract/names.ts";
 import { recordedAssignment } from "../src/design/replyAssignments.ts";
 import { readSchedule, scheduleAsks, scheduleFollowUp, SCHEDULE_QUESTIONS } from "../../../src/loop/recurringTime.ts";
-import type { RoutedMessage, ThreadRouter } from "./threadRoute.ts";
+import { workerRelay, type RoutedMessage, type ThreadRouter } from "./threadRoute.ts";
+import { acceptedWorkOffer, confirmsIdea, conversationIntent, ideaTitle } from "./conversationIntent.ts";
 import type { OutputLedger } from "./library.ts";
 import { approvalLines, type ApprovalsRead } from "./approvalLines.ts";
 import { assetRefsIn, outputsFromLinks, outputsPart, type Output } from "../src/contract/outputs.ts";
@@ -159,6 +160,7 @@ export interface CoordinatorChat {
   status(): CoordinatorStatus;
   /** Streams one turn as server-sent events. */
   stream(slug: string, input: TurnInput | string, req: IncomingMessage, res: ServerResponse): Promise<void>;
+  startIdea?(slug: string, messageId: string): Promise<{ taskId: string; status: string }>;
   /**
    * A turn the host starts with no operator message (taskReports.ts): the
    * coordinator tells the operator what happened in its own words, with only
@@ -550,10 +552,55 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
     }
   };
 
+  const startIdea = async (slug: string, messageId: string) => {
+    if (!opts.actions) throw new OperatorError("unavailable", "Starting work is off on this host.");
+    const project = await opts.source.project(slug);
+    const existing = project.tasks.find((task) => task.conversationIdea?.messageId === messageId);
+    if (existing) return { taskId: existing.id, status: existing.status };
+    const messages = await opts.source.conversation(slug);
+    const original = messages.find((message) => message.id === messageId && message.project === slug && message.from.kind === "operator");
+    const about = original?.about;
+    if (!original || !about || threadKey(about) === GENERAL_KEY) throw new OperatorError("not_found", "This saved idea is no longer in its thread.");
+    const key = threadKey(about);
+    const inThread = messages.filter((message) => message.project === slug && (message.thread?.key ?? (message.about && threadKey(message.about))) === key);
+    if (!inThread.includes(original) || !inThread.some((message) => message.from.kind === "persona" && message.parts.some((part) => part.kind === "start-idea" && part.messageId === messageId))) {
+      throw new OperatorError("not_found", "This thread has no Start offer for that message.");
+    }
+    const words = original.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n").trim();
+    const followUps = inThread.slice(inThread.indexOf(original) + 1).filter((message) => message.from.kind === "operator");
+    // Keep the original and the recent refinements within a bounded worker brief.
+    const context = [original, ...followUps.slice(-4)].flatMap((message) => message.parts.flatMap((part) => {
+      if (part.kind === "text" && !confirmsIdea(part.text)) return [part.text.slice(0, 4000)];
+      return part.kind === "picture" ? [`asset:${part.project}/${part.key}`] : [];
+    })).join("\n\n");
+    const task = await opts.source.startTask(slug, {
+      title: words ? ideaTitle(words) : "Review the shared pictures",
+      ask: words || "Review the pictures I shared in this thread.",
+      acceptance: [words ? "Deliver and verify the work requested by the confirmed idea and its thread. If the intended result is unclear, ask before making changes." : "Describe what the pictures show and ask what should happen next."],
+      conversationIdea: { messageId, context }
+    });
+    return { taskId: task.id, status: task.status };
+  };
+
+  const startingIdeas = new Map<string, { messageId: string; result: ReturnType<typeof startIdea> }>();
   const chat: CoordinatorChat = {
     status: () => ({ live: true, persona, ...(opts.actions ? { actions: true } : {}) }),
     turns: () => busy.size,
     answering: (slug) => busy.has(slug),
+    async startIdea(slug, messageId) {
+      const existing = startingIdeas.get(slug);
+      if (existing?.messageId === messageId) return existing.result;
+      if (busy.has(slug)) throw new OperatorError("conflict", "Wait for the coordinator’s reply, then start the idea.");
+      busy.add(slug);
+      const result = startIdea(slug, messageId);
+      startingIdeas.set(slug, { messageId, result });
+      try {
+        return await result;
+      } finally {
+        startingIdeas.delete(slug);
+        busy.delete(slug);
+      }
+    },
 
     async stream(slug, input, req, res) {
       const { text, about, pictures: keys = [] } = typeof input === "string" ? ({ text: input } as TurnInput) : input;
@@ -620,6 +667,8 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         if (about) parts.push({ kind: "about", about });
         // Every message of the turn knows its thread: what the operator asked about, else where the router files it, else General.
         const zone = project.settings.timeZone ?? "America/Los_Angeles";
+        const intent = conversationIntent(text);
+        const confirmation = confirmsIdea(text);
         const schedule = opts.source.captureSchedule && readSchedule(text, now(), zone);
         // A reminder or repeating job inside a longer message ("1) fix X 3) remind me Friday at 3 pm to Y"):
         // saved through the same captureSchedule, while Rowan still takes the message's other asks.
@@ -634,7 +683,29 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         const followUp = asked && originalWords ? scheduleFollowUp(asked, originalWords, text, now(), zone) : null;
         const followsSchedule = !!followUp;
         const routed = about || skin || schedule || followsSchedule ? null : await routeTurn(slug, text);
-        const turnThread: About = about ?? routed?.about ?? { kind: "topic", id: GENERAL_TOPIC };
+        const contextual = routed?.route.by === "follow-up" || routed?.route.by === "reply";
+        const selectedWork = about && about.kind !== "topic";
+        const feedback = intent === "correction" || intent === "suggestion";
+        const relayTarget = about ?? (feedback && routed?.route.sure ? routed.about : undefined);
+        const relay = routed?.relay ?? (relayTarget ? workerRelay(relayTarget, project.tasks) : undefined);
+        let turnThread: About = about ?? routed?.about ?? { kind: "topic", id: GENERAL_TOPIC };
+        const offerInThread = (threadAbout: About) => [...thread].reverse().find((message) =>
+          (message.thread?.key ?? (message.about && threadKey(message.about))) === threadKey(threadAbout) && message.parts.some((part) => part.kind === "start-idea")
+        )?.parts.find((part) => part.kind === "start-idea");
+        const earlierOffer = opts.actions && !routed?.route.question ? offerInThread(turnThread) : undefined;
+        const hasThread = threadKey(turnThread) !== GENERAL_KEY;
+        const openOffer = earlierOffer && !project.tasks.some((task) => task.conversationIdea?.messageId === earlierOffer.messageId);
+        const previousOffer = earlierOffer && (confirmation || (hasThread && openOffer)) ? earlierOffer : undefined;
+        const latest = thread.filter((message) => message.from.kind !== "system" && (message.thread?.key ?? threadKey(message.about ?? { kind: "topic", id: GENERAL_TOPIC })) === threadKey(turnThread)).at(-1);
+        const accepted = (!previousOffer || (confirmation && !openOffer)) && latest?.from.kind === "persona" && latest.from.persona === persona
+          ? acceptedWorkOffer(text, latest.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n")) : null;
+        const continuesWork = intent === "unclear" && hasThread && (contextual || selectedWork) && !previousOffer;
+        const workerNote = feedback && !!relay;
+        const isIdea = intent === "idea" || (intent === "suggestion" && !workerNote) || (intent === "unclear" && !!pictures.length && !continuesWork);
+        const keepIdea = !!opts.actions && !!opts.source.addThread && isIdea && !skin && !schedule && !followsSchedule && !routed?.route.question && !confirmation;
+        if (keepIdea && !hasThread) {
+          turnThread = (await opts.source.addThread!(slug, { title: ideaTitle(text) })).about;
+        }
         /** The tasks verbs started this turn, in order: one takes the turn over; several each get a thread of their own under the reply. */
         const began: string[] = [];
         for (const p of pictures) parts.push({ kind: "picture", project: slug, key: p.key, type: p.type, alt: `Picture the operator added (${p.ref})` });
@@ -650,6 +721,24 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
 
         if (routed?.route.question) {
           const reply: ConversationMessage = { id: id(), project: slug, at: now().toISOString(), from: { kind: "persona", persona }, parts: [{ kind: "text", text: routed.route.question }], about: turnThread, route: routed.route };
+          await opts.log.append(reply);
+          emit(res, { kind: "reply", message: reply });
+          res.end();
+          return;
+        }
+
+        if (confirmation && previousOffer && !accepted) {
+          let part: MessagePart;
+          let result: string;
+          try {
+            const task = await startIdea(slug, previousOffer.messageId);
+            part = { kind: "ref", ref: { kind: "task", id: task.taskId } };
+            result = task.status === "needs-you" ? "The work is ready for your answer on its card." : "Here’s the work from this idea.";
+          } catch (error) {
+            part = previousOffer;
+            result = error instanceof Error ? error.message : String(error);
+          }
+          const reply: ConversationMessage = { id: id(), project: slug, at: now().toISOString(), from: { kind: "persona", persona }, parts: [{ kind: "text", text: result }, part], about: turnThread };
           await opts.log.append(reply);
           emit(res, { kind: "reply", message: reply });
           res.end();
@@ -673,8 +762,10 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           );
           emit(res, { kind: "delta", text: `${savedInside.join("\n")}\n\n` });
         }
-        const actions = skin ? undefined : opts.actions?.({ slug, operatorWords: text, messageId: said.id, stepCode: aboutRead?.stepCode, about: turnThread, scheduled: savedInside, onLearned: (mark) => void marks.push(mark), onStarted: (taskId) => void (began.includes(taskId) || began.push(taskId)), followUpTaskId: routed?.relay?.taskId });
-        const contextual = routed?.route.by === "follow-up";
+        if (keepIdea) extras.push("This turn is a saved idea. Reply briefly to the idea. Arcadia will offer Start, so don't promise work or mention a task as started.");
+        if (accepted) extras.push(`The operator accepted your latest offer in this thread: “${accepted}”. Use their answer as the quote when starting this work.`);
+        const verbs = !skin && (intent === "request" || continuesWork || workerNote || accepted) ? opts.actions?.({ slug, operatorWords: text, messageId: said.id, stepCode: aboutRead?.stepCode, about: turnThread, scheduled: savedInside, onLearned: (mark) => void marks.push(mark), onStarted: (taskId) => void (began.includes(taskId) || began.push(taskId)), followUpTaskId: relay?.taskId }) : undefined;
+        const actions = workerNote ? verbs?.filter((verb) => verb.name === "tell_worker") : accepted ? verbs?.filter((verb) => verb.name === "start_task") : verbs;
         const turn: CoordinatorTurnInput = {
           slug,
           projectTitle: project.title,
@@ -688,7 +779,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           skin,
           snapshot,
           memory: memory.lines.length ? memory.lines : undefined,
-          about: aboutRead?.lines.length ? aboutRead.lines : routed?.relay ? relayLines(routed.relay) : contextual
+          about: relay ? [...(aboutRead?.lines ?? []), ...relayLines(relay, actions?.some((action) => action.name === "tell_worker") ?? false)] : aboutRead?.lines.length ? aboutRead.lines : contextual
             ? [`This follows up on the latest exchange in “${thread.find((m) => m.thread?.key === threadKey(turnThread))?.thread?.title ?? threadKey(turnThread)}”. Answer in that context.`]
             : undefined,
           pictures: pictures.length ? pictures.map(({ type, data, ref }) => ({ type, data, ref })) : undefined,
@@ -725,16 +816,17 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           });
           assignmentParts.push({ kind: "started", tasks: began, assignments });
         }
-        if (abort.signal.aborted && !final.trim()) {
+        if (abort.signal.aborted && !final.trim() && !keepIdea) {
           // What the turn saved still gets its mark, so the operator can see it and undo it.
           await opts.log.append({ id: id(), project: slug, at: now().toISOString(), from: { kind: "system" }, parts: [{ kind: "text", text: `${savedInside.length ? `${savedInside.join("\n")}\n\n` : ""}The operator left before the coordinator answered.` }, ...(marks.length ? [{ kind: "learned" as const, marks }] : []), ...assignmentParts], about: turnAbout });
           return;
         }
 
-        // A failed turn is a system note, even if some text streamed before the failure.
-        const answered = !failed && !!final.trim();
+        // The persisted Start offer is available even when the model couldn't reply.
+        const modelAnswered = !failed && !!final.trim();
+        const answered = modelAnswered || keepIdea;
         const replyId = id();
-        const cited = answered ? applied(final.trim(), slug, replyId) : { text: "", marks: [] };
+        const cited = modelAnswered ? applied(final.trim(), slug, replyId) : { text: "", marks: [] };
         // What was saved from inside the message leads the reply, failed turn or not.
         const savedLead = savedInside.length ? `${savedInside.join("\n")}\n\n` : "";
         // Moving messages by hand again and again may only propose a Learned note; the operator keeps it or not.
@@ -745,19 +837,28 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         // Rowan names work, never ids: a known one becomes its thread's name as a link.
         const said_ = answered ? { ...cited, text: nameIds(cited.text, await readNames(opts.source, slug)) } : cited;
         const allMarks = [...marks, ...said_.marks];
+        const replyText = keepIdea
+          ? [said_.text, previousOffer ? "Added to the existing idea in this thread." : "Saved here. Press Start or ask me to start it when you’re ready."].filter(Boolean).join("\n\n")
+          : answered ? said_.text : `The coordinator couldn't answer: ${failed ?? "no reply"}. Try again.`;
         const reply: ConversationMessage = {
           id: replyId,
           project: slug,
           at: now().toISOString(),
           from: answered ? { kind: "persona", persona } : { kind: "system" },
-          parts: [{ kind: "text", text: savedLead + (answered ? said_.text : `The coordinator couldn't answer: ${failed ?? "no reply"}. Try again.`) }, ...(allMarks.length ? [{ kind: "learned" as const, marks: allMarks }] : []), ...outputsPart(answered ? ownOutputs(slug, said_.text) : []), ...assignmentParts],
+          parts: [
+            { kind: "text", text: savedLead + replyText },
+            ...(keepIdea && !previousOffer ? [{ kind: "start-idea" as const, messageId: said.id }] : []),
+            ...(allMarks.length ? [{ kind: "learned" as const, marks: allMarks }] : []),
+            ...outputsPart(modelAnswered ? ownOutputs(slug, said_.text) : []),
+            ...assignmentParts
+          ],
           about: turnAbout
         };
         await opts.log.append(reply);
-        if (answered && visionBrief && !abort.signal.aborted) opts.source.acknowledgeVisionBrief?.(visionBrief.occurrences);
+        if (modelAnswered && visionBrief && !abort.signal.aborted) opts.source.acknowledgeVisionBrief?.(visionBrief.occurrences);
         recordOutputs(reply);
         // The coordinator has seen up to the operator's words; anything added during its turn is news next time.
-        if (answered && !scheduled && answeredBy && sessionsOf(answeredBy).get(slug)) sessionsOf(answeredBy).markSeen(slug, said.id, hash);
+        if (modelAnswered && !scheduled && answeredBy && sessionsOf(answeredBy).get(slug)) sessionsOf(answeredBy).markSeen(slug, said.id, hash);
         if (!res.writableEnded) {
           emit(res, answered ? { kind: "reply", message: reply } : { kind: "error", message: failed ?? "no reply", reply });
           res.end();
@@ -843,10 +944,10 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
 }
 
 /** A follow-up in a running task's thread can reach that worker. */
-export function relayLines(relay: { taskId: string; title: string }): string[] {
+export function relayLines(relay: { taskId: string; title: string }, canTellWorker: boolean): string[] {
   return [
     `This message follows up on the latest exchange about “${relay.title}” (task ${relay.taskId}).`,
-    "If the operator asks for a change to this work, pass the words to this running worker with tell_worker, then say in one line what happened. If they ask a question, answer it yourself. Anything else they ask for takes your other verbs as usual."
+    ...(canTellWorker ? ["If the operator asks for a change to this work, pass the words to this running worker with tell_worker, then say in one line what happened. If they ask a question, answer it yourself. Anything else they ask for takes your other verbs as usual."] : [])
   ];
 }
 

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
 import {
   ASK_CLIP,
@@ -129,7 +129,9 @@ describe("the task-scoped brief (criterion 1: deterministic selection downstream
 
   it("a direct start lists the matching skills and notes, keeps every required part, and carries the current brief as its fallback", async () => {
     const { api, launcher, deps } = setup();
-    const { task } = await api.startConversationTask("ppn", ASK, deps);
+    const { task } = await api.startConversationTask("ppn", {
+      ...ASK, conversationIdea: { messageId: "idea-1", context: "Use this layout.\n\nasset:ppn/chat/layout.png" }
+    }, deps);
     const request = launcher.started[0];
     const lean = request.brief;
     for (const part of REQUIRED) expect(lean).toContain(part);
@@ -137,6 +139,10 @@ describe("the task-scoped brief (criterion 1: deterministic selection downstream
     expect(lean).toContain("2. A test checks the name in the email");
     // A short request is quoted whole, as the current brief quotes it.
     expect(lean).toContain("## What the operator asked, in their words\n> The confirmation email shows our company name. Can you fix it?");
+    expect(api.originalRequest("ppn", task.id)).toBe(ASK.ask);
+    const savedContext = "## Saved conversation and pictures\n> Use this layout.\n> \n> asset:ppn/chat/layout.png";
+    expect(lean).toContain(savedContext);
+    expect(request.fallback?.brief).toContain(savedContext);
     // Skills: the matching one, the others counted.
     expect(lean).toContain("- email-templates: Change the confirmation");
     expect(lean).not.toContain("- deploy-workers:");
@@ -286,9 +292,14 @@ describe("the current brief as the fallback (criterion 3)", () => {
     const launcher = new CliWorkerLauncher({ runsDir: runs, identity: null, worktree: false, command: ["true"] });
     const stamp = { dispatchedAt: new Date().toISOString(), contextMs: 1, queuedSince: null, launchedBy: "operator" as const, persona: "ellis", request: null, briefVariant: "lean" as const };
     const { id } = await launcher.start({ project: { slug: "ppn", repoPath: repo() } as never, plan: {} as never, task: { id: "task_1" } as never, attemptId: "att_1", brief: "LEAN", fallback: { brief: "CURRENT", references: [] }, startup: stamp });
+    // start returns while the detached shell is still writing into the temporary run directory.
+    const exit = path.join(runs, id, "exit");
+    await expect.poll(() => existsSync(exit) ? readFileSync(exit, "utf8").trim() : null).toBe("0");
     expect(readFileSync(path.join(runs, id, "brief.md"), "utf8")).toBe("CURRENT");
     const meta = JSON.parse(readFileSync(path.join(runs, id, "meta.json"), "utf8"));
     expect(meta.startup).toMatchObject({ briefVariant: "current", briefFallback: "unsupported-harness", briefBytes: 7 });
+    // Its last write: the folder can go once the worker is done with it.
+    await vi.waitFor(() => expect(existsSync(path.join(runs, id, "exit"))).toBe(true));
   });
 
   it("with the switch off, nothing changes: the current brief, no fallback, and the stamp says why", async () => {

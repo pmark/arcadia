@@ -10,7 +10,7 @@ import { raiseCard } from "../../../src/loop/cards.ts";
 import { SourceProvider, useBump } from "../src/client/data.tsx";
 import { TalkProvider } from "../src/client/talk.tsx";
 import type { OperatorSource } from "../src/contract/operator.ts";
-import { consequenceWords, effortWords, waitWords, whyFirst } from "../src/design/sharedNext.ts";
+import { consequenceWords, effortWords, plainReason, waitWords, whyFirst } from "../src/design/sharedNext.ts";
 import { PRIORITY_STALE } from "../src/components/WorkPriority.tsx";
 import { Focus } from "../src/views/Focus.tsx";
 import { Project } from "../src/views/Project.tsx";
@@ -66,6 +66,8 @@ async function render(h: ReturnType<typeof host>, node: ReactNode, patch?: (sour
 }
 
 const primary = (panel: HTMLElement) => [...panel.querySelectorAll<HTMLElement>(".btn-primary")];
+/** What each panel puts first: Focus names it on the control; a Project page sets it large above "Do this now" or "Answer it". */
+const first = (panel: HTMLElement) => primary(panel).map((b) => /^(Do this now|Answer it)$/.test(b.textContent ?? "") ? panel.querySelector(".shared-title")?.textContent : b.textContent);
 const toggle = (panel: HTMLElement) => [...panel.querySelectorAll<HTMLButtonElement>("nav button")].find((b) => /^(Pause|Resume) MIDI Opener$/.test(b.textContent ?? ""));
 const claimedWithoutHandle = (h: ReturnType<typeof host>, id: string) => h.task(id, { status: "running", attempts: [{ id: "att_2", persona: "ellis", workerId: null, startedAt: AT.toISOString(), endedAt: null, outcome: null, summary: null, links: [] }] });
 
@@ -118,7 +120,7 @@ it.each(CASES)("Project and Focus both name the cause when $name", async ({ caus
     expect(panel!.dataset.cause).toBe(cause);
     expect(panel!.querySelector("[data-status]")?.textContent).toMatch(text);
     // One primary control: the permitted move or next check, and never a restart.
-    expect(primary(panel!).map((b) => b.textContent)).toEqual([control]);
+    expect(first(panel!)).toEqual([control]);
     expect(panel!.textContent).not.toMatch(/Restart|Start again|Launch/);
     expect(panel!.textContent).toMatch(/Milestone/);
     expect(panel!.textContent).toMatch(/Moving/);
@@ -217,10 +219,10 @@ it("shows the top action with wait, effort and consequence apart, why it is firs
   for (const view of [project, focus]) {
     const panel = view.panel()!;
     expect(panel.dataset.cause).toBe("action");
-    expect(primary(panel).map((b) => b.textContent)).toEqual(["Check playback on the phone"]);
+    expect(first(panel)).toEqual(["Check playback on the phone"]);
     const facts = Object.fromEntries([...panel.querySelectorAll(".shared-top dl > div")].map((row) => [row.querySelector("dt")!.textContent, row.querySelector("dd")!.textContent]));
     expect(facts).toEqual({ Wait: "No record of when it became ready", Effort: "About 15 minutes, by its instructions", Consequence: "Consequence in 7 hours" });
-    expect(panel.querySelector(".shared-why summary")?.textContent).toBe("Why first?");
+    expect(panel.querySelector(".shared-why summary")?.textContent).toBe(view === focus ? "Why first?" : "Why this, and what comes next");
     expect(panel.querySelector(".shared-why")?.textContent).toContain(view === focus
       ? "Consequence dates put “Check playback on the phone” ahead (2026-12-20 01:00:00 UTC), with “Choose the store wording” next (2026-12-22 18:00:00 UTC)."
       : "It comes before “Choose the store wording” because its consequence is due sooner than “Choose the store wording”'s.");
@@ -277,6 +279,28 @@ it("an older host's order without statuses keeps the base recommendation on Focu
   expect(project.el.querySelector(".compass-heading")?.textContent).toContain("Release 1.1");
 });
 
+it("a Project page with nothing of its own ready still says what Focus says around it", async () => {
+  const h = host();
+  const elsewhere = { id: "x", project: "other", title: "Choose the new name", target: { kind: "step" as const, id: "OT-1" }, explanation: "", impact: 3, consequenceAt: null, actionableAt: null, effortMinutes: null, effort: null, waitsOn: [], changes: null };
+  let fail = false;
+  const project = await render(h, <Project slug="midi" tab="map" sheet={null} />, (source) => {
+    const read = source.workPriority!.bind(source);
+    source.workPriority = async () => {
+      if (fail) throw new Error("Host unreachable");
+      const full = await read();
+      return full && { ...full, ranked: [elsewhere], rotationAvailable: false };
+    };
+  });
+  expect(project.panel()!.querySelector(".shared-title")).toBeNull();
+  expect(project.panel()!.textContent).toContain("Project rotation is unavailable.");
+  expect(project.panel()!.textContent).toContain("Choose the new name");
+  // A stale read keeps the notice, and offers nothing it can't vouch for.
+  fail = true;
+  await project.click([...project.el.querySelectorAll("button")].find((b) => b.textContent === "Refresh test client")!);
+  expect(project.panel()!.textContent).toContain("Project rotation is unavailable.");
+  expect(project.panel()!.textContent).not.toContain("Choose the new name");
+});
+
 it("a retained stale order shows one notice, clears its suggestions and recovers on a fresh read", async () => {
   const h = host();
   h.plan();
@@ -288,7 +312,7 @@ it("a retained stale order shows one notice, clears its suggestions and recovers
   };
   const focus = await render(h, <Focus step={null} />, failing);
   const project = await render(h, <Project slug="midi" tab="map" sheet={null} />, failing);
-  for (const view of [focus, project]) expect(primary(view.panel()!).map((b) => b.textContent)).toEqual([card.title]);
+  for (const view of [focus, project]) expect(first(view.panel()!)).toEqual([card.title]);
   fail = true;
   for (const view of [focus, project]) await view.click([...view.el.querySelectorAll("button")].find((b) => b.textContent === "Refresh test client")!);
   const before = JSON.stringify([h.api.getProject("midi"), h.api.listCards()]);
@@ -317,7 +341,7 @@ it("a retained stale order shows one notice, clears its suggestions and recovers
 
   fail = false;
   for (const view of [focus, project]) await view.click(primary(view.panel()!)[0]);
-  for (const view of [focus, project]) expect(primary(view.panel()!).map((b) => b.textContent)).toEqual([card.title]);
+  for (const view of [focus, project]) expect(first(view.panel()!)).toEqual([card.title]);
   expect(focus.el.querySelector("#waiting-title")?.textContent).toBe("Needs you");
   expect(count(focus.el, "Couldn't refresh")).toBe(0);
 });
@@ -328,4 +352,11 @@ it("wait and consequence words stay truthful for unreadable or future times", ()
   expect(waitWords({ ...work, actionableAt: "garbage" }, +AT)).toBe("No record of when it became ready");
   expect(waitWords({ ...work, actionableAt: "2026-12-19T17:00:00.000Z" }, +AT)).toBe("Ready for 1 hour");
   expect(consequenceWords(work, +AT)).toBe("No deadline recorded");
+});
+
+it("a Project page's one-line reason leaves out what has its own line", () => {
+  expect(plainReason("“Run the release test” waits on it, consequence due 2026-12-19 UTC, ready since 2026-12-18 UTC, about 10 min, by its instructions.")).toBe("“Run the release test” waits on it.");
+  expect(plainReason("About 5 min, by its instructions.")).toBe("");
+  expect(plainReason("“Run the release test” waits on it, under a minute.")).toBe("“Run the release test” waits on it.");
+  expect(plainReason("You asked for this one")).toBe("You asked for this one.");
 });

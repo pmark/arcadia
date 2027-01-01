@@ -11,7 +11,7 @@ import { HEALTH_PATH, type HealthCheck } from "../src/contract/health.ts";
 import { cachedHostHealth } from "./hostHealth.ts";
 import { ARTIFACT_PATH, OPERATOR_API_PREFIX, OperatorError, USAGE_REPORT_PATH, type OperatorSource } from "../src/contract/operator.ts";
 import { ROUTES, matchRoute } from "../src/contract/routes.ts";
-import { COORDINATOR_STATUS_PATH, COORDINATOR_STREAM_PATH, type CoordinatorStatus } from "../src/contract/coordinator.ts";
+import { COORDINATOR_STATUS_PATH, COORDINATOR_STREAM_PATH, START_IDEA_PATH, type CoordinatorStatus } from "../src/contract/coordinator.ts";
 import type { CoordinatorChat } from "./coordinator.ts";
 import {
   PAIR_ACCEPT_PATH,
@@ -275,6 +275,18 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
         const input = checkPrAct(await readJson(req));
         if (typeof input === "string") throw new OperatorError("invalid", input);
         return send(res, 200, await opts.prFlow.act(input));
+      }
+      const idea = req.method === "POST" ? START_IDEA_PATH.exec(path) : null;
+      if (idea) {
+        if (!opts.coordinator?.startIdea) throw new OperatorError("unavailable", "Starting work is off on this host.");
+        let slug: string, messageId: string;
+        try {
+          slug = decodeURIComponent(idea[1]);
+          messageId = decodeURIComponent(idea[2]);
+        } catch {
+          throw new OperatorError("invalid", "This Start link is invalid.");
+        }
+        return send(res, 200, await opts.coordinator.startIdea(slug, messageId));
       }
       const streamed = req.method === "POST" ? COORDINATOR_STREAM_PATH.exec(path) : null;
       if (streamed) {

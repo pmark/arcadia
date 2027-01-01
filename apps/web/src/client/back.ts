@@ -46,7 +46,7 @@ export function placeName(place: Place, titleOf: (slug: string) => string | unde
     case "display":
       return "the room display";
     case "board":
-      return place.step ? `Focus step ${place.step}` : place.home === "start" ? "Start something" : place.home === "zen" ? "Zen" : place.home === "full" || place.focus ? "Focus" : "Home";
+      return place.step ? `Focus step ${place.step}` : place.home === "start" ? "Start something" : place.home === "zen" ? "Calm view" : place.home === "full" || place.focus ? "Focus" : "Home";
     case "new":
       return "New project";
     case "remote":

@@ -5,6 +5,7 @@ import {
   COORDINATOR_STATUS_PATH,
   coordinatorStreamPath,
   readCoordinatorEvents,
+  startIdeaPath,
   type CoordinatorEvent,
   type CoordinatorStatus
 } from "../contract/coordinator.ts";
@@ -18,6 +19,15 @@ export function coordinatorStatus(base = ""): Promise<CoordinatorStatus> {
   return (cached ??= fetch(`${base}${OPERATOR_API_PREFIX}${COORDINATOR_STATUS_PATH}`)
     .then((r) => (r.ok ? (r.json() as Promise<CoordinatorStatus>) : OFF))
     .catch(() => OFF));
+}
+
+export async function startConversationIdea(slug: string, messageId: string): Promise<{ taskId: string }> {
+  const res = await fetch(`${OPERATOR_API_PREFIX}${startIdeaPath(slug, messageId)}`, { method: "POST", headers: { "content-type": "application/json" } });
+  if (!res.ok) {
+    const error = (await res.json().catch(() => ({}))) as { message?: string };
+    throw new Error(error.message ?? res.statusText);
+  }
+  return res.json() as Promise<{ taskId: string }>;
 }
 
 /**

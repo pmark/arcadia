@@ -10,6 +10,8 @@ export const COORDINATOR_STATUS_PATH = "/coordinator" as const;
 /** Below the API prefix; :slug is the Project. */
 export const COORDINATOR_STREAM_PATH = /^\/projects\/([^/]+)\/conversation\/stream$/;
 export const coordinatorStreamPath = (slug: string) => `/projects/${encodeURIComponent(slug)}/conversation/stream`;
+export const START_IDEA_PATH = /^\/projects\/([^/]+)\/conversation\/ideas\/([^/]+)\/start$/;
+export const startIdeaPath = (slug: string, messageId: string) => `/projects/${encodeURIComponent(slug)}/conversation/ideas/${encodeURIComponent(messageId)}/start`;
 
 export interface CoordinatorStatus {
   /** False when the host runs without a coordinator; the room then uses the plain say verb. */

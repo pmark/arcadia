@@ -17,17 +17,26 @@ const panel = (page: Page) => page.getByRole("region", { name: "Do this next" })
 const sheet = (page: Page) => page.getByRole("dialog");
 const fact = (page: Page, term: string) => panel(page).locator(".shared-top dl > div").filter({ has: page.locator("dt", { hasText: term }) }).locator("dd");
 const POLL = 15_000;
+/** What is first: Focus names it on the control; a Project page sets it large above "Do this now". */
+const first = (page: Page) => page.url().includes("/p/") ? panel(page).locator(".shared-title") : panel(page).locator(".btn-primary");
 
 async function showsPhoneCheck(page: Page, focus: boolean) {
   const p = panel(page);
   await expect(p.locator(".btn-primary")).toHaveCount(1);
-  await expect(p.locator(".btn-primary")).toHaveText(PHONE);
-  await expect(p.getByText(`${MILESTONE} · 0 of 2 steps`)).toBeVisible();
+  await expect(first(page)).toHaveText(PHONE);
+  if (focus) await expect(p.getByText(`${MILESTONE} · 0 of 2 steps`)).toBeVisible();
+  else {
+    await expect(p.locator(".btn-primary")).toHaveText("Do this now");
+    await expect(p.getByRole("heading", { name: MILESTONE })).toBeVisible();
+    await expect(p.getByText("0 of 2 steps", { exact: true })).toBeVisible();
+    // Coming back to the page finds the fold as it was left.
+    if ((await p.locator(".shared-why").getAttribute("open")) === null) await p.getByText("Why this, and what comes next").click();
+  }
   await expect(p.getByText(`Import cleanup: ${IMPORT_RUNNING}`).first()).toBeVisible();
   await expect(fact(page, "Wait")).toHaveText("Ready for 2 hours");
   await expect(fact(page, "Effort")).toHaveText("About 10 minutes, by its instructions");
   await expect(fact(page, "Consequence")).toHaveText("Consequence in 7 hours");
-  await p.getByText("Why first?").click();
+  if (focus) await p.getByText("Why first?").click();
   await expect(p.locator(".shared-why")).toContainText(`“${RELEASE_TEST}” waits on it`);
   if (focus) {
     await expect(p.locator(".shared-why")).toContainText(`Consequence dates put “${PHONE}” ahead (2026-12-19 19:00:00 UTC), with “${WORDING}” next (2026-12-22 12:00:00 UTC).`);
@@ -43,7 +52,7 @@ async function showsPhoneCheck(page: Page, focus: boolean) {
   await expect(p.getByRole("list", { name: "Next steps" }).getByRole("link", { name: WORDING })).toBeVisible();
   expect(await p.getByRole("list", { name: "Next steps" }).getByRole("listitem").count()).toBeLessThanOrEqual(3);
   const also = p.getByRole("navigation", { name: "Also here" });
-  await expect(also.getByRole("link", { name: "Conversation" })).toBeVisible();
+  await expect(also.getByRole("link", { name: /^Conversation/ })).toBeVisible();
   await expect(also.getByRole("link", { name: "Vision" })).toBeVisible();
   // No sideways scrolling at either width.
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -107,7 +116,7 @@ test("REQ-07 Project and Focus share the MIDI recommendation at 360 and 1280", a
     await expect(sheet(phone)).toHaveCount(0);
     await expect(panel(phone).locator(".btn-primary")).toHaveText(WORDING);
     await desk.clock.fastForward(POLL);
-    await expect(panel(desk).locator(".btn-primary")).toHaveText(WORDING);
+    await expect(first(desk)).toHaveText(WORDING);
     await expect(fact(desk, "Consequence")).toHaveText("Consequence in 3 days");
     expect(host.api.board().steps.find(({ code }) => code === host.phoneCode)?.parked).toBeTruthy();
 
@@ -129,16 +138,16 @@ test("REQ-07 Project and Focus share the MIDI recommendation at 360 and 1280", a
     await desk.clock.fastForward(POLL);
     await phone.clock.fastForward(POLL);
     await expect.poll(() => holding).toBe(true);
-    for (const page of [desk, phone]) await expect(panel(page).locator(".btn-primary")).toHaveText(WORDING);
+    for (const page of [desk, phone]) await expect(first(page)).toHaveText(WORDING);
     expect(host.api.getProject("midi").tasks.find(({ id }) => id === host.wordingTask)?.status).not.toBe("done");
     release();
     await expect(sheet(phone)).toHaveCount(0);
     await expect.poll(() => host.api.getProject("midi").tasks.find(({ id }) => id === host.wordingTask)?.operatorCompletedAt).toBeTruthy();
     await expect(panel(phone).locator(".btn-primary")).not.toHaveText(WORDING);
     await desk.clock.fastForward(POLL);
-    await expect(panel(desk).locator(".btn-primary")).not.toHaveText(WORDING);
+    await expect(panel(desk).locator(".shared-title", { hasText: WORDING })).toHaveCount(0);
     await expect(panel(desk)).toHaveAttribute("data-work-revision", (await panel(phone).getAttribute("data-work-revision"))!);
-    await expect(panel(desk).getByText(/Store listing · 1 of 2 steps|MIDI Opener 1\.1 release · 0 of 2 steps/)).toBeVisible();
+    await expect(panel(desk).getByText(/^(1|0) of 2 steps$/)).toBeVisible();
     // Nothing was started by any of this.
     expect(host.api.store.listProjectSlugs().flatMap((slug) => host.api.getProject(slug).tasks.flatMap((t) => t.attempts)).map(({ id }) => id)).toEqual(["att_import"]);
   } finally {

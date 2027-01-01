@@ -44,6 +44,19 @@ export function consequenceWords(work: RankedWork, now: number): string {
   return at <= now ? `Consequence passed ${span(now - at)} ago` : `Consequence in ${span(at - now)}`;
 }
 
+/** The same, as a sentence for the operator; null when no time is on record. */
+export function dueWords(work: RankedWork, now: number): string | null {
+  const at = work.consequenceAt ? Date.parse(work.consequenceAt) : NaN;
+  if (!Number.isFinite(at) || !Number.isFinite(now)) return null;
+  return at <= now ? `Due ${span(now - at)} ago.` : `Due in ${span(at - now)}.`;
+}
+
+/** The host's reason without the dates and time it ends with (src/loop/workPriority.ts): each has its own line already. Empty when that is all it says. */
+export function plainReason(explanation: string): string {
+  const reason = explanation.replace(/(^|, )(consequence due|ready since|about \d+ min|under a minute)\b.*$/i, "").trim();
+  return !reason || /[.!?]$/.test(reason) ? reason : `${reason}.`;
+}
+
 /** What the primary control does. */
 export function controlWords(work: RankedWork): string {
   if (work.target.kind === "card") return "Opens the request. Nothing is answered until you choose.";
