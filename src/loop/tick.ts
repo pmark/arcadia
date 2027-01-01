@@ -26,7 +26,7 @@ import { addDeployStep, appOnlyShip, betaCardLine, betaOnlyShip, deployCardLine,
 import { checkDetected, detectionWords, isDetectTask, mergeDetected, repoHostKnown, type AddressCheck } from "./detectServices.js";
 import { cardGaps } from "./notBuilt.js";
 import { askedPlanIds, momentumCard, MOMENTUM_ENV, MOMENTUM_KEY, runDry, staleAskedCards, staleMomentumCards } from "./momentum.js";
-import { allTaskChecksPassed, heldReason, isHostDeployTask, isOperatorTask, isSelfProject, isVisionBoardProof, newId, nextReadyTask, operatorWaitReason, requirePlan, samePlanBarrier, settlePlanIfComplete, waitsForVisionProof } from "./model.js";
+import { allTaskChecksPassed, heldReason, NOTHING_READY, isHostDeployTask, isOperatorTask, isSelfProject, isVisionBoardProof, newId, nextReadyTask, operatorWaitReason, requirePlan, samePlanBarrier, settlePlanIfComplete, waitsForVisionProof } from "./model.js";
 import { syncOperatorSteps } from "./operatorSteps.js";
 import { flagStrandedPlans } from "./strandedPlan.js";
 import { originRepo } from "./setUpBoard.js";
@@ -1281,7 +1281,7 @@ async function maybeStart(deps: TickDeps, slug: string, report: ProjectTickRepor
   }
   const next = nextReadyTask(project, deps.env);
   if (!next) {
-    report.skipped = heldReason(project, deps.env) ?? operatorWaitReason(project) ?? "no ready task in an approved plan";
+    report.skipped = heldReason(project, deps.env) ?? operatorWaitReason(project) ?? NOTHING_READY;
     if (askToStartDrafts(deps, project, at)) report.skipped += "; asked you to start the drafted plans";
     return;
   }
