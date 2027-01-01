@@ -78,11 +78,20 @@ export function useLeaving(onGone: (side: Side) => void): [Side | null, (side: S
   gone.current = onGone;
   useEffect(() => {
     if (!leaving) return;
+    let told = false;
+    const go = () => {
+      if (!told) gone.current(leaving);
+      told = true;
+    };
     const timer = setTimeout(() => {
       setLeaving(null);
-      gone.current(leaving);
+      go();
     }, LEAVES_MS);
-    return () => clearTimeout(timer);
+    // Taken off the screen on its way out (a fresh list, another page): the choice was made all the same.
+    return () => {
+      clearTimeout(timer);
+      go();
+    };
   }, [leaving]);
   return [leaving, setLeaving];
 }

@@ -128,7 +128,7 @@ describe("today's brief, heard", () => {
     const hear = [...document.querySelectorAll<HTMLButtonElement>(".brief-actions button")].find((b) => b.textContent?.includes("Hear it"))!;
     await act(async () => hear.click());
     for (let i = 0; i < 3; i++) await tick();
-    expect(vi.mocked(hostVoice).mock.calls[0][0]).toBe(brief.spoken);
+    expect(vi.mocked(hostVoice).mock.calls[0][0]).toContain(brief.lines.join(" "));
     expect(audio.play).toHaveBeenCalled();
     expect(spoken).toEqual([]);
     expect(hear.getAttribute("aria-pressed")).toBe("true");
@@ -145,7 +145,8 @@ describe("today's brief, heard", () => {
     for (let i = 0; i < 3; i++) await tick();
     expect(document.querySelector(".brief-voice-note")?.textContent).toContain(VOICE_UNREACHABLE);
     expect(document.querySelector(".brief-voice-note")?.textContent).toContain("the speech route is down");
-    expect(document.querySelector("#brief-headline")?.textContent).toBe(brief.headline);
-    expect(spoken).toEqual([brief.spoken]);
+    expect(document.querySelector(".brief-lines")?.textContent).toBe(brief.lines.join(""));
+    expect(spoken).toHaveLength(1);
+    expect(spoken[0]).toContain(brief.lines.join(" "));
   });
 });

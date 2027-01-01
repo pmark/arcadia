@@ -70,11 +70,14 @@ export function TodoView({ todos, projects, live, merges = 0 }: { todos: Todo[];
   const sorted = useRef(0);
   const projectOf = (slug: string) => projects.find((project) => project.slug === slug) ?? null;
   const { deck, today } = halves(todos, kept, gone);
+  // Once the list no longer has it, it is the list's again: a step that comes back shows.
+  useEffect(() => setGone((was) => [...was].every((id) => todos.some((todo) => todo.id === id)) ? was : new Set([...was].filter((id) => todos.some((todo) => todo.id === id)))), [todos]);
   const stays = (id: string) => setGone((was) => new Set([...was].filter((other) => other !== id)));
-  const write = (fn: () => Promise<unknown>, failed: () => void) => {
+  const write = (id: string, fn: () => Promise<unknown>, failed: () => void) => {
     writes.current = writes.current.then(fn).then(refresh, (reason: unknown) => {
       failed();
-      setDid(null);
+      // A later swipe keeps its own Undo.
+      setDid((was) => was?.id === id ? null : was);
       setError(reason instanceof Error ? reason.message : "That didn't go through. Try again.");
     });
   };
@@ -90,7 +93,7 @@ export function TodoView({ todos, projects, live, merges = 0 }: { todos: Todo[];
     const { days } = todo.back!;
     setGone((was) => new Set([...was, todo.id]));
     setDid({ id: todo.id, side, line: `“${title}” comes back ${dayWords(days, now)}.`, code: todo.target.id });
-    write(() => source.markStep(todo.target.id, { park: { wake: { kind: "date", on: dayIn(days, now).toISOString() } }, ...(todo.revision ? { expectedRevision: todo.revision } : {}) }), () => stays(todo.id));
+    write(todo.id, () => source.markStep(todo.target.id, { park: { wake: { kind: "date", on: dayIn(days, now).toISOString() } }, ...(todo.revision ? { expectedRevision: todo.revision } : {}) }), () => stays(todo.id));
   };
   const undo = (last: Did) => {
     if (last.side !== "added") sorted.current = Math.max(0, sorted.current - 1);
@@ -98,12 +101,13 @@ export function TodoView({ todos, projects, live, merges = 0 }: { todos: Todo[];
     if (last.side === "right") return setKept((was) => was.filter((id) => id !== last.id));
     if (last.side === "added") {
       setGone((was) => new Set([...was, last.id]));
-      return write(() => source.markStep(last.code, { letGo: {} }), () => stays(last.id));
+      return write(last.id, () => source.markStep(last.code, { letGo: {} }), () => stays(last.id));
     }
     stays(last.id);
-    write(() => source.markStep(last.code, { park: null }), () => setGone((was) => new Set([...was, last.id])));
+    write(last.id, () => source.markStep(last.code, { park: null }), () => setGone((was) => new Set([...was, last.id])));
   };
-  const add = <AddTodo projects={projects} live={live} onAdded={({ id, code, title }) => {
+  // Keyed, so what is being typed stays when the last card is sorted.
+  const add = <AddTodo key="add" projects={projects} live={live} onAdded={({ id, code, title }) => {
     setError(null);
     // Just written down, so there is nothing to sort: it stays for today.
     setKept((was) => [...was, id]);

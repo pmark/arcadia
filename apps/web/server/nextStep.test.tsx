@@ -70,7 +70,7 @@ it("leads the list Operator can open on with the same step, and a way on for the
   expect([el.querySelectorAll("h1").length, step()]).toEqual([1, "Choose the home page copy"]);
   expect(el.querySelector(".world-next .project-name")?.textContent).toContain("Garden Planner");
   expect(find("3 things can leave your list first")?.getAttribute("href")).toBe("#/zen/next");
-  expect(find("Fit steps to the time I have")?.getAttribute("href")).toBe("#/zen/next");
+  expect(find("Today's brief")?.getAttribute("href")).toBe("#/brief");
   await press("Show me another");
   expect(step()).toBe("Pick the store pictures");
   await press("I'm not doing this");

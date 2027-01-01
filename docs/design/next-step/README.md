@@ -61,6 +61,20 @@ pmark, the same morning: "There also should be a process for adding more things 
 
 It is an ordinary step of the operator's on the Focus Board (`src/loop/ownStep.ts`), under "Your own list" and marked `own`. These steps hold nothing back from each other, are never sent to an agent to prepare, and an import keeps them.
 
+## Today's brief
+
+pmark, the same morning: "The today's brief has some good info, but it's a wall of text. I want the initial view to LMK which projects have urgent needs and which have momentum, and maybe what has been put aside or backburnered and should receive attention without any details yet."
+
+`#/brief` (`views/Brief.tsx`) opens on a greeting, one sentence, one press to the to-do list, and up to three groups of project names (`design/briefGlance.ts`):
+
+| Group | A project is in it when |
+| --- | --- |
+| Needs you soon | One of its steps is there for harm, a date or work that waits for it, or has held later steps up for 5 days. Opened: the step, why, how long, and what starts after it |
+| Moving | It isn't above, and an agent is at work or finished something since the last look |
+| Set aside a while ago | Something was put away 7 days ago or more with no day to come back. What returns by itself, waits for a reply or was handled elsewhere isn't shown |
+
+Each name opens in place. What happened since the last look is one fold, with **Hear it**; it reads the greeting, the sentence and the fold's own words. When the list can't be read, the brief says so and never says "nothing".
+
 ## The order
 
 `src/loop/nextStep.ts` sorts the shared order (`GET /work-priority`, which carries the result as `next`). It is pure and is worked out on every read.
