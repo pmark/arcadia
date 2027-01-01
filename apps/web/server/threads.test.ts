@@ -161,13 +161,19 @@ describe("work Rowan starts takes the turn into its thread", () => {
   };
 
   /** A host whose log is the source's own conversation, with Rowan's verbs on. */
-  async function post(body: { text: string; about?: About }, runtime: CoordinatorRuntime = rowanStarts) {
+  async function post(body: { text: string; about?: About }, runtime: CoordinatorRuntime = rowanStarts, fallback = false) {
     let append: (m: ConversationMessage) => void = () => {};
     const source = createFixtureSource({ exposeLog: (fn) => (append = fn) });
     const log = { append: (m: ConversationMessage) => append(m) };
     const logFile = join(mkdtempSync(join(tmpdir(), "acts-")), "coordinator-actions.jsonl");
     const actions = createCoordinatorActions({ source, log, pulls, reviews, allowedRepos: async () => [], logFile, settleMs: 0 });
-    const coordinator = createCoordinatorChat({ source, log, runtime, actions });
+    const coordinator = createCoordinatorChat({ source, log, runtime, actions, ...(fallback ? {
+      agents: [
+        { id: "codex", label: "Codex Astra", sessionName: "codex", runtime: { async *turn() { yield { kind: "error" as const, message: "Unavailable", unavailable: "cannot-run" as const }; } } },
+        { id: "claude", label: "Claude Code", sessionName: "claude", runtime }
+      ],
+      order: () => ["codex", "claude"]
+    } : {}) });
     const before = new Set((await source.conversation(SLUG)).map((m) => m.id));
     // The turn's response in memory: no port to listen on.
     const res = Object.assign(new EventEmitter(), {
@@ -203,6 +209,7 @@ describe("work Rowan starts takes the turn into its thread", () => {
 
     // Rowan's reply names the task as a link to its thread; no raw id shows.
     const reply = said.find((m) => m.from.kind === "persona")!;
+    expect(reply.parts).toContainEqual({ kind: "started", tasks: [task.id], assignments: [{ id: task.id, title: TITLE, persona: "ellis", status: "working" }] });
     const text = reply.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join(" ");
     const link = `[${TITLE}](#/p/${SLUG}/thread/task%3A${task.id})`;
     expect(text).toBe(`Ellis is on it as ${link}; ${link} is done when the email shows the practice's name.`);
@@ -242,7 +249,7 @@ describe("work Rowan starts takes the turn into its thread", () => {
         yield { kind: "done", text: "I'm starting all three now; each has its own thread." };
       }
     };
-    const { source, said, all } = await post({ text: WORDS }, rowanFansOut);
+    const { source, said, all } = await post({ text: WORDS }, rowanFansOut, true);
     const tasks = (await source.project(SLUG)).tasks;
     const ids = [TITLE, ...OTHERS].map((title) => tasks.find((t) => t.title === title)!.id);
 
@@ -252,7 +259,8 @@ describe("work Rowan starts takes the turn into its thread", () => {
     expect(operator[0].thread?.key).toBe("topic:general");
     const reply = said.find((m) => m.from.kind === "persona")!;
     expect(reply.thread?.key).toBe("topic:general");
-    expect(reply.parts.find((p) => p.kind === "started")).toEqual({ kind: "started", tasks: ids });
+    expect(reply.parts).toContainEqual({ kind: "text", text: expect.stringMatching(/Answered on Claude Code: Codex Astra/) });
+    expect(reply.parts.find((p) => p.kind === "started")).toEqual({ kind: "started", tasks: ids, assignments: ids.map((id, i) => ({ id, title: [TITLE, ...OTHERS][i], persona: "ellis", status: "working" })) });
 
     // Each new thread opens with where it came from, then its start note; none holds the words.
     for (const id of ids) {

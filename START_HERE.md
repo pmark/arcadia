@@ -39,6 +39,12 @@ up when you need it.
   and feedback when you have them. You can edit and search past visits and
   filter by reason. Each browser keeps its own diary. Use **Export all visits**
   to save a copy or share it.
+- **Mentioning an agent.** Tap **@** in the project message box and search by
+  name or task, such as “programming” or “review code”. Each choice shows the
+  agent’s name and specialty. Pick an agent to add their name to your draft.
+  If you know the name, you can also type it directly, as in `@Iris`.
+  Writing a name or a kind of work in your own words works too; your words
+  are sent as you wrote them.
 - **Answering a Decision in the Operator app.** In Focus or the project room,
   check what will happen, where, who can see it, and the exact request.
   **Allow once** covers the current request. **Allow for this run** covers
@@ -178,6 +184,8 @@ After [host setup](docs/loop.md#one-weekly-suggestion), a weekly suggestion can 
 Press **Say anything** to open the message box. Include a project name and your message goes there. If the message could be for several projects, the box keeps your words and shows **Send to** with each project's name. **See old changes** lets you review changes that have sat for a while and put them away.
 
 In a Project’s room, type “make that simpler” or say it to your coordinator after changing topics. It goes to the latest exchange, and each message shows its thread. Choose **Move**, then tap the thread you meant, or say “move to” and its name. If two topics fit equally, or a subjectless command could make a lasting change, the coordinator asks which thread you mean. Choose the thread, then send the instruction there when you’re ready. If a worker already received the message, Move tells you whether Arcadia took the instruction back or queued a correction for that worker.
+
+When the coordinator hands out work from a project conversation, its reply shows who took each task and the status the host recorded when it replied. Tap an assignment to open the task thread from the room or History. Read-back includes those same assignments. If a task needs approval, answer its decision card in the task thread.
 
 To open on Zen instead, open **Settings → Home on this device** and choose **Zen**, or open Operator once with `?world=0` at the end of its address, before any `#`. In Zen, **Show me** opens the recommended step or request. **Other choices** opens the ranked alternatives when there are any. **Catch me up** shows the recap and reads it aloud if speech is available. **Start something** writes a request for a plan. The plan still needs its own approval before it starts.
 

@@ -1310,6 +1310,14 @@ export type Status = "done" | "working" | "waiting" | "attention" | "blocked" | 
 /** One conversation per Project, with its coordinator (Signal, later Relay). */
 export type Speaker = { kind: "operator" } | { kind: "persona"; persona: PersonaId } | { kind: "system" };
 
+/** Facts from a task record when the host finished the turn. */
+export interface ReplyAssignment {
+  id: string;
+  title: string;
+  persona: PersonaId;
+  status: Status;
+}
+
 export type MessagePart =
   | { kind: "text"; text: string }
   /** A Card shown inline at the point it was raised. */
@@ -1326,12 +1334,11 @@ export type MessagePart =
   /** What this message delivered: PRs, pictures, designs, reports (contract/outputs.ts). The room draws them under the message. */
   | { kind: "outputs"; items: Output[] }
   /**
-   * Work one turn handed out to several threads at once: the tasks it
-   * started, in order. The coordinator's reply keeps the operator's words in
-   * their own thread and lists each new thread under it, as Claude Projects
-   * does. A turn that starts one task moves into that task's thread instead.
+   * Work one turn handed out, in order, with the host's facts at reply time.
+   * Older replies carry only the IDs. A missing entry in assignments means
+   * the host could not confirm that task's details.
    */
-  | { kind: "started"; tasks: string[] };
+  | { kind: "started"; tasks: string[]; assignments?: ReplyAssignment[] };
 
 /**
  * The item a message is about. The browser names it; the server reads the

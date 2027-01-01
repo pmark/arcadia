@@ -36,6 +36,7 @@ import { StatusGlyph } from "./StatusGlyph.tsx";
 import { needsYouNow } from "../design/attention.ts";
 import { JumpToEnd } from "./JumpToEnd.tsx";
 import { Markdown, plainText } from "./Markdown.tsx";
+import { StartedThreads } from "./StartedThreads.tsx";
 import { useAnnouncer } from "../client/announcer.tsx";
 import { focusComposer } from "../client/composer.ts";
 import { withNames } from "../contract/personaNames.ts";
@@ -700,6 +701,9 @@ export function Line({ message, people, fresh = false, cardTitle }: { message: C
       {fresh && <span className="companion-new t-label">New</span>}
       <span className="sr-only">{who}: </span>
       <BubbleWords message={message} cardTitle={cardTitle} />
+      {message.parts.map((part, i) => part.kind === "started" && part.assignments
+        ? <StartedThreads key={i} slug={message.project} part={part} tasks={[]} people={people} />
+        : null)}
       <PictureStrip pictures={picturesOf(message.parts)} size="sm" />
     </li>
   );

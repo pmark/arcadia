@@ -26,6 +26,7 @@ import type { PictureStore } from "./pictures.ts";
 import { readAbout } from "./about.ts";
 import { GENERAL_KEY, GENERAL_TOPIC, threadKey } from "../src/contract/threads.ts";
 import { mdLink, nameIds, readNames, threadHref } from "../src/contract/names.ts";
+import { recordedAssignment } from "../src/design/replyAssignments.ts";
 import { readSchedule, scheduleAsks, scheduleFollowUp, SCHEDULE_QUESTIONS } from "../../../src/loop/recurringTime.ts";
 import type { RoutedMessage, ThreadRouter } from "./threadRoute.ts";
 import type { OutputLedger } from "./library.ts";
@@ -714,9 +715,19 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         // Several stay where they were said, and each new thread opens with where it came from (fanOut).
         const turnAbout = began.length === 1 ? await moveInto(slug, said, turnThread, began[0]) : turnThread;
         if (began.length > 1) await fanOut(slug, said, turnThread, began);
+        const assignmentParts: MessagePart[] = [];
+        if (began.length) {
+          const current = await opts.source.project(slug).catch(() => null);
+          const tasks = new Map(current?.tasks.map((task) => [task.id, task]));
+          const assignments = began.flatMap((id) => {
+            const task = tasks.get(id);
+            return task ? [recordedAssignment(task, tasks)] : [];
+          });
+          assignmentParts.push({ kind: "started", tasks: began, assignments });
+        }
         if (abort.signal.aborted && !final.trim()) {
           // What the turn saved still gets its mark, so the operator can see it and undo it.
-          await opts.log.append({ id: id(), project: slug, at: now().toISOString(), from: { kind: "system" }, parts: [{ kind: "text", text: `${savedInside.length ? `${savedInside.join("\n")}\n\n` : ""}The operator left before the coordinator answered.` }, ...(marks.length ? [{ kind: "learned" as const, marks }] : []), ...(began.length > 1 ? [{ kind: "started" as const, tasks: [...began] }] : [])], about: turnAbout });
+          await opts.log.append({ id: id(), project: slug, at: now().toISOString(), from: { kind: "system" }, parts: [{ kind: "text", text: `${savedInside.length ? `${savedInside.join("\n")}\n\n` : ""}The operator left before the coordinator answered.` }, ...(marks.length ? [{ kind: "learned" as const, marks }] : []), ...assignmentParts], about: turnAbout });
           return;
         }
 
@@ -739,7 +750,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           project: slug,
           at: now().toISOString(),
           from: answered ? { kind: "persona", persona } : { kind: "system" },
-          parts: [{ kind: "text", text: savedLead + (answered ? said_.text : `The coordinator couldn't answer: ${failed ?? "no reply"}. Try again.`) }, ...(allMarks.length ? [{ kind: "learned" as const, marks: allMarks }] : []), ...outputsPart(answered ? ownOutputs(slug, said_.text) : []), ...(began.length > 1 ? [{ kind: "started" as const, tasks: [...began] }] : [])],
+          parts: [{ kind: "text", text: savedLead + (answered ? said_.text : `The coordinator couldn't answer: ${failed ?? "no reply"}. Try again.`) }, ...(allMarks.length ? [{ kind: "learned" as const, marks: allMarks }] : []), ...outputsPart(answered ? ownOutputs(slug, said_.text) : []), ...assignmentParts],
           about: turnAbout
         };
         await opts.log.append(reply);

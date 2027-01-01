@@ -149,6 +149,89 @@ describe("1. Active work folds while a request waits; Pause and Views say what t
 });
 
 describe("4. the phone keyboard, scroll and floating buttons leave the field clear", () => {
+  it("finds Ellis by task, shows the specialty, and inserts a mention without sending", async () => {
+    viewport.phone = true;
+    const source = createFixtureSource();
+    await mount(source);
+    const composer = document.querySelector<HTMLFormElement>('[data-composer="room"] form.ask-composer')!;
+    const field = composer.querySelector("textarea")!;
+    const mention = composer.querySelector<HTMLButtonElement>('button[aria-label="Mention an agent (@)"]')!;
+    const options = () => Array.from(composer.querySelectorAll<HTMLButtonElement>(".ask-mention-choice"));
+    const thread = await source.conversation("ppn");
+    const typeDraft = (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    // No suggestion chips: plain names and service requests stay exactly as typed.
+    for (const words of ["Can you program this?", "Ask Ellis to fix the player", "Review my code"]) {
+      await typeDraft(words);
+      expect(document.querySelector(".ask-agent-hints")).toBeNull();
+      expect(document.querySelector('[data-composer="room"]')!.textContent).not.toMatch(/Agent suggestions|Ellis · Engineer|Sage · Code reviewer/);
+      expect(options()).toHaveLength(0);
+      expect(field.value).toBe(words);
+    }
+    await typeDraft("Can you help?");
+    field.setSelectionRange(3, 3);
+    await act(async () => mention.click());
+    expect(options()).toHaveLength(9);
+    expect(field.value).toBe("Can you help?");
+    const search = composer.querySelector<HTMLInputElement>('input[aria-label="Search by name or task"]')!;
+    expect(document.activeElement).toBe(search);
+    const find = (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, value);
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const rows = options();
+    expect(rows.map((row) => row.querySelector("strong")?.textContent)).toEqual(
+      ["Rowan", "Iris", "Mira", "Ellis", "Nadia", "Sage", "Quinn", "Clara", "Vida"]);
+    expect(rows.map((row) => row.querySelector(".t-small")?.textContent)).toEqual(
+      ["Coordinator", "Designer", "Investigator", "Engineer", "Plan critic", "Code reviewer", "Acceptance verifier", "Technical writer", "Health assessor"]);
+    expect(rows.every((row) => row.querySelector('svg[aria-hidden="true"]'))).toBe(true);
+    await find("review code");
+    expect(options()[0].textContent).toBe("SageCode reviewer");
+    await find("zzzzzz");
+    expect(composer.querySelector(".ask-mention-empty")?.textContent).toBe("No matching agents");
+    await act(async () => void search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+    expect(field.value).toBe("Can you help?");
+    expect(await source.conversation("ppn")).toEqual(thread);
+    for (const word of ["code", "coding", "program", "programming", "programmer"]) {
+      await find(word);
+      expect(options()[0].textContent).toBe("EllisEngineer");
+      expect(options()[0].querySelector('svg[aria-hidden="true"]')).toBeTruthy();
+    }
+    // WebKit needs the touch pointer press to complete before it emits the click.
+    expect(options()[0].dispatchEvent(new window.MouseEvent("pointerdown", { button: 0, bubbles: true, cancelable: true }))).toBe(true);
+    await act(async () => void search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+    expect(field.value).toBe("Can @Ellis you help?");
+    expect(document.activeElement).toBe(field);
+    expect(options()).toHaveLength(0);
+    await typeDraft("Can @Ellis help with the player?");
+    expect(options()).toHaveLength(0);
+    await typeDraft("Can @Iri");
+    expect(options().map((option) => option.textContent)).toEqual(["IrisDesigner"]);
+    expect(await source.conversation("ppn")).toEqual(thread);
+  });
+
+  it.each(["Ask Ellis to fix the search", "@Ellis fix the search", "Can someone review my code?"])(
+    "sends %s in the operator's own words", async (words) => {
+      viewport.phone = true;
+      const source = createFixtureSource();
+      await mount(source);
+      await until(() => !!document.querySelector('[data-composer="room"] textarea'), () => "No room composer.");
+      const field = document.querySelector<HTMLTextAreaElement>('[data-composer="room"] textarea')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, words);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(document.querySelector(".ask-agent-hints")).toBeNull();
+      await act(async () => void field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+      await until(() => field.value === "", () => `Not sent: ${field.value}`);
+      const said = (await source.conversation("ppn")).filter((message) => message.from.kind === "operator")
+        .flatMap((message) => message.parts.flatMap((part) => part.kind === "text" ? [part.text] : []));
+      expect(said).toContain(words);
+    }, 60_000);
+
   it("on a phone keeps the mic, the names and Enter to send, with a fixture reply", async () => {
     viewport.phone = true;
     const source = createFixtureSource();

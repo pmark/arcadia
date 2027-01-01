@@ -10,6 +10,8 @@ import { THREAD_NEWEST, threadFold } from "../design/thread.ts";
 import { STATUS_WORD, projectHealth } from "../design/status.ts";
 import { nextStep, planState, STATE_WORD } from "../design/plans.ts";
 import { inWorkOrder, needsYouNow, portfolioSteps, stepsNeedingYou } from "../design/attention.ts";
+import { assignmentSpeech } from "../design/replyAssignments.ts";
+import { personaName } from "../contract/personaNames.ts";
 
 const PERSONA_NAME = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
 
@@ -178,9 +180,16 @@ export function projectSentence(project: LoopProject, openCards: number): string
 /** "Ellis: the build is green." Who said it, then the words. */
 export function lineSentence(m: ConversationMessage, nameOf: (id: string) => string = PERSONA_NAME): string {
   const who = m.from.kind === "operator" ? "You" : m.from.kind === "system" ? "Arcadia" : nameOf(m.from.persona);
-  const words = plainText(m.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join(" ")).trim();
-  const said = words.length > 400 ? `${words.slice(0, 400).replace(/\s\S*$/, "")}. The rest is on screen` : words || "a card or a link, on screen";
+  const said = replyReadBack(m, 400, nameOf) || "a card or a link, on screen";
   return `${who}: ${said.replace(/[.!?]+$/, "")}.`;
+}
+
+export function replyReadBack(message: ConversationMessage, limit = Infinity, nameOf = personaName): string {
+  const words = plainText(message.parts.flatMap((part) => part.kind === "text" ? [part.text] : []).join(" ")).trim();
+  const assignments = assignmentSpeech(message, nameOf);
+  // A handoff is part of the reply text. Keep it and every branch in the read-back.
+  if (assignments) return [words, assignments].filter(Boolean).join(" ");
+  return words.length > limit ? `${words.slice(0, limit).replace(/\s\S*$/, "")}. The rest is on screen.` : words;
 }
 
 /**

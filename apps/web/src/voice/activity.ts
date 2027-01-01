@@ -95,9 +95,9 @@ export function newCardsSentence(cards: Pick<DecisionCard, "kind" | "title" | "p
 export const REPLY_WORDS_MAX = 600;
 
 /** A finished reply as the live region says it: who, where, and the words (already plain text). */
-export function replySentence(who: string, project: string, words: string): string {
+export function replySentence(who: string, project: string, words: string, limit = REPLY_WORDS_MAX): string {
   const w = words.trim();
   if (!w) return `${who} replied in ${project}.`;
-  const short = w.length > REPLY_WORDS_MAX ? `${w.slice(0, REPLY_WORDS_MAX).replace(/\s\S*$/, "")}. The rest is on screen.` : w;
+  const short = w.length > limit ? `${w.slice(0, limit).replace(/\s\S*$/, "")}. The rest is on screen.` : w;
   return `${who} replied in ${project}: ${short}`;
 }
