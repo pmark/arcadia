@@ -300,8 +300,8 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
       inFlight.current = false;
     }
   };
-  /** The projects' names, read ahead so a message never waits for them. Until they are in, a project's own screens just aren't known by name. */
-  const names = useRef<readonly Pick<ProjectSummary, "slug" | "title">[]>([]);
+  /** The projects' names, read ahead so a message never waits for them. Until they are in, only the project on screen and the shared screens are known. */
+  const names = useRef<readonly Pick<ProjectSummary, "slug" | "title">[]>(slug ? [{ slug, title: projectTitle ?? slug }] : []);
   useEffect(() => {
     let on = true;
     void source.portfolio().then((p) => on && (names.current = p.projects), () => undefined);

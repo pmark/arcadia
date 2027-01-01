@@ -166,9 +166,10 @@ export function screenAsked(said: string, { projects, here = null, bare = false 
   const asked = askedFor(words, bare);
   if (!asked) return null;
   const named = bare && asked === words;
-  const asksAbout = !bare && LOOK.test(words) && !/\b(?:screen|page|view|tab|plans|settings?)$/.test(words);
+  const asksAbout = !bare && !!here && LOOK.test(words) && !/\b(?:screen|page|view|tab|plans|settings?)$/.test(words);
   const list = [...projects];
-  const own = list.find((p) => p.slug === here) ?? null;
+  // The project on screen is known even while the names aren't.
+  const own = here ? (list.find((p) => p.slug === here) ?? { slug: here, title: here }) : null;
   // As said first: a project's own name may end in "now".
   const phrases = [...new Set([...readings(asked), ...readings(asked.replace(/ (?:now|for me|again)$/, ""))])];
 
@@ -194,6 +195,7 @@ export function screenAsked(said: string, { projects, here = null, bare = false 
       const room = of ? list.find((p) => p.slug === of) : undefined;
       if (!room) continue;
       const hit = readings(screen).map((s) => inProject(s, room)).find((s) => s !== null);
+      if (hit && asksAbout) return null;
       // Its plans have no address of their own: from elsewhere, the project opens.
       if (hit?.plans) return room.slug === here ? hit : { label: room.title, place: hit.place };
       if (hit) return hit;

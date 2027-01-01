@@ -53,6 +53,14 @@ describe("a screen asked for by name", () => {
     expect(to("show me the icon settings", "ppn")).toBe("#/p/ppn/settings/icon");
     expect(to("go to the history", "ppn")).toBe("#/p/ppn/history");
     expect(to("docs for Arcade", null, true)).toBeNull();
+    expect(to("show me the PPN icon", "ppn")).toBeNull();
+    expect(to("show me the docs for ppn", "ppn")).toBeNull();
+  });
+
+  it("knows the project on screen before any names are in", () => {
+    const early = (said: string) => screenAsked(said, { projects: [], here: "ppn" })?.place;
+    expect(early("open the settings")).toMatchObject({ name: "project", slug: "ppn", tab: "settings" });
+    expect(early("show me the lessons")).toBeUndefined();
   });
 
   it("reads back every name it offers the coordinator", () => {

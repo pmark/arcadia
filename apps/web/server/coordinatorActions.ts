@@ -860,11 +860,13 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
         name: "show_screen",
         description:
           "Get the link to any Operator screen, so your reply can take the operator straight there (\"where do I change what pings me\", \"I want to see what shipped\"). Opens and changes nothing; needs no quote. Put the link it returns in your reply as written.",
-        params: { screen: { type: "string", description: "The screen by name: \"ping settings\", \"releases\", \"to-do list\", \"docs\", \"settings for Private Practice Now\". A wrong name returns the list of them." } },
+        params: { screen: { type: "string", description: "The screen by name: \"ping settings\", \"releases\", \"to-do list\", \"docs\", \"settings for Private Practice Now\". Plain \"settings\" is this project's; \"shared settings\" is every project's. A wrong name returns the list of them." } },
         run: async ({ screen }) => {
           if (typeof screen !== "string" || !screen.trim()) return "Name the screen to link to.";
           const projects = await opts.source.portfolio().then((p) => p.projects, () => []);
-          const found = screenAsked(screen, { projects, here: turn.slug, bare: true });
+          // A name alone ("settings for Arcade") is read as being asked for.
+          const ask = { projects, here: turn.slug, bare: true };
+          const found = screenAsked(`open ${screen}`, ask) ?? screenAsked(screen, ask);
           return found ? `The link, to put in your reply as written: ${mdLink(found.label, screenHref(found))}` : `Operator has no screen called that. Its screens: ${screenNames().join("; ")}.`;
         }
       },

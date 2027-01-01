@@ -111,6 +111,8 @@ describe("show_screen", () => {
     expect(await show("ping settings for everything")).toMatch(/no screen called that.*What pings me settings/);
     expect(await show("what pings me")).toContain("(#/settings/pings)");
     expect(await show("docs")).toContain("(#/p/ppn/docs)");
+    expect(await show("settings for Private Practice Now")).toContain("(#/p/ppn/settings)");
+    expect(await show("take me to the shared settings")).toContain("(#/settings)");
     expect(await show("releases")).toContain("[Releases](#/releases)");
   });
 });
