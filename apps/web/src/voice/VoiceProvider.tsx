@@ -42,6 +42,7 @@ import { receiptHerald } from "../design/receipt.ts";
 import { useAnnouncer } from "../client/announcer.tsx";
 import { needsYouNow } from "../design/attention.ts";
 import { personaName, setPersonaNames, withNames } from "../contract/personaNames.ts";
+import { mayAskScreen, screenAsked } from "../contract/screens.ts";
 
 export interface Caption {
   id: number;
@@ -677,6 +678,15 @@ function Voice({ children }: { children: ReactNode }) {
         }
       case "unknown": {
         const slug = currentSlug();
+        // Any screen by its name (contract/screens.ts): it opens at once, since opening one changes nothing.
+        if (mayAskScreen(cmd.text)) {
+          const screen = screenAsked(cmd.text, { projects: (await source.portfolio()).projects, here: slug });
+          if (screen) {
+            const stage = goOnStage(screen.place, screen.label);
+            if (!stage) go(screen.place);
+            return say(stage ? `Showing ${screen.label} on ${stage}.` : `${screen.label}.`);
+          }
+        }
         if (!slug) return say("I didn't catch a command. Say help to hear what you can say.", "refused");
         const title = titleOf(slug);
         earcon("refused", soundsRef.current);

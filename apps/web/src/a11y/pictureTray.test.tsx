@@ -9,7 +9,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
 const state = vi.hoisted(() => ({ pictures: true, held: 0 }));
-vi.mock("../client/data.tsx", () => ({ useOverHttp: () => true }));
+vi.mock("../client/data.tsx", () => ({ useOverHttp: () => true, useSource: () => ({ portfolio: () => Promise.resolve({ projects: [] }) }) }));
 vi.mock("../client/coordinator.ts", () => ({ useCoordinatorStatus: () => ({ live: true, pictures: state.pictures, known: true }) }));
 vi.mock("../client/ask.ts", async (real) => ({
   ...(await real<typeof import("../client/ask.ts")>()),

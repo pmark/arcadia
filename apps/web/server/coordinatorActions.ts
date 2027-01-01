@@ -35,6 +35,8 @@ import { DraftRefusal, type DraftItemKind, type DraftOp, type DraftView, type Pr
 import { parseStepMessage, prepareInstruction } from "../../../src/loop/instructions.ts";
 import { randomUUID } from "node:crypto";
 import { personaName } from "../../../src/loop/personas.ts";
+import { screenAsked, screenHref, screenNames } from "../src/contract/screens.ts";
+import { mdLink } from "../src/contract/names.ts";
 
 export type ParamSpec = { type: "string" | "boolean"; description: string; optional?: boolean };
 
@@ -854,6 +856,18 @@ export function createCoordinatorActions(opts: CoordinatorActionsOptions): Actio
             } satisfies CoordinatorAction
           ]
         : []),
+      {
+        name: "show_screen",
+        description:
+          "Get the link to any Operator screen, so your reply can take the operator straight there (\"where do I change what pings me\", \"I want to see what shipped\"). Opens and changes nothing; needs no quote. Put the link it returns in your reply as written.",
+        params: { screen: { type: "string", description: "The screen by name: \"ping settings\", \"releases\", \"to-do list\", \"docs\", \"settings for Private Practice Now\". A wrong name returns the list of them." } },
+        run: async ({ screen }) => {
+          if (typeof screen !== "string" || !screen.trim()) return "Name the screen to link to.";
+          const projects = await opts.source.portfolio().then((p) => p.projects, () => []);
+          const found = screenAsked(screen, { projects, here: turn.slug, bare: true });
+          return found ? `The link, to put in your reply as written: ${mdLink(found.label, screenHref(found))}` : `Operator has no screen called that. Its screens: ${screenNames().join("; ")}.`;
+        }
+      },
       {
         name: "set_loop",
         description:

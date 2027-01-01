@@ -105,6 +105,16 @@ describe("the quote gate", () => {
   });
 });
 
+describe("show_screen", () => {
+  it("links to the screen named, the turn's own project first, with no quote", async () => {
+    const show = (screen: string) => setup("where is it").verb("show_screen").run({ screen });
+    expect(await show("ping settings for everything")).toMatch(/no screen called that.*What pings me settings/);
+    expect(await show("what pings me")).toContain("(#/settings/pings)");
+    expect(await show("docs")).toContain("(#/p/ppn/docs)");
+    expect(await show("releases")).toContain("[Releases](#/releases)");
+  });
+});
+
 describe("which repositories count", () => {
   it("reads only github.com origins", () => {
     expect(githubRepoOf("https://github.com/Acme/PPN.git")).toBe("acme/ppn");

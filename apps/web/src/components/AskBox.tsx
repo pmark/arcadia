@@ -15,7 +15,8 @@
 import { useCallback, useEffect, useId, useRef, useState, type RefObject } from "react";
 import type { About, ConversationMessage } from "../contract/operator.ts";
 import { GENERAL_KEY, threadKey } from "../contract/threads.ts";
-import { href } from "../client/router.ts";
+import { go, href, parse } from "../client/router.ts";
+import { mayAskScreen, screenAsked } from "../contract/screens.ts";
 import { reachOf, recipientWords, storedOnlyWords } from "../design/delivery.ts";
 import { MAX_PICTURES, namedProjects, type AskChoice, type AskRoute, type HeldPicture } from "../contract/ask.ts";
 import { holdPicture, picturesIn, pictureProblem, routeAsk } from "../client/ask.ts";
@@ -26,7 +27,7 @@ import { queueMessage } from "../client/outbox.ts";
 import { OutboxList } from "./Outbox.tsx";
 import { ZenComposer } from "./ZenComposer.tsx";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
-import { useOverHttp } from "../client/data.tsx";
+import { useOverHttp, useSource } from "../client/data.tsx";
 import { useHoldToTalk } from "../voice/holdToTalk.ts";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { earcon } from "../voice/speech.ts";
@@ -53,6 +54,8 @@ export interface AskBoxProps {
   to?: string;
   /** Sent, to this Project (the routed one when slug was null). */
   onSent?: (slug: string) => void;
+  /** The words opened a screen instead of being sent, so a panel over the page can fold away. */
+  onWent?: () => void;
   /** Who answers, for labels: "Rowan". */
   name: string;
   /** For labels when slug is given. */
@@ -100,8 +103,9 @@ export interface AskBoxProps {
 /** What "Return to …" calls the place it goes back to. */
 export const returnWord = (about: About): string => (about.kind === "topic" ? "thread" : about.kind);
 
-export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name, projectTitle, titleOf, placeholder, label, field, id, rows = 2, back = null, draftKey, onWriting, mustPick = false, projectChoices, zenPage }: AskBoxProps) {
+export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name, projectTitle, titleOf, placeholder, label, field, id, rows = 2, back = null, draftKey, onWriting, onWent, mustPick = false, projectChoices, zenPage }: AskBoxProps) {
   const { send, busy, pending } = useTalk();
+  const source = useSource();
   /** The Zen composer: this box's words on a full screen (components/ZenComposer.tsx). */
   const [fullScreen, setZen] = useState(false);
   const contextualZen = !!zenPage;
@@ -296,6 +300,34 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
       inFlight.current = false;
     }
   };
+  /**
+   * "Take me to ping settings" opens that screen and sends nothing (contract/screens.ts). Back undoes it.
+   * True when it did; any other words go on to the coordinator.
+   */
+  const openAsked = async (said: string): Promise<boolean> => {
+    const bare = !slug && !about;
+    if (!mayAskScreen(said, bare)) return false;
+    const before = text;
+    const here = parse(window.location.hash);
+    const projects = projectChoices ?? (await source.portfolio().then((p) => p.projects, () => []));
+    const screen = screenAsked(said, { projects, here: here.name === "project" ? here.slug : null, bare });
+    if (!screen) return false;
+    const same = href(here) === href(screen.place);
+    // Anything typed while the names were read stays.
+    setText((t) => (t === before ? "" : t));
+    kept.clearRecovered();
+    setAsking(null);
+    setZen(false);
+    const words = same ? `You're already on ${screen.label}.` : `Opened ${screen.label}.`;
+    setAnnounce(words);
+    setWent(words);
+    if (contextualZen) setZenReceipt(words);
+    if (!same) {
+      go(screen.place);
+      onWent?.();
+    }
+    return true;
+  };
   const submitNow = async (said: string) => {
     // On a failure the message goes back in the field; anything typed meanwhile stays after it.
     const before = text;
@@ -303,6 +335,7 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
     setProblem(null);
     setWent(null);
     setSaved(null);
+    if (ready.length === 0 && (await openAsked(said))) return;
     if (slug) return deliver(slug, about ?? undefined, said);
     if (projectChoices) {
       const named = namedProjects(said, projectChoices);

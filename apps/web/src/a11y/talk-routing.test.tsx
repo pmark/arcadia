@@ -15,7 +15,7 @@ const state = vi.hoisted(() => ({
   send: null as unknown as ReturnType<typeof vi.fn>
 }));
 vi.mock("../client/coordinator.ts", () => ({ useCoordinatorStatus: () => state.status }));
-vi.mock("../client/data.tsx", () => ({ useOverHttp: () => false }));
+vi.mock("../client/data.tsx", () => ({ useOverHttp: () => false, useSource: () => ({ portfolio: () => Promise.resolve({ projects: [] }) }) }));
 vi.mock("../client/talk.tsx", () => ({ useTalk: () => ({ send: state.send, busy: false }) }));
 vi.mock("../client/ask.ts", async (original) => ({
   ...(await original<typeof import("../client/ask.ts")>()),
@@ -73,5 +73,27 @@ describe("push-to-talk with the Project worked out", () => {
     await act(async () => void state.onKept!("Half a thought"));
     expect(field().value).toBe("Half a thought");
     expect(state.send).not.toHaveBeenCalled();
+  });
+});
+
+describe("a screen asked for by name", () => {
+  it("opens the screen and sends nothing", async () => {
+    state.status = { live: true, persona: "rowan", route: true };
+    window.location.hash = "#/";
+    await mount();
+    await speak("Take me to ping settings");
+    expect(window.location.hash).toBe("#/settings/pings");
+    expect(field().value).toBe("");
+    expect(document.body.textContent).toContain("Opened Settings, What pings me.");
+    expect(state.send).not.toHaveBeenCalled();
+  });
+
+  it("says so when that screen is already open", async () => {
+    state.status = { live: true, persona: "rowan", route: true };
+    window.location.hash = "#/todo";
+    await mount();
+    await speak("open my to-do list");
+    expect(window.location.hash).toBe("#/todo");
+    expect(document.body.textContent).toContain("You're already on To-do list.");
   });
 });
