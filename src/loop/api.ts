@@ -10,6 +10,7 @@ import { changeDecisionBreak, decisionBreakView, type DecisionBreakChange } from
 import { changeDailyGoal, dailyGoal, type DailyGoal, type DailyGoalChange } from "./dailyGoal.js";
 import { fitDay, fitStepOf, movedWhy, tomorrowStart, type DayFitChange, type DayFitRecord, type DayFitView, type FitAsk } from "./dayFit.js";
 import { digestBackends } from "./notify.js";
+import { acceptLeftOut } from "./notBuilt.js";
 import { changeOffDuty, offDutyCoverage, offDutyView, type OffDutyChange, type OffDutyCoverage, type OffDutyView } from "./offDuty.js";
 import { changeSchedule, reconcileScheduleQuestions, saveSchedule, scheduledWork, stopSchedule, type ScheduleChange, type ScheduledWork } from "./recurring.js";
 import { addEntry, checkRecord, checkReturn, checkTarget, parkWhy, removeEntries, sideWorkView, type SideEntry, type SideWork, type SideWorkChange, type SideWorkView } from "./sideWork.js";
@@ -3104,7 +3105,12 @@ export class LoopApi {
       const before = requirePlan(this.store.requireProject(slug), planId);
       const refusal = startPlanRefusal(before);
       if (refusal) throw new Error(refusal);
-      const plan = before.status === "approved" ? before : this.setPlanStatus(slug, planId, "approved");
+      if (before.status !== "approved") this.setPlanStatus(slug, planId, "approved");
+      const plan = this.mutate(slug, (project) => {
+        const started = requirePlan(project, planId);
+        acceptLeftOut(started);
+        return started;
+      });
       const project = this.store.requireProject(slug);
       const next = nextReadyTaskIn(project, planId);
       if (!next) {

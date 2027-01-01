@@ -99,6 +99,8 @@ export interface LoopPlan {
   operatorWords?: { text: string; at: string } | null;
   /** What the operator asked for that this plan doesn't deliver, in the planner's words (notBuilt.ts). Shown before Start. */
   leavesOut?: string[];
+  /** The `leavesOut` lines the operator had in front of them when they last pressed Start. Absent until they do. */
+  acceptedGaps?: string[];
 }
 
 export interface TaskAttempt {

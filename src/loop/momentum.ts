@@ -23,7 +23,7 @@
  */
 import type { RaiseCardInput } from "./cards.js";
 import { nextReadyTask, nextReadyTaskIn, planQueue, setPlanStatus } from "./model.js";
-import { planGapLines } from "./notBuilt.js";
+import { acceptLeftOut, planGapLines } from "./notBuilt.js";
 import type { CardsFile } from "./store.js";
 import type { DecisionCard, LoopPlan, LoopProject } from "./types.js";
 
@@ -166,7 +166,7 @@ export function applyMomentumAnswer(project: LoopProject, card: DecisionCard, no
   const listed = planQueue(project).filter((plan) => ids.has(plan.id) && plan.status === "draft");
   for (const plan of choice === "start-first" ? listed.slice(0, 1) : listed) {
     try {
-      setPlanStatus(project, plan.id, "approved", now);
+      acceptLeftOut(setPlanStatus(project, plan.id, "approved", now), card.body);
       result.approved.push(plan.id);
     } catch (error) {
       result.refused.push({ planId: plan.id, reason: (error as Error).message });

@@ -223,15 +223,60 @@ function allListed(gaps: NotBuiltItem[], listed: readonly string[]): boolean {
   });
 }
 
+/** When Start began to record what the operator accepted. Their yes that day also covers the plans they had already started. */
+const ACCEPTS_SINCE = "2027-01-01T18:00:00.000Z";
+
+/**
+ * Notes that the operator pressed Start on a plan that says what it leaves out. Any other approval (the command line,
+ * an agent queueing it on quoted words, a reopened plan) records nothing. `shown` is the text of the card they
+ * answered: a line it didn't show isn't accepted.
+ */
+export function acceptLeftOut(plan: LoopPlan, shown?: string): void {
+  plan.acceptedGaps = (plan.leavesOut ?? []).filter((line) => shown === undefined || shown.includes(line));
+}
+
+/** The lines of the plan's own list that the operator accepted at Start. A line added later isn't one. */
+function acceptedLines(plan: LoopPlan): string[] {
+  const lines = plan.leavesOut ?? [];
+  if (plan.acceptedGaps) return lines.filter((line) => plan.acceptedGaps!.includes(line));
+  const startedBefore = plan.status !== "draft" && !plan.operatorWords && plan.approvedAt !== null && plan.approvedAt < ACCEPTS_SINCE;
+  return startedBefore ? lines : [];
+}
+
+/** Whether `text` is one of these lines, whole or its first sentences: workers shorten a long line to its first one, and drop a closing bracket. */
+function quotes(text: string, lines: readonly string[]): boolean {
+  const plain = (from: string) => sentences(from).map((part) => norm(part.text));
+  const said = plain(text);
+  return said.length > 0 && lines.some((line) => {
+    const whole = plain(line);
+    // Only the plan's line may lose its bracket: a different one in the worker's words can mean a bigger gap.
+    return said.every((part, i) => part === whole[i] || part === norm((whole[i] ?? "").replace(/\s*\([^()]*\)$/, "")));
+  });
+}
+
 /**
  * Why a pull request waits for the operator's merge, from the plan and task it
- * came from: the same facts its card shows, so Arcadia never merges what its
- * own card says is partial. Null when nothing is left out, or when every gap
- * its worker reported is an open entry the same change adds to the list
- * (`listed`, from addedOpenGaps; operator, 2026-12-30). What the plan itself
- * leaves out, or its words suggest, still waits.
+ * came from. Null when nothing is left out, or when all that is left out is:
+ * - what a plan the operator started already said it leaves out (operator, 2027-01-01);
+ * - a gap its worker reported that the same change adds to the list as an open
+ *   entry (`listed`, from addedOpenGaps; operator, 2026-12-30).
+ * Any other gap, or words that suggest one, still waits.
  */
 export function mergeHold(plan: LoopPlan, task: LoopTask, listed: readonly string[] = []): string | null {
+  const accepted = acceptedLines(plan);
+  if (accepted.length > 0) {
+    // Only `asked` says what the operator wanted; `missing` can echo the plan inside a bigger gap.
+    const others = (items: NotBuiltItem[]) => items.filter((item) => !quotes(item.asked, accepted));
+    plan = { ...plan, leavesOut: plan.leavesOut!.filter((line) => !accepted.includes(line)) };
+    task = {
+      ...task,
+      attempts: task.attempts.map((attempt) => {
+        const gaps = attempt.report?.notBuilt;
+        if (!gaps?.length) return attempt;
+        return { ...attempt, report: { ...attempt.report, notBuilt: others(gaps) } };
+      })
+    };
+  }
   const reported = standingGaps(task);
   if (reported.length > 0 && allListed(reported, listed)) {
     task = { ...task, attempts: task.attempts.map((attempt) => (attempt.report ? { ...attempt, report: { ...attempt.report, notBuilt: undefined } } : attempt)) };
