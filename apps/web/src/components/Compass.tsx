@@ -188,7 +188,7 @@ export function Compass({ project, cards, people, rows }: { project: LoopProject
   );
 
   // The order decides which page this is. Until it has answered once, say so: an older host's page would flash first.
-  if (priority.state === "reading" && !priority.data) {
+  if (priority.state === "reading" && priority.data === undefined) {
     return (
       <section className="compass panel stack" aria-label="Where this project stands" aria-busy="true">
         <p className="t-title">One moment.</p>

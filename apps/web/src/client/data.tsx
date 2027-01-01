@@ -19,6 +19,8 @@ const SourceContext = createContext<Ctx | null>(null);
 
 /** How many reads are kept for the next screen that wants them. */
 const KEEP = 40;
+/** Older than this, what was read says too little about now to be drawn. */
+const KEEP_MS = 10 * 60_000;
 
 /**
  * What each read last said, so a screen opened again, or one that shares a
@@ -37,14 +39,17 @@ export interface Kept {
 }
 
 export function keptReads(max = KEEP): Kept {
-  const said = new Map<string, unknown>();
+  const said = new Map<string, { data: unknown; at: number }>();
   let age = 0;
   return {
-    get: (key) => said.get(key),
+    get(key) {
+      const last = said.get(key);
+      return last && Date.now() - last.at < KEEP_MS ? last.data : undefined;
+    },
     set(key, data, asked) {
       if (asked !== age || data === undefined) return;
       said.delete(key);
-      said.set(key, data);
+      said.set(key, { data, at: Date.now() });
       if (said.size > max) said.delete(said.keys().next().value!);
     },
     age: () => age,
@@ -210,9 +215,10 @@ export function useWrite() {
     async <T,>(fn: (s: OperatorSource) => Promise<T>): Promise<T | undefined> => {
       setPending((n) => n + 1);
       setError(null);
+      // Before, so no screen opened meanwhile draws it unchanged, and after, whether or not an answer came back.
+      kept.forget();
       try {
-        const value = await fn(source);
-        kept.forget();
+        const value = await fn(source).finally(() => kept.forget());
         bump();
         notifyWrote();
         return value;

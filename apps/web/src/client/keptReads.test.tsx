@@ -2,7 +2,7 @@
 import "../a11y/dom.ts";
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import type { OperatorSource } from "../contract/operator.ts";
 import { keptReads, SourceProvider, useAskAgain, useRead, useWrite } from "./data.tsx";
 
@@ -17,7 +17,7 @@ function slowHost() {
   return { source, answer: () => act(async () => waiting.splice(0).forEach((done) => done())) };
 }
 
-async function app(source: OperatorSource) {
+async function app(source: OperatorSource, change: () => Promise<unknown> = () => Promise.resolve(1)) {
   let show!: (on: boolean) => void;
   let write!: () => Promise<unknown>;
   let again!: () => void;
@@ -29,7 +29,7 @@ async function app(source: OperatorSource) {
     const [on, set] = useState(true);
     const { run } = useWrite();
     show = set;
-    write = () => run(() => Promise.resolve(1));
+    write = () => run(change);
     again = useAskAgain();
     return on ? <Screen /> : null;
   }
@@ -37,7 +37,7 @@ async function app(source: OperatorSource) {
   const root = createRoot(el);
   clean = () => { act(() => root.unmount()); el.remove(); };
   await act(async () => root.render(<SourceProvider source={source}><App /></SourceProvider>));
-  return { said: () => el.textContent, show: (on: boolean) => act(async () => show(on)), write: () => act(async () => void (await write())), again: () => act(async () => again()) };
+  return { said: () => el.textContent, show: (on: boolean) => act(async () => show(on)), write: () => act(async () => void (await write())), send: () => act(async () => void write()), again: () => act(async () => again()) };
 }
 
 it("draws a screen opened again with what it last said, still reading until the host answers", async () => {
@@ -76,4 +76,33 @@ it("never keeps an answer asked for before a change, and keeps only the newest r
   expect(kept.get("step")).toBeUndefined();
   for (const key of ["a", "b", "c"]) kept.set(key, key, kept.age());
   expect(["a", "b", "c"].map((key) => kept.get(key))).toEqual([undefined, "b", "c"]);
+});
+
+it("forgets as soon as a change is sent, and when its answer is lost", async () => {
+  const { source, answer } = slowHost();
+  let lose!: () => void;
+  const { said, show, send } = await app(source, () => new Promise((_, no) => { lose = () => no(new Error("lost")); }));
+  await answer();
+  await show(false);
+  await send();
+  await show(true);
+  expect(said()).toBe("reading: nothing");
+  await answer();
+  await show(false);
+  await act(async () => lose());
+  await show(true);
+  expect(said()).toBe("reading: nothing");
+});
+
+it("draws nothing from a read that is too old to say much about now", () => {
+  vi.useFakeTimers();
+  try {
+    const kept = keptReads();
+    kept.set("step", "this morning", kept.age());
+    expect(kept.get("step")).toBe("this morning");
+    vi.advanceTimersByTime(10 * 60_000);
+    expect(kept.get("step")).toBeUndefined();
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -212,7 +212,7 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   const started = useRef(false);
   if (known) started.current = true;
   const lost = !known && (overHttp && !connected ? "Arcadia can't be reached right now." : started.current ? "Checking for current work." : portfolio.state === "error" || facts.cards.state === "error" ? "Arcadia couldn't check everything." : MOMENT);
-  // Opened again, the list stands as it was last read while the host is asked. Nothing on it can be acted on until then.
+  // Opened again, the list stands as it was last read while the host is asked. Its starts and answers wait until then; opening and putting off don't need to.
   const settling = flat && !!world && lost === MOMENT;
   const sentence = lost || (world ? worldWords(world) : MOMENT);
   const rover = world?.rovers.find(({ slug }) => slug === close) ?? null;
