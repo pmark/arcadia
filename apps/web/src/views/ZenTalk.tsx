@@ -43,7 +43,7 @@ export function ZenTalk() {
   }
   const { portfolio, cards, connected, flow, flowAnswer, live, ready, priority } = facts;
   const projects = portfolio.data?.projects ?? [];
-  const usable = ready && live;
+  const usable = ready && live && portfolio.state === "ready" && cards.state === "ready" && priority.state === "ready";
   const flowChecked = flowAnswer === "ready" && (!flow.on || (!!flow.sweptAt && flow.problems.length === 0));
   const extraAsks = priorityRequests(cards.data ?? [], priority.data).eligible.filter(isAskCard);
   const currentTopics = usable

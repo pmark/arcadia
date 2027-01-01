@@ -659,7 +659,7 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
         opening={zenPage?.opening}
         routeQuestion={routingQuestion}
         topicsToRead={zenPage?.topicsToRead}
-        to={projectChoices ? "Name a project, or choose where it goes" : slug ? `${name}${projectTitle ? ` in ${projectTitle}` : ""}` : `${name} (it works out the Project)`}
+        to={contextualZen && !slug ? name : projectChoices ? "Name a project, or choose where it goes" : slug ? `${name}${projectTitle ? ` in ${projectTitle}` : ""}` : `${name} (it works out the Project)`}
         reply={replyText}
         busy={busy || routing}
       />

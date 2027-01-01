@@ -348,7 +348,7 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
               {ear === "off" ? "Talk" : "Stop listening"}
             </button>
           )}
-          {speechAvailable() && (
+          {speechAvailable() && (!contextual || !!text.trim()) && (
             <button type="button" className="btn btn-large btn-quiet" onClick={() => {
                 pause();
                 void speak(text || "There's nothing on the page yet.").then(goOn);
