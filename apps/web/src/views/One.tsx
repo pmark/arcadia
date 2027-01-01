@@ -651,7 +651,7 @@ function Holding({ rows, projectOf, onFront, onTalk }: { rows: HeldRow[]; projec
 }
 
 /** The newest exchange, answered here: the operator never leaves to read a reply. */
-export function Reply({ projects, slug, onSlug }: { projects: ProjectSummary[]; slug: string | null; onSlug: (slug: string | null) => void }) {
+export function Reply({ projects, slug, onSlug, still = false }: { projects: ProjectSummary[]; slug: string | null; onSlug: (slug: string | null) => void; /** It is already in view, so the page stays where it is. */ still?: boolean }) {
   const { pending, error } = useTalk();
   const going = projects.find((project) => pending[project.slug])?.slug ?? null;
   useEffect(() => {
@@ -661,13 +661,13 @@ export function Reply({ projects, slug, onSlug }: { projects: ProjectSummary[]; 
   if (!at) return error ? <Failed error={error.error} /> : null;
   return (
     <>
-      <Exchange key={at} slug={at} title={projects.find((project) => project.slug === at)?.title ?? at} onClose={() => onSlug(null)} />
+      <Exchange key={at} slug={at} title={projects.find((project) => project.slug === at)?.title ?? at} still={still} onClose={() => onSlug(null)} />
       {error && <Failed error={error.error} />}
     </>
   );
 }
 
-function Exchange({ slug, title, onClose }: { slug: string; title: string; onClose: () => void }) {
+function Exchange({ slug, title, still, onClose }: { slug: string; title: string; still: boolean; onClose: () => void }) {
   const thread = useRead(`one:${slug}`, (s) => s.conversation(slug));
   const people = useRead("personas", (s) => s.personas());
   const turn = useTurn(slug, thread.data);
@@ -680,8 +680,8 @@ function Exchange({ slug, title, onClose }: { slug: string; title: string; onClo
   const saidId = turn ? turn.said?.id : kept[0]?.id;
   useEffect(() => {
     // Newer browsers answer with a promise, which an effect must not return.
-    void section.current?.scrollIntoView?.({ block: "start" });
-  }, [saidId]);
+    if (!still) void section.current?.scrollIntoView?.({ block: "start" });
+  }, [saidId, still]);
   return (
     <section ref={section} className="panel zen-panel stack one-exchange" aria-label={`Your conversation about ${title}`}>
       <ol className="companion-thread">

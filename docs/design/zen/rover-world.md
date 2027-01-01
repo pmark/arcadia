@@ -114,10 +114,12 @@ press (`views/decision.ts`, `views/Decide.tsx`):
    comes up until the operator presses **I'm ready**, taps a site that has one,
    or comes back after time away. Something urgent still comes. A worker's
    permission has its own no here instead, and Not now moves behind the third.
-3. **Something else**: the other answers, **Say anything**, the list,
+3. **Something else**: the other answers, the list,
    keeping the rovers still, Catch me up and the rest of Arcadia.
 
-**Say anything** opens and focuses the message box. It sends a message that
+**Say anything**, the message box, stays at the bottom of the list and the
+rovers, one line until it is used (`views/SayBar.tsx`). A screen's name opens
+that screen (`contract/screens.ts`). Otherwise it sends a message that
 names one project to that project. If the words name several projects or none,
 the box keeps the words and asks where they go. Each **Send to** button names
 its project before sending. The same rule applies to new words in the box
