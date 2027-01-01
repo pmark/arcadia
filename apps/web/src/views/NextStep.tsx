@@ -344,11 +344,12 @@ function Still({ group, name, off, act, earlier }: { /** Steps of this group wer
 function Hand({ hand, named, board, live }: { hand: HandOver[]; named: (slug: string) => string; board: Board | null; live: boolean }) {
   const { source, refresh } = useSourceWithRefresh();
   // What the operator chose to leave for now starts unticked.
-  const [out, setOut] = useState<ReadonlySet<string>>(() => new Set(hand.filter(({ held }) => held).map(({ code }) => code)));
+  const [ticks, setTicks] = useState<Readonly<Record<string, boolean>>>({});
+  const ticked = ({ code, held }: HandOver) => ticks[code] ?? !held;
   const [sending, setSending] = useState(false);
   const [said, setSaid] = useState("");
   const blocked = board && (!board.launch.on ? board.launch.reason ?? "Starting agents is off on this computer." : board.killed ? "The OFF switch is set, so nothing starts." : null);
-  const chosen = hand.filter(({ code }) => !out.has(code));
+  const chosen = hand.filter(ticked);
   const start = async () => {
     if (!board) return;
     setSending(true);
@@ -378,11 +379,7 @@ function Hand({ hand, named, board, live }: { hand: HandOver[]; named: (slug: st
           return (
             <li key={step.code}>
               <label className="row next-pick">
-                <input type="checkbox" checked={!out.has(step.code)} disabled={sending} onChange={() => setOut((was) => {
-                  const now = new Set(was);
-                  if (!now.delete(step.code)) now.add(step.code);
-                  return now;
-                })} />
+                <input type="checkbox" checked={ticked(step)} disabled={sending} onChange={({ target }) => setTicks((was) => ({ ...was, [step.code]: target.checked }))} />
                 <span className="grow">{handTitle(step)}<span className="t-small next-where">{named(step.project)}{step.held ? ". You left this for now." : ""}</span></span>
               </label>
               {why && <p className="t-small"><StatusGlyph status="waiting" size="sm" /> {why}</p>}

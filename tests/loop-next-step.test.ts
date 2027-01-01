@@ -46,7 +46,13 @@ describe("the next best step", () => {
     const behind = (step: object, more?: Partial<NextInput>) => sort([{ code: "ONE", group: "G", step }, { code: "TWO", group: "G" }], more).behind.map(({ code, after }) => [code, after]);
     expect(behind({})).toEqual([["TWO", "ONE"]]);
     expect(behind({ parked: { at: days(1), wake: { kind: "date", on: days(-3) } } })).toEqual([["TWO", "ONE"]]);
-    expect(behind({ parked: { at: days(1), wake: { kind: "someday" } } })).toEqual([]);
+    const putOff = { parked: { at: days(1), wake: { kind: "someday" } } };
+    expect(behind(putOff)).toEqual([]);
+    // It may have been the OK an agent's step was waiting for.
+    const agent = { code: "SEND", group: "G", kind: "agent" as const, work: { customerHarm: "Customers can't pay." } };
+    const held = (more?: Partial<NextInput>) => sort([{ code: "ONE", group: "G", step: putOff }, agent], more);
+    expect([held().behind.map(({ code }) => code), held().hand]).toEqual([["SEND"], []]);
+    expect(held({ choice: "step:p:SEND" }).hand.map(({ code }) => code)).toEqual(["SEND"]);
     expect(behind({ doneAt: days(1) })).toEqual([]);
     // An agent's task that finished with nothing to merge leaves no mark on its step.
     expect(behind({ kind: "agent" }, { done: new Set(["ONE"]) })).toEqual([]);

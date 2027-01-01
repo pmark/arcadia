@@ -89,10 +89,10 @@ const allTicked = (step: BoardStep): boolean => !!step.instructions?.length && s
 /** Put off with no day to come back: the group goes on without it. */
 const putOff = (step: BoardStep): boolean => !!step.parked && step.parked.wake.kind !== "date" && step.parked.wake.kind !== "after";
 
-/** The first open step of this step's group that comes before it, or null. One parked until a day still holds what follows it. */
+/** The first open step of this step's group that comes before it, or null. One put off without a day lets the operator's own steps past, never an agent's: it may have been the OK to start. */
 function before(step: BoardStep, steps: readonly BoardStep[], isOpen: (step: BoardStep) => boolean): BoardStep | null {
   if (!ordered(step)) return null;
-  const first = steps.find((other) => other.project === step.project && other.group === step.group && isOpen(other) && !allTicked(other) && !putOff(other));
+  const first = steps.find((other) => other.project === step.project && other.group === step.group && isOpen(other) && !allTicked(other) && !(step.kind === "you" && putOff(other)));
   return first && first !== step && steps.indexOf(first) < steps.indexOf(step) ? first : null;
 }
 
@@ -168,8 +168,8 @@ export function nextSteps({ ranked, steps, done = new Set(), held = new Set(), p
     const harm = work.outage || work.customerHarm;
     const pressing: NextReason | null = work.id === choice ? "chosen" : harm || work.level === 1 ? "harm" : due - now.getTime() <= URGENT_MS ? "due" : null;
     if (step && named) {
-      // What the operator put first, and what is urgent, is never kept waiting by the order of its group.
-      const first = pressing ? null : before(step, steps, isOpen);
+      // What the operator put first, and what is urgent of their own, is never kept waiting by the order of its group.
+      const first = pressing === "chosen" || (pressing && step.kind === "you") ? null : before(step, steps, isOpen);
       if (first) {
         out.behind.push({ ...named, after: first.code });
         continue;
@@ -184,7 +184,7 @@ export function nextSteps({ ranked, steps, done = new Set(), held = new Set(), p
       }
     } else if (work.launchUnchecked) continue;
     // The later of what the records say: a step counts from when it became the operator's, never from before.
-    const known = later(work.actionableAt, step ? waiting(step, since) : since.get(work.id));
+    const known = later(work.actionableAt, (step && waiting(step, since)) ?? since.get(work.id));
     const from = known && Date.parse(known) <= now.getTime() ? known : null;
     const opens = step && ordered(step) ? steps.filter((other) => other !== step && isOpen(other) && before(other, steps, isOpen) === step).length : 0;
     const days = from ? Math.floor((now.getTime() - Date.parse(from)) / DAY_MS) : 0;
