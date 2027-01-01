@@ -194,7 +194,7 @@ Open Operator from your Home Screen or an ordinary bookmark to see the rover wor
 
 If a launch is refused, the rocket stays down and the launch report gives the reason. A launch still waiting for confirmation is shown separately.
 
-In **Releases**, a release shows whether its public pages passed when Arcadia first saw it. Open **Customer pages** for the pages on this host, what each should show, and when Arcadia last read it. A single missed read stays in that detail. A confirmed outage appears as a request. [Configure customer pages](docs/loop.md#releases-that-reached-customers).
+**Releases** opens on this week, with a row for each product. Open a row for what each release brought and whether its public pages passed when Arcadia first saw it. Finished work that customers don't have yet and earlier weeks open the same way. Open **Customer pages** for the pages on this host and when Arcadia last read each one; a page with a problem also says what it should show. A single missed read stays in that detail. A confirmed outage appears as a request. [Configure customer pages](docs/loop.md#releases-that-reached-customers).
 
 A live product's **Velocity** view ends with **Customers**. It shows visitors, enquiries, installs, sales and App Store ratings by week, each with where it came from and when. If a report goes missing, Customers explains it once. The affected numbers stay unknown until the report returns. Arcadia retries a failed reader automatically. Where a connection is prepared, **Connect it** gives the page, the read-only access, where the key goes and the command to run.
 

@@ -5,7 +5,7 @@ import { ReleasesBody } from "./Releases.tsx";
 import { href, parse } from "../client/router.ts";
 import { placeName } from "../client/back.ts";
 import { fixtureReleases } from "../fixtures/releases.ts";
-import { releasesSentence, waitWords, waitingGroups, weekName } from "../design/releases.ts";
+import { releaseName, releasesSentence, unreadWords, waitWords, waitingGroups, weekName } from "../design/releases.ts";
 
 const view = fixtureReleases("2026-12-27");
 const html = renderToStaticMarkup(createElement(ReleasesBody, { view }));
@@ -20,22 +20,25 @@ describe("the Releases view", () => {
   it("leads with this week's releases by product, each with a link where a customer finds it", () => {
     expect(releasesSentence(view)).toBe("2 releases reached customers this week: Private Practice Now 1, Number Trek 1.");
     expect(html.indexOf("This week")).toBeLessThan(html.indexOf("Dec 14 – Dec 20"));
-    expect(html).toMatch(/<h3 class="t-label">Number Trek<\/h3>/);
-    expect(html).toContain("1.4 on App Store, usable Dec 25");
+    expect(html).toContain("Number Trek");
+    expect(html).toContain("Version 1.4: Daily trek and calmer sounds.");
+    expect(html).toMatch(/Dec 25, \d+:\d+ AM · not checked/);
+    // A build's code says nothing to an operator.
+    expect(html).not.toMatch(/c41f9e|b7a2d0/);
     expect(html).toContain('href="https://apps.apple.com/app/id1"');
     expect(html).toContain('href="https://ppn.example.com/"');
   });
 
   it("shows the four weeks before, a week with none saying so as a fact", () => {
     expect(view.weeks.map((week, i) => weekName(week, i))).toEqual(["This week", "Dec 14 – Dec 20", "Dec 7 – Dec 13", "Nov 30 – Dec 6", "Nov 23 – Nov 29"]);
-    expect(html.match(/No releases reached customers\./g)).toHaveLength(3);
+    expect(html.match(/>none</g)).toHaveLength(3);
     expect(html).toContain("Not tracked, so not counted: MIDI Opener.");
   });
 
   it("lists finished work not yet with customers by who it waits on, and since when", () => {
     expect(waitingGroups(view.waiting).map((group) => group.waitsOn)).toEqual(["operator", "outside"]);
-    expect(html).toContain("Waits on: You");
-    expect(html).toContain("Waits on: Someone outside");
+    expect(html).toContain("Waits on you");
+    expect(html).toContain("Waits on someone outside");
     expect(waitWords(view.waiting[0], view.timeZone)).toBe("Waits on you since Dec 26, 2:10 PM.");
     expect(html).toContain('href="#/board/DEPLOY-INTAKE"');
     expect(html).toContain("Sent to the App Store; Apple&#x27;s public listing doesn&#x27;t show it yet (in review).");
@@ -52,9 +55,23 @@ describe("the Releases view", () => {
       ] }]
     };
     const shown = renderToStaticMarkup(createElement(ReleasesBody, { view: later }));
-    expect(shown).toContain("Release 2026-12-16 (added later)");
+    expect(shown).toContain("added later");
     expect(shown).toContain("1 deploy that week can&#x27;t be judged, so it isn&#x27;t counted (unknown).");
     expect(shown).not.toContain("5c98a1b");
+  });
+
+  it("says what a release brought, without codes, pull request numbers or file counts", () => {
+    const name = (version: string, changes: string | null) => releaseName({ version, changes });
+    expect(name("8989a0b80700e8a9f1bd", "Family Unlock screen, plus Play Billing (#48) (7 of 18 files changed since c68064a are what visitors get, like site/a.js)")).toBe("Family Unlock screen, plus Play Billing");
+    expect(name("5.9", "Version 5.9: Export and Mac fixes")).toBe("Version 5.9: Export and Mac fixes");
+    expect(name("5.9", null)).toBe("Version 5.9");
+    for (const empty of [null, "page-e8546c25fe14 → page-3c9f250cc78b", "Release 2026-12-19 (2) (#98)", "Merge pull request #80 from someone/main"]) expect(name("page-3c9f250cc78b", empty)).toBe("Updated");
+  });
+
+  it("names the products that couldn't be read once, in one sentence", () => {
+    expect(unreadWords(view)).toBeNull();
+    const unread = ["Garden", "Pond"].map((title) => ({ slug: title.toLowerCase(), title, channels: [] }));
+    expect(unreadWords({ ...view, unread })).toBe("There may be more: Garden and Pond couldn't be read last time.");
   });
 
   it("states facts only: no streak, score, comparison or reminder", () => {
