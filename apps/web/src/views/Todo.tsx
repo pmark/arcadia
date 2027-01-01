@@ -9,6 +9,7 @@ import { PRIORITY_STALE, priorityHref, useWorkPriority } from "../components/Wor
 import { useAskAgain, useOverHttp, useRead, useSourceWithRefresh } from "../client/data.tsx";
 import { useHomeReadRetry, useHomeReadsLive } from "../client/network.ts";
 import { usePrFlow } from "../client/prFlow.ts";
+import { useLong } from "../client/useLong.ts";
 import { href } from "../client/router.ts";
 import { useSitesWaiting } from "../client/siteWaiting.ts";
 import { useKeptToday } from "../client/todoDay.ts";
@@ -36,12 +37,15 @@ export function TodoPage() {
   const fresh = useHomeReadsLive();
   useHomeReadRetry(overHttp, useAskAgain());
   const live = !overHttp || (fresh && priority.state === "ready");
-  if (!priority.data?.next) {
+  const long = useLong(!live);
+  // A step is always shown with whose it is, so the projects are waited for too.
+  const opening = priority.state === "reading" || (!!priority.data?.next && portfolio.state === "reading");
+  if (!priority.data?.next || (!portfolio.data && portfolio.state === "reading")) {
     return (
-      <section className="zen next-step" aria-busy={priority.state === "reading"}>
+      <section className="zen next-step" aria-busy={opening}>
         <div className="panel zen-panel stack">
-          <h1 className="t-title zen-sentence">{priority.state === "reading" ? "One moment." : "Arcadia can't read your list right now."}</h1>
-          {priority.state !== "reading" && <a className="btn btn-large" href={href({ name: "board", step: null, home: "full" })}>See the whole list</a>}
+          <h1 className="t-title zen-sentence">{opening ? "One moment." : "Arcadia can't read your list right now."}</h1>
+          {!opening && <a className="btn btn-large" href={href({ name: "board", step: null, home: "full" })}>See the whole list</a>}
         </div>
       </section>
     );
@@ -49,7 +53,7 @@ export function TodoPage() {
   const todos = todosOf(withoutCovered(priority.data.next, new Set(sites.flatMap(({ steps }) => steps))));
   return (
     <section className="zen next-step" aria-label="Your to-do list">
-      {!live && <p className="panel t-small" role="status">{priority.state === "error" ? PRIORITY_STALE : "Saved status. Refresh before acting on it."}</p>}
+      {(long || (!live && priority.state === "error")) && <p className="panel t-small" role="status">{priority.state === "error" ? PRIORITY_STALE : "Saved status. Refresh before acting on it."}</p>}
       <TodoView todos={todos} projects={portfolio.data?.projects ?? []} live={live} merges={flow.on ? flow.prs.filter(({ owner, stage }) => owner === "operator" && stage === "ready").length : 0} />
     </section>
   );

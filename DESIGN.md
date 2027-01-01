@@ -35,7 +35,7 @@ Colours are sRGB with their hex, matching the site. Light is the base file; dark
 
 | Group | Roles | Use |
 |---|---|---|
-| `surface` | `canvas`, `panel`, `raised`, `sunken`, `scrim`, `bubble`, `featured` | `canvas` is the fallback behind the sky. `panel` is translucent (80% light, 82% dark) and never blurred, so the sky and stars show through. `raised` is the near-solid version for sheets. `bubble` is the operator's own messages, in sunset blue. `featured` is the one panel a screen puts forward (the Focus stage): a calm violet tint, near-solid, that stands apart without alarm; amber stays for needs-you |
+| `surface` | `canvas`, `panel`, `raised`, `sunken`, `scrim`, `bubble`, `featured` | `canvas` is the fallback behind the sky. `panel` is near-solid (97% light, 94% dark) and never blurred: the sky carries the mood around it, and words read the same at noon and at night. At 80% the light panels turned a muddy grey over the night sky. `raised` is the near-solid version for sheets. `bubble` is the operator's own messages, in sunset blue. `featured` is the one panel a screen puts forward (the Focus stage): a calm violet tint, near-solid, that stands apart without alarm; amber stays for needs-you |
 | `ink` | `primary`, `secondary`, `muted`, `inverse` | Text and glyphs on surfaces |
 | `line` | `subtle`, `strong`, `focus`, `bubble` | Hairlines, outlines, the blue focus ring, the bubble edge |
 | `status` | `done`, `working`, `waiting`, `attention`, `blocked`, `failed`, `idle`, `unknown` | State of an object. Never brand-tinted |
@@ -287,10 +287,10 @@ The site is a marketing page that measures demand; the app is a control surface.
 | Status is a dot plus a mono word | Status is a shape plus colour plus word | Never colour alone, and the shape must survive without the word in dense views |
 | One file, "a few tokens", no design system (site PRD §21 #12) | Strict semantic tokens with a lint rule | The app is large, themed per Project and must change from one place |
 | Theme is the site's only one | Portfolio and Project can set accent, tint, mark and name | Orientation across many Projects |
+| Panels are 80% opaque | 97% in light, 94% in dark | The sky here follows the hour, and a light panel over a night sky turned a muddy grey. Words come first in an app that is read all day |
 | Rust everywhere a brand moment appears | Rust only in the base theme; a Project's accent replaces it inside that Project | Each Project's room needs its own light |
 
 ## 11. Open
 
 - The lowercase **arcadia** wordmark and the final Arcadia mark.
 - Whether `waiting` and `idle` need different colours, not just different shapes.
-- Light-scheme `done`, `working`, `waiting` and `attention` fall under 3:1 on the panel over the light night sky ([themes](docs/design/themes/README.md) §5); the base tokens or that sky need a fix.

@@ -77,7 +77,7 @@ it("leads the list Operator can open on with the same step, and a way on for the
   expect(api.board().steps.find(({ code }) => code === "PT-1")!.letGo).toBeTruthy();
   await press("Undo");
   // Every project that needs the operator has its logo, and a request is never just "It needs you".
-  for (const name of ["Garden Planner", "Pocket Tuner", "Corner Bakery"]) expect(el.querySelector(`.world-block[aria-label="${name}"] h3 .mark`), name).toBeTruthy();
+  for (const name of ["Garden Planner", "Pocket Tuner", "Corner Bakery"]) expect([...el.querySelectorAll(".world-projects > li")].find((row) => row.querySelector(".t-heading")?.textContent === name)?.querySelector("summary .mark"), name).toBeTruthy();
   expect(el.querySelector(".world-requests")!.textContent).not.toContain("It needs you.");
   expect(el.textContent).toContain("Play the tuner on a real phone");
 });

@@ -11,6 +11,7 @@ import { launchRefusal, mayAskAgain, pendingLaunch } from "../client/launchProgr
 import { newLaunch, sendLaunch } from "../client/launchStep.ts";
 import { homeReadsLive, useHomeReadRetry, useHomeReadsLive } from "../client/network.ts";
 import { endVisit, placeIn, useNextVisit } from "../client/nextVisit.ts";
+import { useLong } from "../client/useLong.ts";
 import { href } from "../client/router.ts";
 import { useSitesWaiting } from "../client/siteWaiting.ts";
 import { useTalk } from "../client/talk.tsx";
@@ -55,12 +56,15 @@ export function NextStepPage() {
   const fresh = useHomeReadsLive();
   useHomeReadRetry(overHttp, useAskAgain());
   const live = !overHttp || (fresh && priority.state === "ready");
-  if (!priority.data?.next) {
+  const long = useLong(!live);
+  // A step is always shown with whose it is, so the projects are waited for too.
+  const opening = priority.state === "reading" || (!!priority.data?.next && portfolio.state === "reading");
+  if (!priority.data?.next || (!portfolio.data && portfolio.state === "reading")) {
     return (
-      <section className="zen next-step" aria-busy={priority.state === "reading"}>
+      <section className="zen next-step" aria-busy={opening}>
         <div className="panel zen-panel stack">
-          <h1 className="t-title zen-sentence">{priority.state === "reading" ? "One moment." : "Arcadia can't pick a next step right now."}</h1>
-          {priority.state !== "reading" && <a className="btn btn-large" href={href({ name: "board", step: null, home: "full" })}>See the whole list</a>}
+          <h1 className="t-title zen-sentence">{opening ? "One moment." : "Arcadia can't pick a next step right now."}</h1>
+          {!opening && <a className="btn btn-large" href={href({ name: "board", step: null, home: "full" })}>See the whole list</a>}
         </div>
       </section>
     );
@@ -68,7 +72,7 @@ export function NextStepPage() {
   const next = withoutCovered(priority.data.next, new Set(sites.flatMap(({ steps }) => steps)));
   return (
     <section className="zen next-step" aria-label="Your next step">
-      {!live && <p className="panel t-small" role="status">{priority.state === "error" ? PRIORITY_STALE : "Saved status. Refresh before acting on it."}</p>}
+      {(long || (!live && priority.state === "error")) && <p className="panel t-small" role="status">{priority.state === "error" ? PRIORITY_STALE : "Saved status. Refresh before acting on it."}</p>}
       <NextStepView next={next} projects={portfolio.data?.projects ?? []} board={board.data ?? null} live={live} requests={cards.data?.filter((card) => isAskCard(card) && needsYouNow(card))} />
     </section>
   );

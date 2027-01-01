@@ -17,8 +17,8 @@ export const TINT_ALPHA_MAX = 0.08;
 
 // The translucent surfaces brand colour sits on, from the base tokens: [hex, alpha] for panel and raised.
 const SURFACES: Record<"light" | "dark", [string, number][]> = {
-  light: [["#fbf9f6", 0.8], ["#fcfbf9", 0.94]],
-  dark: [["#1f1e27", 0.86], ["#282731", 0.92]]
+  light: [["#fbf9f6", 0.97], ["#fcfbf9", 0.97]],
+  dark: [["#1f1e27", 0.94], ["#282731", 0.96]]
 };
 const INK_DARK: RGB = hexToRgb("#1a0a04");
 const WHITE: RGB = [1, 1, 1];
@@ -149,7 +149,7 @@ export function brandStyle(brand: Brand | null): Record<string, string> | undefi
 
 /** Status hues (light scheme) the build warns about when an accent sits near one. */
 export const STATUS_HUES: Record<string, string> = {
-  done: "#1f9d5a",
+  done: "#1c9153",
   working: "#2f7fd8",
   attention: "#b5750a",
   blocked: "#7b4fd0",

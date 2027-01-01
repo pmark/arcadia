@@ -69,8 +69,8 @@ let root: Root | null = null;
 const text = () => document.querySelector("main")!.textContent ?? "";
 const button = (words: string) => [...document.querySelectorAll<HTMLButtonElement>("main button")].find((el) => el.textContent?.includes(words));
 const press = (words: string) => act(async () => { button(words)!.click(); await settle(); });
-/** One project's own block in the list. */
-const block = (name: string) => document.querySelector(`.world-block[aria-label="${name}"]`)!;
+/** One project's own row in the list, with all it opens to. */
+const block = (name: string) => [...document.querySelectorAll(".world-projects > li")].find((row) => row.querySelector(".t-heading")?.textContent === name)!;
 /** Opens the first request at one project. */
 const openIn = (name: string) => act(async () => { block(name).querySelector<HTMLButtonElement>(".world-requests .tap-row")!.click(); await settle(); });
 /** What stands over the scene, by its buttons. */
@@ -448,13 +448,23 @@ describe("the rover world", () => {
     expect([row.querySelectorAll("[data-done]").length, row.querySelectorAll(".world-bar-steps > *").length]).toEqual([done, total]);
   });
 
+  it("gives every project one row that says how much it wants, with its requests behind it", async () => {
+    await draw(sample([3, 6]));
+    const rows = [...document.querySelectorAll(".world-projects > li")];
+    expect(rows).toHaveLength(6);
+    expect(rows[0].querySelector("summary")!.textContent).toMatch(/(One thing|\d+ things) for you/);
+    expect(rows[0].querySelector("details")!.open).toBe(false);
+    expect(rows[0].querySelectorAll(".world-requests .tap-row").length).toBeGreaterThan(0);
+    for (const row of rows) expect(row.querySelector('a[href*="/p/"]')?.textContent).toMatch(/^Go to /);
+  });
+
   it("never shows releases that couldn't be read as none", async () => {
     const source = createFixtureSource({ latencyMs: 0 });
     const view = (await source.releases!());
     const missing = { ...view, weeks: view.weeks.map((week) => ({ ...week, count: 0, products: [] })), unread: [{ slug: "a", title: "A", channels: ["web"] }] };
     await draw({ ...source, releases: async () => missing });
     const panel = () => document.querySelector(".world")!.textContent;
-    expect(panel()).toContain("Some releases couldn't be read, so there may be more.");
+    expect(panel()).toContain("Some releases couldn't be read.");
     expect(panel()).not.toContain("reached customers this week");
     await away();
     await draw({ ...source, releases: async () => { throw new Error("down"); } });
@@ -800,6 +810,8 @@ describe("the rover world", () => {
     window.matchMedia = ((query: string) => ({ ...real(query), matches: query.includes("75rem"), addEventListener: () => {}, removeEventListener: () => {} }));
     try {
       await draw(source);
+      expect(document.querySelector(".world-table")).toBeNull();
+      await press("Show as a table");
       expect(document.querySelectorAll('.world-table th[scope="row"]')).toHaveLength(4);
       const { violations } = await axe.run(document.querySelector("main")!, { rules: { "color-contrast": { enabled: false }, region: { enabled: false } } });
       expect(violations.map(({ id, nodes }) => [id, nodes[0].html])).toEqual([]);

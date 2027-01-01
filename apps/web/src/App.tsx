@@ -16,6 +16,7 @@ import { CaptionDock, openDock, ReadAloudButton, VoiceButtons } from "./componen
 import { Remote } from "./views/Remote.tsx";
 import { Pair } from "./views/Pair.tsx";
 import { otherSide, pairDeviceId, rememberedPairs, sideOf, usePairs } from "./client/pairing.ts";
+import { useLong } from "./client/useLong.ts";
 import { Sky } from "./sky/Sky.tsx";
 import { Mark, ProjectIconProvider } from "./components/Mark.tsx";
 import { ArcadiaMark } from "./components/ArcadiaMark.tsx";
@@ -102,16 +103,16 @@ export function App({ labs = false }: { labs?: boolean }) {
   const focusKey = focus ? `${focus.since}:${focus.kind}:${focus.project}:${focus.id}` : "";
   const returnedAt = resumed?.focusKey === focusKey ? resumed.at : undefined;
   const goal = dailyGoal.data ?? null;
-  if (overHttp && offDuty.state === "reading" && !offDuty.data) return <main aria-busy="true">Checking off-duty time…</main>;
+  if (overHttp && offDuty.state === "reading" && !offDuty.data) return <Opening words="Checking off-duty time…" />;
   const openOffDuty = offDuty.state === "ready" && offDuty.data ? () => setClosing(true) : undefined;
   if (offDuty.data && (offDuty.data.period || closing)) return <OffDuty view={offDuty.data} close={() => setClosing(false)}
     onBackToWork={(at) => setResumed(focus && focus.since <= at ? { focusKey, at } : null)}
     stale={offDuty.state === "error"} passive={place.name === "display"} />;
-  if (overHttp && dailyGoal.state === "reading" && !goal) return <main aria-busy="true">Checking today's goal…</main>;
+  if (overHttp && dailyGoal.state === "reading" && !goal) return <Opening words="Checking today's goal…" />;
   if (ended?.recap && !focus) return <FocusReturn recap={ended.recap} since={ended.since} close={() => setEnded({ ...ended, recap: null })} />;
   if (goal?.state === "met" && "title" in goal && focus?.kind !== "creative") return <DailyGoalRest goal={goal} passive={place.name === "display"} onOffDuty={openOffDuty} />;
   // On a live reload the host may already be protecting a step on this device or another.
-  if (overHttp && sharedFocus.state === "reading" && !focus) return <main aria-busy="true">Checking protected focus…</main>;
+  if (overHttp && sharedFocus.state === "reading" && !focus) return <Opening words="Checking protected focus…" />;
   if (focus) {
     if (place.name === "display") return <PassiveFocus urgent={!!shared?.alert} stale={sharedFocus.state === "error"} />;
     return (
@@ -152,6 +153,17 @@ export function App({ labs = false }: { labs?: boolean }) {
         </SessionProvider>
       </AnnouncerProvider>
     </ProjectIcons>
+  );
+}
+
+/** The moment before the host says which screen this is: the sky, and what it waits for only if that takes long. */
+function Opening({ words }: { words: string }) {
+  const long = useLong(true);
+  return (
+    <>
+      <Sky />
+      <main className="opening" aria-busy="true">{long && <p className="panel reading" role="status">{words}</p>}</main>
+    </>
   );
 }
 

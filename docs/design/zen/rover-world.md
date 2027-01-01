@@ -81,7 +81,7 @@ it takes. So a rover that needs the operator says, after its request, what
 waits on it by name and its minutes: "“Run the release test” waits on it. It
 takes about 10 minutes." The question over the scene says it under its own
 line, the rover's report in the tour and a visit's stop say it after the
-request, and the list says it under each request (`whyOf` and `whyFor` in
+request, and the list says it under each request (`whyFor` in
 `views/world.ts`).
 
 - These are the facts Project, Focus and Zen read: the shared order's
@@ -415,11 +415,15 @@ place, and that choice is kept on the device; **Back to the rovers** goes back. 
   ([next-step](../next-step/README.md), "Where Operator opens"): pmark,
   2027-01-01, "We can do better. Where is the new stuff?"
 - It names every request at a project. The scene draws them as one.
-- A table from 1,200 pixels wide, with **Open it** and **Not now** on each
-  request. Narrower, a card for each project that needs the operator, under its
-  logo and name: two requests, then "3 more", each a row that opens it, where it
-  is answered or put off. **How it's going** holds the rest. Projects that need
-  nothing share one card for each group, a row each.
+- **Your projects** is one card with a row for each project, those that need the
+  operator first: its logo and name, one line (how many things are for the
+  operator, or what it is doing), and a thin bar for the steps of its goal. The
+  row opens to its requests, two and then "3 more", each a row that opens it,
+  where it is answered or put off; then the way into the project, and **How it's
+  going** with every other fact. Each request is said once: the titles wait
+  behind the row, because the next best step is already on top.
+- From 1,200 pixels wide, **Show as a table** in the last card sets the same
+  facts out as a table, with **Open it** and **Not now** on each request.
 - Nothing lies over it except what the operator just set going, or what went
   wrong with it. What merged meanwhile is a line in its last card, **Everything
   else**, with the counts, and **Back to the rovers**.

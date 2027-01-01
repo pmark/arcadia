@@ -4,7 +4,7 @@ html {
   scroll-padding-bottom: var(--corner-row);
 }
 /* While a question waits on the page (its choices, a fix-it, or an answer's Undo), the corner row is
-   reserved: a dock under the merge button and the companion, so no choice, explanation, evidence or
+   reserved: a strip of sky under the merge button and the companion, so no choice, explanation, evidence or
    Undo ever shows half under either. The page's own bottom padding already clears it at the end. */
 .shell:has(.main .options, .main .answer-soon, .main .fix-it) .corner::before {
   content: "";
@@ -13,10 +13,8 @@ html {
   inset-inline: 0;
   bottom: 0;
   height: var(--corner-row);
-  background: var(--color-surface-panel);
-  border-top: 1px solid var(--color-line-subtle);
-  backdrop-filter: blur(var(--blur-chrome));
-  -webkit-backdrop-filter: blur(var(--blur-chrome));
+  /* The sky itself closes over the page's end, rather than a bar across it. */
+  background: linear-gradient(to top, var(--sky-horizon) 60%, transparent);
 }
 /* On a phone, typing in the room's composer moves the corner's buttons aside (below), so their strip goes too. */
 @media (max-width: 700px) {

@@ -16,7 +16,7 @@ describe("the tour's reports", () => {
     const stops = tour(world(rover("a"), rover("b", { state: "broken", said: "It broke down." }), rover("c", { state: "crevasse", you: true, front: "card:1", said: "Which photo?" })));
     expect(stops.map(({ look }) => look)).toEqual([null, "a", "a", "b", "b", "c", "c"]);
     expect(stops.slice(1, 3).map(({ part }) => part)).toEqual(["base", "rover"]);
-    expect(stops[0]).toMatchObject({ title: "Project c needs you.", said: "", note: "Project b broke down or is stuck. Arcadia has it in hand." });
+    expect(stops[0]).toMatchObject({ title: "Project c needs you.", said: "", note: "Work stopped at Project b. Arcadia has it in hand." });
     expect(stops[6]).toMatchObject({ title: "Project c", said: "Which photo?" });
   });
 
