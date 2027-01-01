@@ -72,9 +72,13 @@ it("offers Start only on the saved idea, keeps pictures and words, and shares th
     expect(api.getProject(slug)).toMatchObject({ plans: [], tasks: [] });
     expect(launches).toHaveLength(0);
     expect((await press(offer.messageId, "shop")).status).toBe(404);
+    const malformed = await fetch(`${base}/projects/${slug}/conversation/ideas/%ZZ/start`, { method: "POST", headers: { "content-type": "application/json" } });
+    expect(malformed.status).toBe(400);
     const crossOrigin = await fetch(`${base}${startIdeaPath(slug, offer.messageId)}`, { method: "POST", headers: { "content-type": "application/json", origin: "https://other.test" } });
     expect(crossOrigin.status).toBe(403);
     expect((await press(question.id)).status).toBe(404);
+    await say("yes", { about: idea.about });
+    expect(launches).toHaveLength(0);
     api.turnOff("test rail");
     expect((await press(offer.messageId)).status).toBe(409);
     expect(api.getProject(slug)).toMatchObject({ plans: [], tasks: [] });

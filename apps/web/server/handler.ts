@@ -279,7 +279,14 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
       const idea = req.method === "POST" ? START_IDEA_PATH.exec(path) : null;
       if (idea) {
         if (!opts.coordinator?.startIdea) throw new OperatorError("unavailable", "Starting work is off on this host.");
-        return send(res, 200, await opts.coordinator.startIdea(decodeURIComponent(idea[1]), decodeURIComponent(idea[2])));
+        let slug: string, messageId: string;
+        try {
+          slug = decodeURIComponent(idea[1]);
+          messageId = decodeURIComponent(idea[2]);
+        } catch {
+          throw new OperatorError("invalid", "This Start link is invalid.");
+        }
+        return send(res, 200, await opts.coordinator.startIdea(slug, messageId));
       }
       const streamed = req.method === "POST" ? COORDINATOR_STREAM_PATH.exec(path) : null;
       if (streamed) {

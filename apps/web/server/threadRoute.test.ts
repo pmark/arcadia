@@ -372,7 +372,7 @@ describe("8. follow-ups use the latest exchange", () => {
     expect(all.at(-1)).toMatchObject({ from: { kind: "persona" }, about: { kind: "task", id: started.id } });
   });
 
-  it("a follow-up with no running worker ('yes, do that' to Rowan's question) keeps every verb, so Rowan can really start the work", async () => {
+  it.each(["yes, do that", "yes", "yep", "sure"])("starts work after the operator answers %s to an explicit offer", async (answer) => {
     const pulls: PullRequests = { read: async () => ({ state: "open", merged: false, draft: false, mergeableState: "clean", headSha: "a", title: "x" }), markReady: async () => {}, merge: async () => {} };
     const reviews: ReviewGate = { status: () => ({ state: "none" }) as never, start: () => ({ state: "running", startedAt: "t0" }), republish: async () => true };
     let append: (m: ConversationMessage) => void = () => {};
@@ -387,17 +387,17 @@ describe("8. follow-ups use the latest exchange", () => {
         yield { kind: "session", id: "s1" };
         const start = input.actions?.find((a) => a.name === "start_task");
         expect(start).toBeDefined();
-        await start!.run({ title: BACK_TITLE, acceptance: "A Back button on every view", persona: "ellis", quote: "yes, do that" });
+        await start!.run({ title: BACK_TITLE, acceptance: "A Back button on every view", persona: "ellis", quote: answer });
         yield { kind: "done", text: "I started Ellis on a Back button." };
       }
     };
     const coordinator = createCoordinatorChat({ source, log, runtime: rowan, actions, router: createThreadRouter({ source }) });
-    await stream(coordinator, { text: "yes, do that" });
+    await stream(coordinator, { text: answer });
     expect(inputs).toHaveLength(1);
     const names = inputs[0].actions!.map((a) => a.name);
-    expect(names).toEqual(expect.arrayContaining(["start_task", "stop_task", "raise_card", "tell_worker"]));
+    expect(names).toEqual(answer === "yes, do that" ? expect.arrayContaining(["start_task", "stop_task", "raise_card", "tell_worker"]) : ["start_task"]);
     const all = await source.conversation(SLUG);
-    expect(all.filter((m) => m.from.kind === "operator").at(-1)!.route).toMatchObject({ by: "follow-up" });
+    expect(all.filter((m) => m.from.kind === "operator").at(-1)!.route).toMatchObject({ by: answer === "yes, do that" ? "follow-up" : "reply" });
     expect((await source.project(SLUG)).tasks.some((t) => t.title === BACK_TITLE)).toBe(true);
   });
 });

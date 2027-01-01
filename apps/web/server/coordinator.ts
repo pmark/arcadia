@@ -29,7 +29,7 @@ import { mdLink, nameIds, readNames, threadHref } from "../src/contract/names.ts
 import { recordedAssignment } from "../src/design/replyAssignments.ts";
 import { readSchedule, scheduleAsks, scheduleFollowUp, SCHEDULE_QUESTIONS } from "../../../src/loop/recurringTime.ts";
 import type { RoutedMessage, ThreadRouter } from "./threadRoute.ts";
-import { confirmsIdea, conversationIntent, ideaTitle } from "./conversationIntent.ts";
+import { acceptedWorkOffer, confirmsIdea, conversationIntent, ideaTitle } from "./conversationIntent.ts";
 import type { OutputLedger } from "./library.ts";
 import { approvalLines, type ApprovalsRead } from "./approvalLines.ts";
 import { assetRefsIn, outputsFromLinks, outputsPart, type Output } from "../src/contract/outputs.ts";
@@ -570,7 +570,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
     const followUps = inThread.slice(inThread.indexOf(original) + 1).filter((message) => message.from.kind === "operator");
     // Keep the original and the recent refinements within a bounded worker brief.
     const context = [original, ...followUps.slice(-4)].flatMap((message) => message.parts.flatMap((part) => {
-      if (part.kind === "text" && !confirmsIdea(part.text)) return [part.text];
+      if (part.kind === "text" && !confirmsIdea(part.text)) return [part.text.slice(0, 4000)];
       return part.kind === "picture" ? [`asset:${part.project}/${part.key}`] : [];
     })).join("\n\n");
     const task = await opts.source.startTask(slug, {
@@ -751,7 +751,12 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           emit(res, { kind: "delta", text: `${savedInside.join("\n")}\n\n` });
         }
         if (keepIdea) extras.push("This turn is a saved idea. Reply briefly to the idea. Arcadia will offer Start, so don't promise work or mention a task as started.");
-        const actions = skin || intent !== "request" ? undefined : opts.actions?.({ slug, operatorWords: text, messageId: said.id, stepCode: aboutRead?.stepCode, about: turnThread, scheduled: savedInside, onLearned: (mark) => void marks.push(mark), onStarted: (taskId) => void (began.includes(taskId) || began.push(taskId)), followUpTaskId: routed?.relay?.taskId });
+        const latest = thread.findLast((message) => message.from.kind !== "system" && (message.thread?.key ?? threadKey(message.about ?? { kind: "topic", id: GENERAL_TOPIC })) === threadKey(turnThread));
+        const accepted = !previousOffer && latest?.from.kind === "persona" && latest.from.persona === persona
+          ? acceptedWorkOffer(text, latest.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n")) : null;
+        if (accepted) extras.push(`The operator accepted your latest offer in this thread: “${accepted}”. Use their answer as the quote when starting this work.`);
+        const verbs = !skin && (intent === "request" || accepted) ? opts.actions?.({ slug, operatorWords: text, messageId: said.id, stepCode: aboutRead?.stepCode, about: turnThread, scheduled: savedInside, onLearned: (mark) => void marks.push(mark), onStarted: (taskId) => void (began.includes(taskId) || began.push(taskId)), followUpTaskId: routed?.relay?.taskId }) : undefined;
+        const actions = accepted ? verbs?.filter((verb) => verb.name === "start_task") : verbs;
         const contextual = routed?.route.by === "follow-up";
         const turn: CoordinatorTurnInput = {
           slug,

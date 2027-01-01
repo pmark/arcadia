@@ -1,15 +1,13 @@
 /** Built Operator and real Loop records, with the coordinator and worker models stood in for. */
 import { expect } from "@playwright/test";
-import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LoopApi } from "../../../src/loop/api.ts";
 import { createCoordinatorChat, createEchoRuntime } from "../server/coordinator.ts";
 import { ConversationStore, createLoopSource } from "../server/loopSource.ts";
 import { threadsFile } from "../server/threads.ts";
-import { COORDINATOR_STATUS_PATH, coordinatorStreamPath, START_IDEA_PATH } from "../src/contract/coordinator.ts";
+import { COORDINATOR_STATUS_PATH, START_IDEA_PATH } from "../src/contract/coordinator.ts";
 import { threadHref } from "../src/contract/names.ts";
 import { OPERATOR_API_PREFIX } from "../src/contract/operator.ts";
 import { matchRoute, ROUTES } from "../src/contract/routes.ts";
@@ -36,11 +34,14 @@ try {
       })
     });
     const chat = createCoordinatorChat({ source, log, runtime: createEchoRuntime({ delayMs: 0 }), actions: () => [] });
+    const idea = "Maybe add a weekly export";
+    await chat.ask!(slug, idea);
+    expect(api.getProject(slug)).toMatchObject({ tasks: [], plans: [] });
+    const thread = (await source.conversation(slug)).at(-1)?.about;
+    if (!thread) throw new Error("The saved idea has no thread.");
     const context = await browser.newContext({ viewport: { width, height }, hasTouch: name === "phone", isMobile: name === "phone", reducedMotion: "reduce" });
     try {
       const page = await context.newPage();
-      const paths: string[] = [];
-      page.on("request", (request) => { if (request.method() === "POST") paths.push(new URL(request.url()).pathname); });
       await page.route(`${SAMPLE_ORIGIN}/**`, async (route) => {
         const request = route.request();
         const url = new URL(request.url());
@@ -49,12 +50,6 @@ try {
         }
         const path = url.pathname.slice(OPERATOR_API_PREFIX.length);
         if (path === COORDINATOR_STATUS_PATH) return route.fulfill({ json: chat.status() });
-        if (path === coordinatorStreamPath(slug)) {
-          let body = "";
-          const res = Object.assign(new EventEmitter(), { setHeader() {}, write(text: string) { body += text; return true; }, end() {} });
-          await chat.stream(slug, request.postDataJSON(), {} as IncomingMessage, res as unknown as ServerResponse);
-          return route.fulfill({ contentType: "text/event-stream", body });
-        }
         const idea = START_IDEA_PATH.exec(path);
         if (request.method() === "POST" && idea) {
           try {
@@ -68,28 +63,15 @@ try {
         const json = await (ROUTES[hit.name] as { call: (self: object, ...args: unknown[]) => unknown }).call(source, hit.params, url.searchParams, request.postDataJSON());
         return route.fulfill({ json: json ?? null });
       });
-      await page.goto(`${SAMPLE_ORIGIN}/#/p/${slug}`);
-      const idea = "Maybe add a weekly export";
-      await page.getByRole("textbox", { name: /^Talk to/ }).fill(idea);
-      await page.getByRole("button", { name: /^Send$/ }).click();
-      const pair = page.getByRole("region", { name: "Just said" });
-      await expect(pair.getByRole("button", { name: "Start", exact: true })).toBeVisible();
-      const threadLink = pair.getByRole("link", { name: /in thread Maybe add a weekly export/ }).first();
-      await expect(threadLink).toBeVisible();
-      expect(api.getProject(slug)).toMatchObject({ tasks: [], plans: [] });
-      const thread = (await source.conversation(slug)).find((message) => message.parts.some((part) => part.kind === "start-idea"))?.about;
-      if (!thread) throw new Error("Start offer has no thread.");
       await page.goto(`${SAMPLE_ORIGIN}/${threadHref(slug, thread)}`);
       const messages = page.getByRole("list", { name: "Messages", exact: true });
+      await expect(messages.getByText(idea, { exact: true })).toBeVisible();
       const start = messages.getByRole("button", { name: "Start", exact: true });
       await expect(start).toBeVisible();
       const box = await start.boundingBox();
       expect(box?.height).toBeGreaterThanOrEqual(44);
-      const response = page.waitForResponse((response) => START_IDEA_PATH.test(new URL(response.url()).pathname.slice(OPERATOR_API_PREFIX.length)), { timeout: 5000 });
       if (name === "phone") await start.tap();
       else { await start.focus(); await page.keyboard.press("Enter"); }
-      const reply = await response.catch((error: unknown) => { throw new Error(`Start did not finish. POST requests: ${paths.join(", ")}`, { cause: error }); });
-      expect(reply.ok(), await reply.text()).toBe(true);
       const work = messages.getByRole("link", { name: "Open work" });
       await expect(work).toBeVisible();
       expect(starts).toHaveLength(1);

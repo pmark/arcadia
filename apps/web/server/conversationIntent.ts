@@ -14,4 +14,10 @@ export function conversationIntent(text: string): "request" | "question" | "idea
 
 export const confirmsIdea = (text: string): boolean => /^(?:yes[,. ]+)?(?:(?:please|can you|could you|would you)\s+)?(?:go ahead(?: and (?:start|do|build) (?:it|that|this))?|(?:start|do|build) (?:it|that|this)(?: idea)?)(?:\s+please)?[.!?]?$/i.test(text.trim());
 
+export function acceptedWorkOffer(answer: string, reply: string): string | null {
+  if (!/^(?:yes|yeah|yep|sure|okay|ok|go ahead)[.!]?$/i.test(answer.trim())) return null;
+  const offer = /(?:^|[.!]\s+)(?:want me to|should i|shall i|would you like me to)\s+((?:start|fix|build|add|change|design|find|implement|investigate|review|test|update|write)\b[^?]+)\?\s*$/i.exec(reply.trim());
+  return offer && conversationIntent(offer[1]) === "request" ? offer[1] : null;
+}
+
 export const ideaTitle = (text: string): string => text.trim().replace(/\s+/g, " ").slice(0, 80) || "Saved idea";
