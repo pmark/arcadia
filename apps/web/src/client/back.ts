@@ -77,6 +77,8 @@ export function placeName(place: Place, titleOf: (slug: string) => string | unde
       return place.project ? `${titleOf(place.project) ?? place.project} Vision` : "Portfolio Vision";
     case "zen-talk":
       return "Talk with Arcadia";
+    case "next":
+      return "Next step";
     case "diary":
       return "Operator diary";
     case "brief":
@@ -167,4 +169,10 @@ export function goBack(target: Place, root: ParentNode | null = typeof document 
   if (unsavedText(root) && !window.confirm("Leave this view? The text you typed here will be lost.")) return false;
   window.location.hash = href(target).slice(1);
   return true;
+}
+
+/** Off a step that was just finished or put off: back to the next step screen when it was opened from there, so a sitting goes on; home otherwise. */
+export function leaveStep(): void {
+  const from = backTarget(trail);
+  window.location.hash = href(from.name === "next" ? from : { name: "board", step: null }).slice(1);
 }

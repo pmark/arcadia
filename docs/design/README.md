@@ -52,3 +52,4 @@ The companion [article](../articles/2026-10-14-arcadia-spatial-background.md) ex
 
 - [Implemented shell](conversational-ui-shell.md) — merged routes, React sky, captures and proof limits.
 - [Next Ask integration handoff](../reports/handoffs/20261015T0621Z-01a13dbc-5c50-7ef1-b48b-a9678ff4fb9b.md) — the next bounded implementation task and current coordination hold.
+- [The next best step](next-step/README.md) — Zen's button to one next step: what can leave the list first, the order and its reasons, and steps batched into the time there is.

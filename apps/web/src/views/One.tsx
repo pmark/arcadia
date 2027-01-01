@@ -790,6 +790,7 @@ function Dock({
       )}
       <div className="one-box">
         {recap}
+        <a className="btn btn-quiet" href={href({ name: "next" })}>My next best step</a>
         <a className="btn btn-quiet" href={href({ name: "zen-talk" })}>Talk with Arcadia</a>
         <AskBox
           slug={slug}

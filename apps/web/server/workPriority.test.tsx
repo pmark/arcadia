@@ -88,7 +88,7 @@ it("applies the same host revision in Zen, Focus and Project, while holding an o
   const zen = await client(host, <Zen />);
   const focus = await client(host, <Focus step={null} />);
   const project = await client(host, <Project slug="a" tab="map" sheet={null} />);
-  await zen.click("Show me");
+  await zen.click("Show me what's asked");
   expect(zen.el.textContent).toContain("Review Alpha");
   const plan = host.api.addPlan("b", { title: "Release", outcome: "Release ships" });
   const blocker = host.api.addTask("b", { planId: plan.id, title: "Confirm the build", acceptance: ["Build chosen"] });
@@ -164,7 +164,7 @@ it("keeps informational notices passive, including when a selected Zen request b
   const request = host.question("a", "Review the change");
   await zen.refresh();
   expect((await ROUTES.workPriority.call(zen.source))?.ranked.map(({ target }) => target)).toEqual([{ kind: "card", id: request.id }]);
-  await zen.click("Show me");
+  await zen.click("Show me what's asked");
   expect(sessionStorage.getItem("arcadia.zen.selected-request")).toContain(request.id);
   host.api.store.updateCards((file) => {
     const stored = file.cards.find(({ id }) => id === request.id)!;
@@ -248,7 +248,7 @@ it("shows a blocked open request without recommending or offering its answer, th
   await focus.refresh();
   expect(zen.el.querySelector("h1")?.textContent).toContain("One thing needs you.");
   expect(focus.el.querySelector("[data-work-revision]")?.textContent).toContain(card.title);
-  await zen.click("Show me");
+  await zen.click("Show me what's asked");
   expect(zen.el.textContent).toContain("Keep it");
 });
 
@@ -392,7 +392,7 @@ it("rotates two restarted clients once per confirmed completion through duplicat
   expect(await topCard()).toBe("Review Alpha");
   expect((await priority())?.rotationAvailable).toBe(false);
   expect(zen.el.textContent).toContain("Project rotation is unavailable");
-  await zen.click("Show me");
+  await zen.click("Show me what's asked");
   host.advance();
   api.markBoardStep(operatorStepCode(a.id), { done: true });
   const first = turns();
@@ -435,7 +435,7 @@ it("rotates two restarted clients once per confirmed completion through duplicat
   await expect(api.launchBoardStep("START", { launcher: { launch } as never, provider: "fixture" })).rejects.toThrow(/pause|off/i);
   await zen.refresh();
   await focus.refresh();
-  await zen.click("Show me");
+  await zen.click("Show me what's asked");
   expect(launch).not.toHaveBeenCalled();
   expect(state()).toEqual(before);
 });

@@ -95,6 +95,57 @@
   resize: vertical;
 }
 
+/* The next step screen (views/NextStep.tsx): the same calm column, with short lists inside its panels. */
+.next-step p {
+  margin: 0;
+}
+.next-lead,
+.next-where {
+  color: var(--color-ink-secondary);
+}
+.next-where {
+  display: block;
+}
+.next-list {
+  display: grid;
+  gap: var(--space-gap-related);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.next-list .row,
+.next-run {
+  flex-wrap: nowrap;
+}
+.next-list .grow,
+.next-shorter .grow {
+  min-width: 0;
+}
+.next-pick {
+  min-height: var(--size-target-min);
+  cursor: pointer;
+}
+.next-part {
+  padding-top: var(--space-gap-group);
+  border-top: 1px solid var(--color-line-subtle);
+}
+.next-boxes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.next-boxes [aria-pressed="true"] {
+  border-color: var(--color-ink-primary);
+  font-weight: var(--type-heading-weight);
+}
+.next-open {
+  align-self: flex-start;
+}
+.next-ways {
+  align-items: flex-start;
+  padding: var(--space-gap-related) 0;
+}
+
 /* The plan queue: up and down on Up next's rows (Reorder) and on the plan sheet, each a full target. */
 .plan-moves {
   flex: none;

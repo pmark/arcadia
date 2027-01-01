@@ -14,5 +14,16 @@ export function calculatePriority(api: LoopApiLike, launch: boolean): HostWorkPr
   const items = projects.flatMap((project) => project.items).filter((item) => launch || item.move !== "check-launch");
   const sorted = api.triagePass?.(snapshot, launch) ?? null;
   const priority = rankReadyWork(items, projects.flatMap((project) => project.served), historyReadable, sorted ? triageLevels(sorted) : undefined);
-  return { ...withWorkStatus(priority, snapshot), ...(api.focusChoice && api.setFocusChoice ? { focusChoice: api.focusChoice() } : {}) };
+  const shared = withWorkStatus(priority, snapshot);
+  return { ...shared, ...nextOf(api, shared.ranked), ...(api.focusChoice && api.setFocusChoice ? { focusChoice: api.focusChoice() } : {}) };
+}
+
+/** The next step screen's sorting of the same order. It is extra: when it can't be read, the order still goes out without it. */
+function nextOf(api: LoopApiLike, ranked: HostWorkPriority["ranked"]): Pick<HostWorkPriority, "next"> {
+  try {
+    return api.nextSteps ? { next: api.nextSteps(ranked) } : {};
+  } catch (error) {
+    console.error("The next step couldn't be worked out.", error);
+    return {};
+  }
 }

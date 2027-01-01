@@ -1,0 +1,36 @@
+/**
+ * Where the operator is on the next step screen: what they passed over, and
+ * the time box they are in. Only for this tab: passing a step over changes
+ * nothing about it, and a closed tab starts from the best step again.
+ */
+import { useState } from "react";
+
+export interface Run { ids: string[]; minutes: number }
+export interface Visit { skipped: string[]; run: Run | null }
+
+const KEY = "arcadia.next-step";
+const NONE: Visit = { skipped: [], run: null };
+const words = (value: unknown): value is string[] => Array.isArray(value) && value.every((entry) => typeof entry === "string");
+
+function saved(): Visit {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(KEY) ?? "null") as Partial<Visit> | null;
+    const run = value?.run;
+    return { skipped: words(value?.skipped) ? value.skipped : [], run: run && words(run.ids) && typeof run.minutes === "number" ? { ids: run.ids, minutes: run.minutes } : null };
+  } catch {
+    return NONE;
+  }
+}
+
+export function useNextVisit(): [Visit, (change: Partial<Visit>) => void] {
+  const [visit, setVisit] = useState(saved);
+  return [visit, (change) => {
+    const next = { ...visit, ...change };
+    setVisit(next);
+    try {
+      sessionStorage.setItem(KEY, JSON.stringify(next));
+    } catch {
+      // It still lasts while the screen is open.
+    }
+  }];
+}

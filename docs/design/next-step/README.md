@@ -1,0 +1,51 @@
+# The next best step
+
+pmark, 2026-12-31: on the Zen screen, "a button that shows me the next best step I can take for maximum effect or highest impact or just something that has waited too long". What piles up should first be "pruned or delegated", then "batched into time-boxed chunks and/or by urgency".
+
+Operator's job here is to keep the list small and honest, then make starting easy. It never says there is one right move: one step is offered, and another is always one tap away.
+
+## On Zen
+
+**My next best step** leads Zen's home. It opens `#/zen/next`. The home names the same step the screen opens on. With nothing of the operator's own ready, it reads **Shorten my list**. From the rovers it is under **Something else**, and the one calm screen has the same link.
+
+## The screen, top to bottom
+
+1. **What can leave the list first.** One line says what it is, and nothing changes until it is opened and pressed:
+   - agents' work that only waits for a press, started together. A deploy still asks for Allow on its exact command;
+   - steps that arrived with no time, recommendation, link or message and aren't written out in parts, which the project's coordinator is asked to prepare;
+   - steps whose every part is ticked, which only lack "done";
+   - old groups nobody has touched: "still yours to do?", with **Keep** beside **Set aside**.
+2. **One step**, with why now, how long it takes, and whether it needs the Mac. **Show me another** passes it over for this visit only. **Not now, or not me** asks Arcadia to do it, brings it back Monday, or drops it; the last two have Undo.
+3. **How long do you have?** 5, 15, 30 or 60 minutes lists what fits, best first. Starting goes through those steps one at a time and ends with "That's your 15 minutes", not with the rest of the list.
+4. **What waits its turn**, as a count, and a link to the whole list.
+
+## The order
+
+`src/loop/nextStep.ts` sorts the shared order (`GET /work-priority`, which carries the result as `next`). It is pure and is worked out on every read.
+
+| First | Because |
+| --- | --- |
+| The operator's own first choice | They said so on Focus |
+| Harm to customers or money | It costs now |
+| A time within 12 hours | It is lost otherwise |
+| Work that waits for it, most first | It frees agents |
+| Waited 5 days or more | It should not be put off again |
+| Opens later steps of its group, most first | It moves a launch along |
+| Everything else | Oldest, then shortest |
+
+Groups written by hand are lists in order, so a later step waits for the first open one. Deploys and plan steps only share a heading and never hold each other back.
+
+## Rules
+
+- **Age asks, it never decides.** An old group gets a question with no recommendation, once for the same steps (`setAside.ts` keeps the answer). It needs a record of when each step was first seen; without one nothing is called old.
+- **Nothing starts, leaves or is sent without a press.**
+- **An untimed step is never said to fit**, and on a phone neither is one that needs the Mac.
+- **Plans and ideas sent by agents are counted, not ranked.** They can wait for a quiet moment.
+- No score, streak or countdown.
+- When the sorting can't be worked out, the host leaves `next` out and Zen works as it did before.
+
+## Not built yet
+
+- Starting agents' work that isn't a deploy without a press. That is the operator's decision to make.
+- The rover scene still picks its own order from the shared list.
+- Answering several steps that are one decision in one go.

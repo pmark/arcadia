@@ -158,6 +158,8 @@ export interface LoopApiLike {
   /** The triage pass (LoopApi.triage); null while its switch is off. Optional, so an older loop still serves the rest. */
   triage?(snapshot?: ReturnType<typeof import("../../../src/loop/workSnapshot.ts").readWorkSnapshot>, launch?: boolean, since?: string | null): import("../../../src/loop/triage.ts").TriageView | null;
   triagePass?(snapshot?: ReturnType<typeof import("../../../src/loop/workSnapshot.ts").readWorkSnapshot>, launch?: boolean): import("../../../src/loop/triage.ts").Triage | null;
+  /** The next best step and what can leave the list first (LoopApi.nextSteps). Optional, so an older loop still serves the rest. */
+  nextSteps?(ranked: readonly import("../../../src/loop/workPriority.ts").RankedWork[]): import("../../../src/loop/nextStep.ts").NextSteps;
   /** The host's setup checks, run now (LoopApi.recheckSetup). Optional, so an older loop still serves the rest. */
   recheckSetup?(): Promise<unknown>;
   /** The coordinator's own question (LoopApi.raiseCoordinatorCard). Optional, so an older loop still serves the rest. */

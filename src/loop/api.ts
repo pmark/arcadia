@@ -134,6 +134,8 @@ import { agentSettingsView, checkAgentSettings } from "./agents.js";
 import { choiceWords } from "./harness/models.js";
 import { endHold, holdChoice } from "./hold.js";
 import { recoveryFor, recoveryOn } from "./recovery.js";
+import { nextSteps, stillYours, type NextSteps } from "./nextStep.js";
+import type { RankedWork } from "./workPriority.js";
 import { HANDLED_SHOWN, handledSince, readTriageRecord, triage, triageFacts, triageOn, type Triage, type TriageView } from "./triage.js";
 import { troublesOf } from "./trouble.js";
 import { changeTaskNote, LaunchClaimedError, type CommitHold, launchRefusal, launchTask, launchTaskLocked, pollWorkers, resumeRefusal, resumeTask, runTick, taskNotes, withLaunchLock, type LaunchResult, type ProjectTickReport, type TickDeps, type TickReport } from "./tick.js";
@@ -833,6 +835,23 @@ export class LoopApi {
     if (!triageOn(this.store)) return null;
     const work = snapshot ?? this.workSnapshot();
     return triage(work, { ...triageFacts(work), launch });
+  }
+
+  /** When each open item was first seen waiting, by its id, from the triage record. Empty when it can't be read: then no age is claimed. */
+  private firstSeen(): Map<string, string> {
+    try {
+      return new Map(readTriageRecord(this.store.stateDir).entries.filter((entry) => !entry.endedAt).map((entry) => [entry.key, entry.firstSeenAt]));
+    } catch {
+      return new Map();
+    }
+  }
+
+  /** The next best step, and what can leave the list before it (nextStep.ts), from the shared order already read. Reads only. */
+  nextSteps(ranked: readonly RankedWork[]): NextSteps {
+    const { projects, damaged } = this.focusProjects();
+    const answers = readWorkBoard(this.store.stateDir).board?.asideAnswers ?? [];
+    const steps = this.boardOf(projects, damaged, false).steps.filter((step) => !damaged.has(step.project));
+    return nextSteps({ ranked, steps, projects: [...projects.values()], since: this.firstSeen(), answers, choice: this.focusChoice()?.id, now: this.clock() });
   }
 
   observeRequestWaits(): void {
@@ -2576,7 +2595,11 @@ export class LoopApi {
     const { projects, damaged } = this.focusProjects();
     const now = this.clock();
     return updateWorkBoard(this.store.stateDir, now, () => damaged, (board) => {
-      const ask = asideAsks(board.steps, [...projects.values()], board.asideAnswers ?? []).find((entry) => entry.key === key);
+      const known = [...projects.values()];
+      const answers = board.asideAnswers ?? [];
+      // Arcadia's own suspicion, or the "Still yours?" question on the next step screen (nextStep.ts): one answer each.
+      const ask = asideAsks(board.steps, known, answers).find((entry) => entry.key === key) ??
+        stillYours(board.steps, known, this.firstSeen(), answers, now).find((entry) => entry.key === key);
       if (!ask) throw new Error("That question is already answered, or no longer applies.");
       const at = now.toISOString();
       board.asideAnswers = [...(board.asideAnswers ?? []).filter((entry) => entry.key !== key), { key, codes: ask.codes, answer, at }].slice(-200);

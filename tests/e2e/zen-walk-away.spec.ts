@@ -119,7 +119,8 @@ test("REQ-14 MIDI Opener walk-away journey", async ({ browser }, testInfo) => {
       .toBe("4d546864000000060000000100604d54726b0000000c00903c4060803c0000ff2f00");
 
     const setupStart = performance.now();
-    await phone.getByRole("link", { name: "Show me", exact: true }).click();
+    await phone.getByRole("link", { name: "My next best step", exact: true }).click();
+    await phone.getByRole("link", { name: "Do this now", exact: true }).click();
     const firstSetup = await checklist(phone, SETUP.prepared.slice(0, 1));
     await expect(part(phone, SETUP.prepared[1])).toBeVisible();
     await expect.poll(() => host.api.resumeStep()).toEqual({ code: host.step.code, title: LISTEN });
@@ -150,10 +151,12 @@ test("REQ-14 MIDI Opener walk-away journey", async ({ browser }, testInfo) => {
     await deskContext.setOffline(false);
     await expect(readout(desk).getByText(`Recommended: ${NEXT}`, { exact: true })).toBeVisible();
     await expect(desk.getByText(/No connection to Arcadia/)).toHaveCount(0);
-    await expect(phone.getByRole("link", { name: "Show me", exact: true })).toHaveAttribute("href", "#/board/NOTES");
+    // What is left is agents' work: the next step screen offers to start it instead of handing it to the operator.
+    await expect(phone.getByRole("heading", { name: "One thing can leave your list first" })).toBeVisible();
+    await expect(phone.getByRole("link", { name: "Do this now", exact: true })).toHaveCount(0);
     for (const page of [phone, desk]) {
       await expect(readout(page).getByText(LISTEN, { exact: false })).toHaveCount(0);
-      await expect(page.locator(`a[href="#/board/${host.step.code}"]`).filter({ hasText: "Show me" })).toHaveCount(0);
+      await expect(page.locator(`a[href="#/board/${host.step.code}"]`).filter({ hasText: "Do this now" })).toHaveCount(0);
     }
     await expect(desk.getByRole("region", { name: "Do this next" }).getByRole("link", { name: NEXT })).toBeVisible();
     await expect(projectNext.getByRole("link", { name: LISTEN })).toHaveCount(0);

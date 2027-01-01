@@ -54,6 +54,7 @@ import { OfflineBar } from "./components/OfflineBar.tsx";
 import { isZenHome, useSavedHome } from "./client/zen.ts";
 import { Ambient } from "./views/Ambient.tsx";
 import { Zen } from "./views/Zen.tsx";
+import { NextStepPage } from "./views/NextStep.tsx";
 import { ZenTalk } from "./views/ZenTalk.tsx";
 import { One } from "./views/One.tsx";
 import { World } from "./views/World.tsx";
@@ -214,6 +215,8 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
               <UseDiary />
             ) : holding ? (
               <Held label={holding.label} />
+            ) : place.name === "next" ? (
+              <NextStepPage />
             ) : one ? (
               world ? <World recap={<CatchUpFab recap={recap} />} recapOn={recapActive} /> : <One recap={<CatchUpFab recap={recap} />} />
             ) : calm ? (
@@ -263,7 +266,7 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
             )}
           </main>
         </Scope>
-        {place.name !== "remote" && !calm && !diary && !zenTalk && (
+        {place.name !== "remote" && !calm && !diary && !zenTalk && place.name !== "next" && (
           // The bottom-right corner: the merge button beside the folded companion, neither over the other.
           // One landmark, so VoiceOver's rotor reaches both from anywhere.
           // While a question waits on the page, app.css reserves this corner row (.corner::before).
@@ -273,7 +276,7 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
           </aside>
         )}
         {/* "Catch me up" on every place, Zen's calm home too: the recap, read aloud where the operator is. */}
-        {place.name !== "remote" && !one && !zenTalk && (!diary || recapActive) && <CatchUpFab recap={recap} />}
+        {place.name !== "remote" && !one && !zenTalk && ((!diary && place.name !== "next") || recapActive) && <CatchUpFab recap={recap} />}
         {(labs || paired) && <CaptionDock />}
         {(labs || paired) && !asRemote && <StageSync portfolio={portfolio.data ?? null} />}
         {asRemote && !diary && <FollowStage />}
