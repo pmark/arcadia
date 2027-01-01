@@ -246,15 +246,17 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
 
   // Each finished change is its own OK to give; everything else is one request.
   const asked = fronts.filter(({ key }) => !later.has(key)).reduce((n, item) => n + (item.kind === "merge" ? item.count : 1), 0);
-  // The tour waits while something is asked, while the operator turns the view, and while nothing current can be shown.
-  const busy = !!lost || sheet || elsewhere || saying || roster || refused !== null;
+  // The tour waits while something is asked, while the operator turns the view or is at the message box, and while nothing current can be shown.
+  const busy = !!lost || sheet || elsewhere || roster || refused !== null;
+  // A launch they pressed still reports while they write; only what comes by itself waits for that.
+  const unhurried = !busy && !saying;
   // A launch waits while an answer can still be undone, so its Undo stays in reach.
   const undoing = usePendingAnswer(id ?? "")?.kind === "waiting";
   const { act } = facts;
   const bump = useBump();
   // After "Not now", or from above, the first report doesn't ask again: it names what is there when they're ready.
   const stops = world ? tourOf({ world, projects, drawn, handled, releases, now: new Date(), waiting: rest || above }) : [];
-  const touring = !busy && !launches.length && !flat && !decision && visiting === null && !!world?.rovers.length;
+  const touring = unhurried && !launches.length && !flat && !decision && visiting === null && !!world?.rovers.length;
   const tour = useTour(stops, !quiet && touring && !held && !cheer.length && more === null);
   // What merges while the operator is here is seen first: each project's own launch, then on as before.
   const launched = !busy && !undoing && cheer.length ? cheer[0] : null;
@@ -300,7 +302,7 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
     return () => window.clearTimeout(timer);
   }, [held]);
   // A visit with nothing to decide has no button to end it: it ends by itself, and the tour goes on.
-  const looking = visiting !== null && (!decision || alone) && !busy && more === null;
+  const looking = visiting !== null && (!decision || alone) && unhurried && more === null;
   const sound = useSound();
   const onward = looking && playing && !quiet && !held && rover ? afterPart(rover, here) : null;
   useEffect(() => {
@@ -454,7 +456,7 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   const stuck = flat && !lost && !launching && !grounded ? coverOf(flow, projects) : null;
   /** The glass was tapped, and says what is going on. */
   const [glass, setGlass] = useState<string | null>(null);
-  const aloud = !busy && !alone && !flat && !recapOn;
+  const aloud = unhurried && !alone && !flat && !recapOn;
   // A visit, or a report of the tour, at one part of a project.
   const card = rover ? spotWords(rover, here, new Date()) : null;
   const told = !card && stop?.part && navRover ? { ...spotWords(navRover, stop.part, new Date()), title: stop.title, said: stop.said } : null;

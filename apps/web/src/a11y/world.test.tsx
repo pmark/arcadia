@@ -439,6 +439,25 @@ describe("the rover world", () => {
     expect(document.querySelector(".say-bar")!.hasAttribute("data-used")).toBe(false);
   });
 
+  it("is at rest again once a message is sent, and stays in use in its full screen", async () => {
+    await draw();
+    const bar = document.querySelector(".say-bar")!;
+    const field = bar.querySelector("textarea")!;
+    await act(async () => { field.focus(); await settle(); });
+    await act(async () => { bar.querySelector<HTMLButtonElement>(".ask-zen")!.click(); await settle(); });
+    const page = document.querySelector(".zen-composer")!;
+    await act(async () => { page.dispatchEvent(new Event("pointerdown", { bubbles: true })); await settle(); });
+    expect(bar.hasAttribute("data-used")).toBe(true);
+    await act(async () => { page.querySelector<HTMLButtonElement>('[aria-label="Close full screen (Esc)"]')!.click(); await settle(); });
+    await typeMessage(field, "Make copying easier.");
+    await sendMessage();
+    await act(async () => { field.blur(); await settle(); });
+    expect(bar.hasAttribute("data-used")).toBe(true);
+    await press("Send to MIDI Opener");
+    await act(settle);
+    expect(document.activeElement === field || !bar.hasAttribute("data-used")).toBe(true);
+  });
+
   it("keeps the message box, and the question in it, while the host is asked again", async () => {
     const source = createFixtureSource({ latencyMs: 0 });
     await draw(source);
@@ -729,6 +748,9 @@ describe("the rover world", () => {
     expect(document.querySelector("[role=dialog]")).toBeNull();
     expect(merging.mock.calls.map(([{ move, number }]) => [move, number])).toEqual([["merge", 1], ["merge", 2]]);
     expect(document.querySelector(".world-caption")?.textContent).toContain("Merged: “Finished change 1”. 1 of 2 merged. 1 refused.");
+    // The result stays while they write.
+    await act(async () => { document.querySelector<HTMLTextAreaElement>(".say-bar textarea")!.focus(); await settle(); });
+    expect(document.querySelector(".world-caption")?.textContent).toContain("1 of 2 merged.");
     const pad = (updates().at(-1)![1] as World).pad;
     expect(pad.ready.map(({ title, phase }) => [title, phase])).toEqual([["Finished change 2", "held"]]);
     expect(drawn.calls.filter(([name]) => name === "liftoff").at(-1)).toEqual(["liftoff", ""]);
