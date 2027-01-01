@@ -3,7 +3,7 @@
  * and `useWrite` for verbs. Every write bumps a revision so all reads refetch;
  * the place changes at once and data fills in (DESIGN.md §6, "Never wait").
  */
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { OperatorSource } from "../contract/operator.ts";
 import { invalidateHomeReads } from "./network.ts";
 
@@ -13,12 +13,68 @@ interface Ctx {
   bump: () => void;
   /** The source talks to a host, which may offer the live coordinator stream. */
   overHttp: boolean;
+  kept: Kept;
 }
 const SourceContext = createContext<Ctx | null>(null);
+
+/** How many reads are kept for the next screen that wants them. */
+const KEEP = 40;
+/** Older than this, what was read says too little about now to be drawn. */
+const KEEP_MS = 10 * 60_000;
+
+/**
+ * What each read last said, so a screen opened again, or one that shares a
+ * read with the last, is drawn at once while the host is asked. It is handed
+ * out as `reading` with data, never as `ready`: nothing may act on it until the
+ * host has answered. A change the operator makes forgets all of it, so a step
+ * just put off is never shown again on the next screen.
+ */
+export interface Kept {
+  get(key: string): unknown;
+  /** Keeps what a read said, unless a change was made after the read was asked. */
+  set(key: string, data: unknown, asked: number): void;
+  /** Moves on with every change. */
+  age(): number;
+  forget(): void;
+}
+
+export function keptReads(max = KEEP): Kept {
+  const said = new Map<string, { data: unknown; at: number }>();
+  let age = 0;
+  return {
+    get(key) {
+      const last = said.get(key);
+      return last && Date.now() - last.at < KEEP_MS ? last.data : undefined;
+    },
+    set(key, data, asked) {
+      if (asked !== age || data === undefined) return;
+      said.delete(key);
+      said.set(key, { data, at: Date.now() });
+      if (said.size > max) said.delete(said.keys().next().value!);
+    },
+    age: () => age,
+    forget() {
+      age++;
+      said.clear();
+    }
+  };
+}
+
+const firstRead = <T,>(kept: Kept, key: string): Read<T> => {
+  const data = kept.get(key) as T | undefined;
+  return data === undefined ? { state: "reading" } : { state: "reading", data };
+};
 
 export function SourceProvider({ source, children, pollMs, overHttp = false }: { source: OperatorSource; children: ReactNode; pollMs?: number; overHttp?: boolean }) {
   const [revision, setRevision] = useState(0);
   const bump = useCallback(() => setRevision((r) => r + 1), []);
+  const kept = useMemo(() => keptReads(), [source]);
+  useEffect(() => {
+    // A change made around useWrite, such as by voice (notifyWrote): what was kept may be out of date.
+    const forget = () => kept.forget();
+    window.addEventListener("arcadia:wrote", forget);
+    return () => window.removeEventListener("arcadia:wrote", forget);
+  }, [kept]);
   useEffect(() => {
     if (!pollMs) return;
     const refreshVisible = () => {
@@ -46,7 +102,7 @@ export function SourceProvider({ source, children, pollMs, overHttp = false }: {
       navigator.serviceWorker?.removeEventListener("controllerchange", resume);
     };
   }, [pollMs, bump, overHttp]);
-  return <SourceContext.Provider value={{ source, revision, bump, overHttp }}>{children}</SourceContext.Provider>;
+  return <SourceContext.Provider value={{ source, revision, bump, overHttp, kept }}>{children}</SourceContext.Provider>;
 }
 
 function useCtx(): Ctx {
@@ -62,12 +118,13 @@ export type Read<T> = { state: "reading"; data?: T } | { state: "ready"; data: T
  * coalesced: the in-flight read finishes, then exactly one more runs. A newer
  * key, source or unmount discards older results. A failed refresh keeps the
  * last data and reports `error`, so views can show it is stale (<Stale>).
+ * A key read before starts as `reading` with what it last said (Kept above).
  * A refresh that brings back the same data (the same object) changes nothing,
  * so a poll that finds nothing new redraws nothing.
  */
 export function useRead<T>(key: string, fn: (s: OperatorSource) => Promise<T>): Read<T> {
-  const { source, revision } = useCtx();
-  const [tagged, setTagged] = useState<{ key: string; source: OperatorSource; read: Read<T> }>({ key, source, read: { state: "reading" } });
+  const { source, revision, kept } = useCtx();
+  const [tagged, setTagged] = useState<{ key: string; source: OperatorSource; read: Read<T> }>(() => ({ key, source, read: firstRead<T>(kept, key) }));
   const fnRef = useRef(fn);
   fnRef.current = fn;
   const lastKey = useRef(key);
@@ -94,11 +151,12 @@ export function useRead<T>(key: string, fn: (s: OperatorSource) => Promise<T>): 
       again.current = true;
       return;
     }
-    if (changed) setTagged({ key, source, read: { state: "reading" } });
+    if (changed) setTagged({ key, source, read: firstRead<T>(kept, key) });
     const start = () => {
       const mine = ++seq.current;
       inFlight.current = true;
       again.current = false;
+      const age = kept.age();
       const settle = (next: (prev: Read<T>) => Read<T>) => {
         if (mine !== seq.current) return;
         inFlight.current = false; // cleared even when unmounted, so a remount reads again
@@ -116,15 +174,18 @@ export function useRead<T>(key: string, fn: (s: OperatorSource) => Promise<T>): 
       Promise.resolve()
         .then(() => fnRef.current(source))
         .then(
-          (data) => settle(() => ({ state: "ready", data })),
+          (data) => {
+            kept.set(key, data, age);
+            settle(() => ({ state: "ready", data }));
+          },
           (error: unknown) => settle((prev) => ({ state: "error", error: error instanceof Error ? error : new Error(String(error)), data: prev.data }))
         );
     };
     start();
-  }, [key, revision, source]);
+  }, [key, revision, source, kept]);
   // A result for an older key is never shown under a new one, even for the
   // render before the effect above runs.
-  return tagged.key === key && tagged.source === source ? tagged.read : { state: "reading" };
+  return tagged.key === key && tagged.source === source ? tagged.read : firstRead<T>(kept, key);
 }
 
 /**
@@ -147,15 +208,17 @@ function plain(x: unknown): x is Record<string, unknown> {
 }
 
 export function useWrite() {
-  const { source, bump } = useCtx();
+  const { source, bump, kept } = useCtx();
   const [pending, setPending] = useState(0); // overlapping writes: busy until all settle
   const [error, setError] = useState<Error | null>(null);
   const run = useCallback(
     async <T,>(fn: (s: OperatorSource) => Promise<T>): Promise<T | undefined> => {
       setPending((n) => n + 1);
       setError(null);
+      // Before, so no screen opened meanwhile draws it unchanged, and after, whether or not an answer came back.
+      kept.forget();
       try {
-        const value = await fn(source);
+        const value = await fn(source).finally(() => kept.forget());
         bump();
         notifyWrote();
         return value;
@@ -166,13 +229,22 @@ export function useWrite() {
         setPending((n) => n - 1);
       }
     },
-    [source, bump]
+    [source, bump, kept]
   );
   return { run, busy: pending > 0, error };
 }
 
 /** Makes every read refetch, after a write that went around the source (e.g. the PR flow's merge). */
 export function useBump(): () => void {
+  const { bump, kept } = useCtx();
+  return useCallback(() => {
+    kept.forget();
+    bump();
+  }, [bump, kept]);
+}
+
+/** Asks the host again with nothing changed here, such as a retry while it is slow: what was kept still holds. */
+export function useAskAgain(): () => void {
   return useCtx().bump;
 }
 
@@ -199,8 +271,8 @@ export function useRefreshEvery(ms: number, on: boolean): void {
 
 /** The source and a refresh, for controllers (voice) that read fresh data on demand. */
 export function useSourceWithRefresh(): { source: OperatorSource; refresh: () => void } {
-  const { source, bump } = useCtx();
-  return { source, refresh: bump };
+  const { source } = useCtx();
+  return { source, refresh: useBump() };
 }
 
 /** Tells the shared session (when on) that this device changed something, so the other devices re-read. */

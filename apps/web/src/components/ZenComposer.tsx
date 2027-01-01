@@ -278,9 +278,12 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
     };
   }, [open]);
 
-  // Leaving stops the ear and the voice.
+  // Leaving stops the ear and the voice. A page that only arrives with this closed leaves what Arcadia is saying alone.
+  const wasOpen = useRef(false);
   useEffect(() => {
-    if (open) return;
+    const left = wasOpen.current && !open;
+    wasOpen.current = open;
+    if (!left) return;
     want.current = false;
     talking.current = false;
     current.current?.abort();

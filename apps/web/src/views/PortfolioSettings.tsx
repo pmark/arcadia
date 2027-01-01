@@ -179,7 +179,8 @@ function SharedSettings({ row, field }: { row: string | null; field: string | nu
   const [saved, setSaved] = useState<{ row: PortfolioRow; words: string; undo: (() => Promise<unknown>) | null } | null>(null);
   const [undone, setUndone] = useState<PortfolioRow | null>(null);
   const { run, busy, error } = useWrite();
-  const ready = settings.data !== undefined;
+  // An editor starts from the saved value, so it waits for the host's own answer, not what was last read.
+  const ready = settings.data !== undefined && settings.state !== "reading";
 
   // A link opens its row, scrolls to it and focuses its field, once the values are in.
   useEffect(() => {
@@ -210,7 +211,7 @@ function SharedSettings({ row, field }: { row: string | null; field: string | nu
     window.history.replaceState(null, "", portfolioSettingsHref());
   };
 
-  if (!settings.data) return settings.state === "error" ? <Failed error={settings.error} /> : <Reading what="the shared settings" />;
+  if (!settings.data || !ready) return settings.state === "error" ? <Failed error={settings.error} /> : <Reading what="the shared settings" />;
   const s = settings.data;
 
   return (

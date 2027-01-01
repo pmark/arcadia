@@ -182,7 +182,8 @@ export function Project({ slug, tab, sheet, row = null, field = null, experiment
           {tab === "velocity" && <ProjectVelocity slug={slug} />}
           {/* Who finds, uses and buys it, beside how fast it ships. Nothing for a Project with no live product. */}
           {tab === "velocity" && <ProductUsage slug={slug} />}
-          {tab === "settings" && <SettingsView project={p} row={row} field={field} />}
+          {/* An editor starts from the saved value, so it waits for the host's own answer. */}
+          {tab === "settings" && (project.state === "reading" ? <Reading what="the settings" /> : <SettingsView project={p} row={row} field={field} />)}
           {tab === "site" && <ProjectSite key={slug} slug={slug} />}
           {tab === "experiments" && <ProjectExperiments slug={slug} title={p.title} experiment={experiment} />}
         </aside>

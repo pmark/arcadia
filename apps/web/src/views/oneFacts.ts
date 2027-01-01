@@ -4,7 +4,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { dropFailedAnswers, useFailedAnswers } from "../client/answerSoon.ts";
-import { useBump, useOverHttp, useRead } from "../client/data.tsx";
+import { useAskAgain, useOverHttp, useRead } from "../client/data.tsx";
 import { useHomeReadRetry, useHomeReadsLive, useHostReachable } from "../client/network.ts";
 import { usePrFlow } from "../client/prFlow.ts";
 import { useWorkPriority } from "../components/WorkPriority.tsx";
@@ -20,9 +20,9 @@ export function useOneFacts() {
   const overHttp = useOverHttp();
   const connected = useHostReachable();
   const fresh = useHomeReadsLive();
-  useHomeReadRetry(overHttp, useBump());
+  useHomeReadRetry(overHttp, useAskAgain());
   const live = !overHttp || (fresh && portfolio.state === "ready" && cards.state === "ready" && priority.state === "ready");
-  const ready = !!portfolio.data && !!cards.data && priority.state !== "reading";
+  const ready = !!portfolio.data && !!cards.data && (priority.state !== "reading" || !!priority.data);
   const { fronts: ranked, held } = ready ? frontsOf(cards.data!, priority.data ?? null, flow) : { fronts: [], held: [] };
   const fronts = ready ? withSites(withStopped(ranked, portfolio.data!, priority.data?.statuses ?? []), sites) : ranked;
   // A record behind the order, or the finished changes, couldn't be read: not knowing is never drawn as calm.
