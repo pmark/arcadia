@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App } from "../App.tsx";
-import { composeBrief } from "../design/brief.ts";
+import { composeBrief, greeting } from "../design/brief.ts";
 import { SourceProvider } from "../client/data.tsx";
 import { createFixtureSource } from "../fixtures/source.ts";
 import { FIXTURE_NOW } from "../fixtures/data.ts";
@@ -52,6 +52,9 @@ async function draw(source: OperatorSource, hash: string, labs: boolean) {
   for (let i = 0; i < 6; i++) await tick();
 }
 const awaySource = () => createFixtureSource({ now: () => FIXTURE_NOW, visits: { lastSeenAt: new Date(Date.parse(FIXTURE_NOW) - 9 * 3_600_000).toISOString(), digestSince: null } });
+
+/** What stands at the top of the brief and in its fold, which is what is heard. */
+const shown = () => [...document.querySelectorAll(".brief h1, .brief header p, .brief-lines p")].map((p) => p.textContent).join(" ");
 
 describe("the morning brief", () => {
   async function noSteps(count: number) {
@@ -96,7 +99,6 @@ describe("the morning brief", () => {
     const title = () => document.querySelector("#stage-title")?.textContent;
     await draw(s, "#/brief", false);
     expect(document.querySelector(".brief-lines")?.textContent).toContain("Approve icon");
-    expect(document.querySelector(".brief-panel time")).toBeTruthy();
     const link = document.querySelector<HTMLAnchorElement>(".brief-actions a")!;
     await draw(s, link.hash, false);
     expect(title()).toBe("Approve icon");
@@ -148,11 +150,16 @@ describe("the morning brief", () => {
     expect(document.querySelector(".focus .stale")).toBeNull();
   });
 
-  it("gives the brief link a minimum target and backs the date and text with the theme canvas", () => {
+  it("gives the brief link a minimum target", () => {
     const css = appCss();
     const link = css.match(/\.focus \.brief-link\s*\{([^}]+)/)?.[1];
     expect(link).toContain("min-height: var(--size-target-min)");
-    expect(link).toContain("min-width: var(--size-target-min)");    expect(css).toMatch(/\.brief \.brief-panel\s*\{\s*background: var\(--color-surface-canvas\)/);
+    expect(link).toContain("min-width: var(--size-target-min)");
+  });
+
+  it("sets the brief's words on panels", async () => {
+    await draw(awaySource(), "#/brief", false);
+    for (const words of document.querySelectorAll(".brief p, .brief h1, .brief h2")) expect(words.closest(".panel")).toBeTruthy();
   });
 
   it("advances Focus and Brief together after a fixture answer", async () => {
@@ -202,10 +209,8 @@ describe("the morning brief", () => {
     expect(document.querySelector(".brief-link")?.getAttribute("href")).toBe("#/brief");
 
     await draw(source, "#/brief", false);
-    expect(document.querySelector("#brief-headline")?.textContent).toBe(brief.headline);
+    expect(document.querySelector("#brief-hello")?.textContent).toBe(greeting(new Date(brief.at)));
     expect([...document.querySelectorAll(".brief-lines p")].map((p) => p.textContent)).toEqual(brief.lines);
-    // The words on the screen are the words heard.
-    expect([document.querySelector("#brief-headline")?.textContent, ...[...document.querySelectorAll(".brief-lines p")].map((p) => p.textContent)].join(" ")).toBe(brief.spoken);
     // Show me puts the first card that needs the operator on Focus's stage.
     const show = [...document.querySelectorAll(".brief-actions a")].find((a) => a.textContent === "Show me");
     expect(show?.getAttribute("href")).toBe(`#/focus/card/${brief.needYou[0].id}`);
@@ -214,39 +219,36 @@ describe("the morning brief", () => {
   it("stays silent with voice off until Hear it is pressed, then reads it aloud", async () => {
     fakeSpeech();
     const source = awaySource();
-    const brief = await source.brief!();
     await draw(source, "#/brief", false);
     expect(spoken).toEqual([]);
     const hear = [...document.querySelectorAll(".brief-actions button")].find((b) => b.textContent?.includes("Hear it")) as HTMLButtonElement;
     await act(async () => hear.click());
     // Arcadia's voice is asked first; with no host here, the screen says so and the device reads it.
     await tick();
-    expect(spoken).toEqual([brief.spoken]);
+    expect(spoken).toEqual([shown()]);
     expect(document.querySelector(".brief-voice-note")?.textContent).toMatch(/Arcadia's voice can't be reached/);
   });
 
   it("is read aloud once on opening when voice is on, and again on Hear it", async () => {
     fakeSpeech();
     const source = awaySource();
-    const brief = await source.brief!();
     await draw(source, "#/brief", true);
-    expect(spoken).toEqual([brief.spoken]);
+    expect(spoken).toEqual([shown()]);
     for (let i = 0; i < 3; i++) await tick();
     expect(spoken).toHaveLength(1);
     const hear = [...document.querySelectorAll(".brief-actions button")].find((b) => b.textContent?.includes("Hear it")) as HTMLButtonElement;
     await act(async () => hear.click());
     await tick();
-    expect(spoken).toEqual([brief.spoken, brief.spoken]);
+    expect(spoken).toEqual([shown(), shown()]);
   });
 
-  it("says Nothing needs you with no amber when no card asks", async () => {
+  it("shows no amber and no Show me when no card asks", async () => {
     const source = awaySource();
     for (const card of (await source.brief!()).needYou) {
       const c = (await source.cards({ open: true })).find((x) => x.id === card.id)!;
       await source.answerCard(c.id, { optionId: c.options[0].id });
     }
     await draw(source, "#/brief", false);
-    expect(document.querySelector("#brief-headline")?.textContent).toMatch(/Nothing needs you\.$/);
     expect(document.querySelector('.brief [data-status="attention"]')).toBeNull();
     expect([...document.querySelectorAll(".brief-actions a")].some((a) => a.textContent === "Show me")).toBe(false);
   });

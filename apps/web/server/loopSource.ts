@@ -1305,15 +1305,19 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
     brief: async (opts) => {
       // The first thing in the host's one shared work order (never a second ranking), calculated where the home screen's is.
       let order: BriefFirst[] | null = null;
+      let first: BriefFirst | null = null;
       try {
-        order = (await workPriority())?.ranked ?? null;
+        const priority = await workPriority();
+        order = priority?.ranked ?? null;
+        // The same first step as the to-do list and "My next best step".
+        first = priority?.next?.order[0] ?? order?.[0] ?? null;
       } catch {
         // Without the order, the brief leads with the first open card, as before.
       }
       const at = now();
       const projects = guard(() => api.listProjects()).map((p) => project(p.slug));
       // What stopped at the operator goes beside it.
-      const brief = composeBrief(projects, guard(() => api.listCards({ open: true })), briefSince(visits.read(), at), at, opts?.timeZone, { steps: stops(), first: order?.[0] ?? null, order });
+      const brief = composeBrief(projects, guard(() => api.listCards({ open: true })), briefSince(visits.read(), at), at, opts?.timeZone, { steps: stops(), first, order });
       const judgments = api.visionCheckpoints?.judgmentLines(brief.since) ?? [];
       if (judgments.length === 0) return brief;
       return { ...brief, lines: [...brief.lines, ...judgments], spoken: [brief.spoken, ...judgments].join(" ") };

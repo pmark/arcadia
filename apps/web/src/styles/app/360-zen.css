@@ -377,6 +377,25 @@
 .todo-back {
   margin-block-start: auto !important;
 }
+/* Today's brief (views/Brief.tsx): names first, a few sentences in each fold. */
+.brief-group {
+  gap: var(--space-gap-related);
+}
+.brief-group > .next-list {
+  margin: 0;
+  padding: 0;
+}
+.brief-more {
+  gap: var(--space-gap-related);
+  padding-block-end: var(--space-gap-group);
+}
+.brief-more > .btn {
+  justify-self: start;
+  align-self: start;
+}
+.brief-named {
+  gap: var(--space-gap-tight);
+}
 .todo-add {
   gap: var(--space-gap-group);
 }

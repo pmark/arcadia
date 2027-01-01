@@ -129,6 +129,8 @@ This supersedes Zen §5.4's "kept per device". Zen's "what finished" line keeps 
 
 ### 3.6 The morning brief
 
+> 2027-01-01: the screen now opens on project names alone, and this brief's lines are one fold in it. The first view and its words are in [`docs/design/next-step/README.md`](../next-step/README.md#todays-brief).
+
 | Option | Verdict | Why |
 |---|---|---|
 | A. A model-written summary | rejected | Deterministic first; the numbers must match the badge exactly |

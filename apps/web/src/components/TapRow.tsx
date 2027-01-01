@@ -8,8 +8,8 @@ export function TapRow({ to, onPress, children }: { to?: string; onPress?: () =>
 }
 
 /** What is rarely needed, one row until it's wanted (DESIGN.md §5a, Folds). */
-export function TapFold({ title, className = "", children }: { title: ReactNode; className?: string; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
+export function TapFold({ title, className = "", starts = false, children }: { title: ReactNode; className?: string; /** Open from the start. */ starts?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(starts);
   return (
     <details className={`tap-fold ${className}`.trim()} open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="tap-row"><span className="row grow">{title}</span><Chevron open={open} /></summary>

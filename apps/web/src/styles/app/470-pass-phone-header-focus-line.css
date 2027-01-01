@@ -19,9 +19,6 @@
 .focus .active-work:not([open]) .work-projects {
   display: none;
 }
-.brief .brief-panel {
-  background: var(--color-surface-canvas);
-}
 .focus .stage-eyebrow, .brief .brief-panel {
   overflow-wrap: anywhere;
 }
