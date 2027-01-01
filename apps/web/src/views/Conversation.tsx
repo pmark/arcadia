@@ -149,7 +149,8 @@ export const TOOL_WORDS: Record<string, string> = {
   mcp__arcadia__answer_card: "Answering the card",
   mcp__arcadia__launch_step: "Launching the step",
   mcp__arcadia__set_loop: "Switching Autopilot",
-  mcp__arcadia__save_schedule: "Saving the reminder"
+  mcp__arcadia__save_schedule: "Saving the reminder",
+  mcp__arcadia__show_screen: "Finding the screen"
 };
 
 /** The coordinator's reply while it is being written: its insignia, the text so far, and what it is doing. */

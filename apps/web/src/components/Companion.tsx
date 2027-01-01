@@ -585,6 +585,7 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, can
         aboutLabel={about?.label}
         onClearAbout={onClearAbout}
         onSent={(to) => auto && onRouted(to)}
+        onWent={onFold}
         name={name}
         projectTitle={titleOf(slug)}
         titleOf={titleOf}

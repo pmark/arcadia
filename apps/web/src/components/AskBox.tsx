@@ -13,9 +13,10 @@
  * it went to) is announced politely; the question takes focus.
  */
 import { useCallback, useEffect, useId, useRef, useState, type RefObject } from "react";
-import type { About, ConversationMessage } from "../contract/operator.ts";
+import type { About, ConversationMessage, ProjectSummary } from "../contract/operator.ts";
 import { GENERAL_KEY, threadKey } from "../contract/threads.ts";
-import { href } from "../client/router.ts";
+import { href, parse } from "../client/router.ts";
+import { openScreen, screenAsked, type Screen } from "../contract/screens.ts";
 import { reachOf, recipientWords, storedOnlyWords } from "../design/delivery.ts";
 import { MAX_PICTURES, namedProjects, type AskChoice, type AskRoute, type HeldPicture } from "../contract/ask.ts";
 import { holdPicture, picturesIn, pictureProblem, routeAsk } from "../client/ask.ts";
@@ -26,7 +27,7 @@ import { queueMessage } from "../client/outbox.ts";
 import { OutboxList } from "./Outbox.tsx";
 import { ZenComposer } from "./ZenComposer.tsx";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
-import { useOverHttp } from "../client/data.tsx";
+import { useOverHttp, useSource } from "../client/data.tsx";
 import { useHoldToTalk } from "../voice/holdToTalk.ts";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { earcon } from "../voice/speech.ts";
@@ -53,6 +54,8 @@ export interface AskBoxProps {
   to?: string;
   /** Sent, to this Project (the routed one when slug was null). */
   onSent?: (slug: string) => void;
+  /** The words opened a screen instead of being sent, so a panel over the page can fold away. */
+  onWent?: () => void;
   /** Who answers, for labels: "Rowan". */
   name: string;
   /** For labels when slug is given. */
@@ -100,8 +103,9 @@ export interface AskBoxProps {
 /** What "Return to …" calls the place it goes back to. */
 export const returnWord = (about: About): string => (about.kind === "topic" ? "thread" : about.kind);
 
-export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name, projectTitle, titleOf, placeholder, label, field, id, rows = 2, back = null, draftKey, onWriting, mustPick = false, projectChoices, zenPage }: AskBoxProps) {
+export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name, projectTitle, titleOf, placeholder, label, field, id, rows = 2, back = null, draftKey, onWriting, onWent, mustPick = false, projectChoices, zenPage }: AskBoxProps) {
   const { send, busy, pending } = useTalk();
+  const source = useSource();
   /** The Zen composer: this box's words on a full screen (components/ZenComposer.tsx). */
   const [fullScreen, setZen] = useState(false);
   const contextualZen = !!zenPage;
@@ -296,6 +300,31 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
       inFlight.current = false;
     }
   };
+  /** The projects' names, read ahead so a message never waits for them. Until they are in, only the project on screen and the shared screens are known. */
+  const names = useRef<readonly Pick<ProjectSummary, "slug" | "title">[]>(slug ? [{ slug, title: projectTitle ?? slug }] : []);
+  useEffect(() => {
+    let on = true;
+    void source.portfolio().then((p) => on && (names.current = p.projects), () => undefined);
+    return () => void (on = false);
+  }, [source]);
+  const asksFor = (said: string): Screen | null => {
+    if (ready.length > 0) return null;
+    const here = parse(window.location.hash);
+    return screenAsked(said, { projects: projectChoices ?? names.current, here: here.name === "project" ? here.slug : null, bare: !slug && !about });
+  };
+  /** "Take me to ping settings" opens that screen and sends nothing (contract/screens.ts). Back undoes it. */
+  const openAsked = (screen: Screen) => {
+    setText("");
+    kept.clearRecovered();
+    setAsking(null);
+    setZen(false);
+    const opened = openScreen(screen);
+    const words = opened ? `Opened ${screen.label}.` : `You're already on ${screen.label}.`;
+    setAnnounce(words);
+    setWent(words);
+    if (contextualZen) setZenReceipt(words);
+    if (opened) onWent?.();
+  };
   const submitNow = async (said: string) => {
     // On a failure the message goes back in the field; anything typed meanwhile stays after it.
     const before = text;
@@ -303,6 +332,8 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
     setProblem(null);
     setWent(null);
     setSaved(null);
+    const screen = asksFor(said);
+    if (screen) return openAsked(screen);
     if (slug) return deliver(slug, about ?? undefined, said);
     if (projectChoices) {
       const named = namedProjects(said, projectChoices);
@@ -367,7 +398,7 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
       }
       const message = [text.trim(), heard].filter(Boolean).join(" ");
       earcon("heard", voice?.sounds ?? false);
-      tell(projectChoices ? `I heard: ${message}` : `Sending to ${name}: ${message}`);
+      tell(projectChoices || asksFor(message) ? `I heard: ${message}` : `Sending to ${name}: ${message}`);
       void submit(message);
     },
     (why) => {

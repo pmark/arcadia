@@ -24,7 +24,7 @@ vi.mock("../client/network.ts", async () => {
   };
 });
 const talk = vi.hoisted(() => ({ pending: {} }));
-vi.mock("../client/data.tsx", () => ({ useOverHttp: () => true }));
+vi.mock("../client/data.tsx", () => ({ useOverHttp: () => true, useSource: () => ({ portfolio: () => Promise.resolve({ projects: [] }) }) }));
 vi.mock("../client/talk.tsx", () => {
   const send = async (_slug: string, words: string) => {
     if (net.fail || !net.reachable) return false;

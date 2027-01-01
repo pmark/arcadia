@@ -42,6 +42,7 @@ import { receiptHerald } from "../design/receipt.ts";
 import { useAnnouncer } from "../client/announcer.tsx";
 import { needsYouNow } from "../design/attention.ts";
 import { personaName, setPersonaNames, withNames } from "../contract/personaNames.ts";
+import { openScreen, screenAsked } from "../contract/screens.ts";
 
 export interface Caption {
   id: number;
@@ -721,7 +722,15 @@ function Voice({ children }: { children: ReactNode }) {
     addCaption("you", words);
     session?.publishCaption("heard", words);
     if (spoken) earcon("heard", soundsRef.current);
-    await execGuarded(parse(words, projects()));
+    const cmd = parse(words, projects());
+    // Any screen by its name, as in the message boxes. The grammar knows a few, and takes "open Arcade docs" for Arcade itself.
+    const screen = cmd.kind === "unknown" || (cmd.kind === "go" && cmd.target.kind === "project") ? screenAsked(words, { projects: projects(), here: currentSlug() }) : null;
+    if (screen && !(screen.place.name === "project" && screen.place.tab === "map" && !screen.plans)) {
+      const stage = goOnStage(screen.place, screen.label);
+      if (!stage) openScreen(screen);
+      return void say(stage ? `Showing ${screen.label} on ${stage}.` : `${screen.label}.`);
+    }
+    await execGuarded(cmd);
   };
 
   const toggleListen = () => {
