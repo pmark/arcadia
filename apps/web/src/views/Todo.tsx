@@ -211,7 +211,7 @@ function Today({ today, merges, projectOf, arrive, onSort }: { today: Todo[]; me
         {merges > 0 && <TapRow to="#/merge">{merges === 1 ? "One finished change waits for your OK" : `${merges} finished changes wait for your OK`}</TapRow>}
         {many > 1 && <TapRow to={href({ name: "next" })}>Fit steps to the time I have</TapRow>}
         {onSort && <TapRow onPress={onSort}>Sort them again</TapRow>}
-        <TapRow to={href({ name: "board", step: null, home: "full" })}>Everything, and what you put off</TapRow>
+        <TapRow to={href({ name: "board", step: null, home: "full" })}>The Focus Board, and what you put off</TapRow>
       </nav>
     </>
   );

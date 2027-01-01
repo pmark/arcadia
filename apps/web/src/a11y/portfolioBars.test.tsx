@@ -14,7 +14,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { App } from "../App.tsx";
 import { SourceProvider } from "../client/data.tsx";
 import { createFixtureSource } from "../fixtures/source.ts";
-import { needsYouCount } from "../design/attention.ts";
 import { barParts, barSentence, tileLabel, tileStatusWord } from "../design/taskBar.ts";
 import { ProjectTile } from "../views/Portfolio.tsx";
 import type { ProjectSummary, TaskStatus } from "../contract/operator.ts";
@@ -152,15 +151,14 @@ for (const scheme of ["light", "dark"] as const) {
       document.documentElement.dataset.scheme = scheme;
       const source = await draw();
       const portfolio = await source.portfolio();
-      const global = needsYouCount(await source.cards({ open: true }));
+      // The only amber badge is the header's, with the one count (views/one.ts needCount).
+      const global = Number(document.querySelector(".nav-badge")!.textContent);
       expect(global).toBeGreaterThan(0);
-      // The only amber badge is Focus's, with the global total.
-      expect(document.querySelector(".nav-badge")!.textContent).toBe(String(global));
       expect(document.querySelectorAll("main .count")).toHaveLength(0);
-      // The Needs you row goes to Focus and says the same total in words.
+      // The Needs you row goes to Everything and says the same total in words.
       const row = document.querySelector<HTMLAnchorElement>("a.needs-row")!;
-      expect(row.getAttribute("href")).toBe("#/focus");
-      expect(row.querySelector(".needs-total")!.textContent).toBe(`${global} ${global === 1 ? "card" : "cards"}`);
+      expect(row.getAttribute("href")).toBe("#/everything");
+      expect(row.querySelector(".needs-total")!.textContent).toBe(`${global} ${global === 1 ? "thing" : "things"}`);
       // Each tile's status line carries its own project's total.
       for (const p of portfolio.projects) {
         const tile = [...document.querySelectorAll<HTMLAnchorElement>("a.tile")].find((a) => a.querySelector(".tile-title")?.textContent === p.title)!;

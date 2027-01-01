@@ -14,7 +14,7 @@ const HOME: Place = { name: "board", step: null };
 const NEXT: Place = { name: "next" };
 
 /** After an answer: back to the list it was opened from, which has moved on, or to the next step. */
-export const onwards = (from: Place): Place => (from.name === "todo" || from.name === "brief" || from.name === "project" ? from : NEXT);
+export const onwards = (from: Place): Place => (from.name === "todo" || from.name === "brief" || from.name === "everything" || from.name === "project" ? from : NEXT);
 
 /**
  * One request by itself (#/ask/:id): what is asked, the suggested answer and

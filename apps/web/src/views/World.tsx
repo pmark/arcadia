@@ -32,7 +32,7 @@ import { usePendingAnswer, usePendingKeys } from "../client/answerSoon.ts";
 import { forgetLaunches, hearLanded, startLaunches, underWay, useLaunches } from "../client/launches.ts";
 import { groundedWords, sequenceWords, withLaunches } from "./launching.ts";
 import { careFor, decisionOf, waitKey, type Does } from "./decision.ts";
-import { frontUrgent, inPlainWords, pickFront } from "./one.ts";
+import { frontUrgent, inPlainWords, needCount, pickFront } from "./one.ts";
 import { One } from "./One.tsx";
 import { useLater, useOneFacts } from "./oneFacts.ts";
 import { BotList, SpotCard, WorldNav } from "../components/WorldNav.tsx";
@@ -245,7 +245,7 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   const say = useSay(projects, setRefused);
 
   // Each finished change is its own OK to give; everything else is one request.
-  const asked = fronts.filter(({ key }) => !later.has(key)).reduce((n, item) => n + (item.kind === "merge" ? item.count : 1), 0);
+  const asked = needCount(fronts, later);
   // The tour waits while something is asked, while the operator turns the view or is at the message box, and while nothing current can be shown.
   const busy = !!lost || sheet || elsewhere || roster || refused !== null;
   // A launch they pressed still reports while they write; only what comes by itself waits for that.

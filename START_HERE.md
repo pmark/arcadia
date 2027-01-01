@@ -23,6 +23,11 @@ up when you need it.
   steps. The chat needs access to your configured Arcadia CLI and workspace.
   If it can't write, it should tell you why. An Agent Ask receipt doesn't
   mean the plan was saved.
+- **Seeing everything at once.** **Everything**, in the header and the menu, is
+  one list across your projects: what needs you, what is moving and what
+  finished lately. Its number is the one the home screen shows. The Focus Board,
+  Sessions, Activity, Releases, Velocity and the brief are one tap from it, and
+  saying "open everything" to the message box opens it.
 - **Following coding sessions.** In Activity, open **In coding agents** and
   choose Watch for each agent you want to follow. A session that reports its
   end stays ended while the agent saves its final reply. A new report can
@@ -118,8 +123,8 @@ up when you need it.
   as visible as the repository, so keep client work in a private repository as a
   precaution, and keep pasted client text out of any public one.
 - **Reading the Projects page.** In the Operator app, **Needs you** at the top
-  goes to Focus and says how many cards are waiting; the amber number on the
-  Focus tab is the same total. Each project's tile says its state and its own
+  goes to **Everything** and says how many things are waiting; the amber number
+  on the Everything tab is the same total. Each project's tile says its state and its own
   card count in words, and under its bar lists every segment's count and name
   (for example "2 working, 3 waiting, 5 done"). **What the bars mean** above the
   tiles explains each segment. Escape or Close puts it away. When agent tasks

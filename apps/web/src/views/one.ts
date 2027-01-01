@@ -73,6 +73,10 @@ export function frontsOf(open: readonly DecisionCard[], priority: WorkPriority |
   return { fronts, held: rest.filter((card) => !placed.has(`card:${card.id}`)) };
 }
 
+/** How many things need the operator: what wasn't put off, with each finished change its own OK to give. The one count (Everything, the header, the home list). */
+export const needCount = (fronts: readonly Front[], later: ReadonlySet<string>): number =>
+  fronts.filter(({ key }) => !later.has(key)).reduce((n, item) => n + (item.kind === "merge" ? item.count : 1), 0);
+
 /**
  * The requests, with each site that has something new. A version ready to
  * publish comes first: it is what the last merge was for, and takes a look and

@@ -91,6 +91,7 @@ function SwitcherDialog({ onClose }: { onClose: () => void }) {
 
   const items = useMemo<Item[]>(() => {
     const out: Item[] = [
+      { id: "everything", label: "Everything", where: "What needs you, what is moving, what finished", status: null, place: { name: "everything" } },
       { id: "focus", label: "Focus", where: "Every project's next steps", status: null, place: { name: "board", step: null, home: "full" } },
       { id: "home", label: "Portfolio", where: "Every project", status: null, place: { name: "portfolio" } }
     ];
