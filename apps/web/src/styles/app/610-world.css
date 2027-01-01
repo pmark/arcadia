@@ -663,6 +663,14 @@
 .world:not([data-flat]):has(> .say-bar .ask-question) > .world-foot .world-ask[data-unanswered] {
   display: none;
 }
+/* There it is only its words and its buttons, all in view: an Undo lasts a few seconds. */
+.world:not([data-flat]):has(> .say-bar .ask-question) > .world-foot .world-ask:not([data-unanswered]) {
+  min-height: min-content;
+}
+.world:not([data-flat]):has(> .say-bar .ask-question) > .world-foot .world-ask:not([data-unanswered]) > :is(.world-ask-where, details),
+.world:not([data-flat]):has(> .say-bar .ask-question) > .world-foot:has(.world-ask:not([data-unanswered])) > .world-nav {
+  display: none;
+}
 .say-bar .ask-composer {
   padding: 0;
   border: 0;
