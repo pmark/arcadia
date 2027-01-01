@@ -77,6 +77,33 @@ export function frontsOf(open: readonly DecisionCard[], priority: WorkPriority |
 export const needCount = (fronts: readonly Front[], later: ReadonlySet<string>): number =>
   fronts.filter(({ key }) => !later.has(key)).reduce((n, item) => n + (item.kind === "merge" ? item.count : 1), 0);
 
+/** What needs the operator, as the home screen has it, for a screen or a voice that only tells it. */
+export interface Needs {
+  /** Null when it can't say: nothing read yet, or a zero it isn't sure of. */
+  count: number | null;
+  /** What stands first on the home screen; null when nothing does. */
+  first: Front | null;
+  /** Something was put off on this device, so a zero is "nothing else". */
+  putOff: boolean;
+  /** The keys of what isn't put off ("card:…", "step:…"), each finished change apart. */
+  keys: ReadonlySet<string>;
+}
+
+export const NEEDS_UNKNOWN: Needs = { count: null, first: null, putOff: false, keys: new Set() };
+
+export function needsOf(fronts: readonly Front[], later: ReadonlySet<string>, sure: boolean): Needs {
+  const count = needCount(fronts, later);
+  const now = fronts.filter(({ key }) => !later.has(key));
+  return { count: count > 0 || sure ? count : null, first: now[0] ?? null, putOff: now.length < fronts.length, keys: new Set(now.map(({ key }) => key)) };
+}
+
+/** The count in a sentence: the same words wherever it is said. */
+export function needsSentence({ count, putOff }: Pick<Needs, "count" | "putOff">): string {
+  if (count === null) return "Arcadia can't tell yet whether anything needs you.";
+  if (count === 0) return putOff ? "Nothing else needs you." : "Nothing needs you.";
+  return count === 1 ? "1 thing needs you." : `${count} things need you.`;
+}
+
 /**
  * The requests, with each site that has something new. A version ready to
  * publish comes first: it is what the last merge was for, and takes a look and

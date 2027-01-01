@@ -145,6 +145,33 @@ describe("spoken commands: read back, then a spoken yes", () => {
     expect(pendingShown()).toBe(false);
   }, 60_000);
 
+  it("says the number the header shows, in the summary and in the brief, and nothing put off comes first", async () => {
+    const source = createFixtureSource();
+    await mount(source, "#/everything");
+    const shown = () => Number(document.querySelector(".nav-badge")?.textContent ?? 0);
+    const said = (words: string) => Number(/(\d+) things? needs? you\./.exec(words)?.[1]);
+    expect(shown()).toBeGreaterThan(1);
+    expect(said(await talk("What needs me?"))).toBe(shown());
+    expect(said(await talk("Brief me"))).toBe(shown());
+    const [first] = (await source.cards({ open: true })).filter(needsYouNow);
+    localStorage.setItem("arcadia.one.later", JSON.stringify({ later: [`card:${first.id}`], missed: [] }));
+    const before = shown();
+    await act(async () => root!.unmount());
+    await mount(source, "#/everything");
+    expect(shown()).toBe(before - 1);
+    const summary = await talk("What needs me?");
+    expect(said(summary)).toBe(before - 1);
+    expect(summary).not.toContain(first.title);
+  }, 60_000);
+
+  it("names a card it hasn't read before asking for a yes to answer it", async () => {
+    const source = createFixtureSource();
+    await mount(source, "#/everything");
+    const [first] = (await source.cards({ open: true })).filter(needsYouNow);
+    expect(await talk("answer A")).toMatch(/^For “.+”\. Option 1, /);
+    expect(first.options.length).toBeGreaterThan(0);
+  }, 60_000);
+
   it.each([true, false])("'seen' leaves the outage open with outage focus set to %s", async (focused) => {
     const source = createFixtureSource();
     const [request] = await source.cards({ open: true });

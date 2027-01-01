@@ -67,11 +67,11 @@ export function forProject(view: SessionsView, project: string): SessionsView {
   };
 }
 
-/** "2 agents are working, 3 things need you and 1 is stuck." */
+/** "2 agents are working, 3 things here need you and 1 is stuck." Only what this screen lists, so it never reads as the one count. */
 export function sessionsSummary(working: number, needs: number, stuck: number): string {
   const parts = [
     working ? `${count(working, "agent")} ${working === 1 ? "is" : "are"} working` : "No agent is working",
-    needs ? `${count(needs, "thing")} ${needs === 1 ? "needs" : "need"} you` : "nothing needs you",
+    needs ? `${count(needs, "thing")} here ${needs === 1 ? "needs" : "need"} you` : "nothing here needs you",
     ...(stuck ? [`${stuck} ${stuck === 1 ? "is" : "are"} stuck`] : [])
   ];
   return `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}.`;

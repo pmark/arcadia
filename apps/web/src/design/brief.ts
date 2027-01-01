@@ -10,7 +10,7 @@
  * otherwise the last twelve hours: overnight.
  */
 import type { Brief, DecisionCard, DigestRow, LoopProject, VisitMarks, YourStep } from "../contract/operator.ts";
-import { inWorkOrder, needsYouCount, stepsNeedingYou } from "./attention.ts";
+import { inWorkOrder, stepsNeedingYou } from "./attention.ts";
 import { composeDigest, sinceClock, sinceOf } from "./digest.ts";
 
 /** With no return to start from, the brief covers this much: the night. */
@@ -36,7 +36,9 @@ export function greeting(now: Date, timeZone?: string): string {
   return hour < 12 ? "Good morning." : hour < 18 ? "Good afternoon." : "Good evening.";
 }
 
-const count = (n: number) => (n === 1 ? "1 thing needs you." : `${n} things need you.`);
+const FIRST = "First for you";
+/** Whether a line names the operator's first thing: not said once nothing is left for them. */
+export const namesFirst = (line: string): boolean => line.startsWith(FIRST);
 
 /** The first item in the host's shared work order (src/loop/workPriority.ts rankReadyWork), as the brief needs it. */
 export type BriefFirst = { project: string; title: string; target?: { kind: string; id: string } };
@@ -82,8 +84,8 @@ export function composeBrief(
     (r.kind === "step" ? sameStep(first, stopped[i - digest.needYou.length]) : first.target ? first.target.id === r.id : r.title === first.title);
   const lead = rows.findIndex(leads);
   const needYou = lead > 0 ? [rows[lead], ...rows.filter((_, i) => i !== lead)] : rows;
-  const n = needsYouCount(cards, stopped);
-  const headline = `${greeting(now, timeZone)} ${n === 0 ? "Nothing needs you." : count(n)}`;
+  // No count here: what was put off is kept on the operator's device, so only the device has the one count (views/one.ts needCount).
+  const headline = greeting(now, timeZone);
 
   const when = `Since ${sinceClock(since, now, timeZone)}`;
   const changed =
@@ -93,13 +95,13 @@ export function composeBrief(
   const stopLine = (s: YourStep) => `“${clip(s.plan.title)}” in ${titleOf(s.project)} has stopped at your step “${clip(s.title)}”; ${waitWords(s)}.`;
   const firstStep = first ? stopped.find((s) => sameStep(first, s)) : undefined;
   const firstLine = firstStep
-    ? `First for you in ${titleOf(firstStep.project)}: your step “${clip(firstStep.title)}”. “${clip(firstStep.plan.title)}” has stopped at it; ${waitWords(firstStep)}.`
-    : first ? say(first, "First for you")
-      : digest.needYou[0] ? say(digest.needYou[0], "First for you") : undefined;
+    ? `${FIRST} in ${titleOf(firstStep.project)}: your step “${clip(firstStep.title)}”. “${clip(firstStep.plan.title)}” has stopped at it; ${waitWords(firstStep)}.`
+    : first ? say(first, FIRST)
+      : digest.needYou[0] ? say(digest.needYou[0], FIRST) : undefined;
   const otherStops = stopped.filter((s) => s !== firstStep);
   const firstFromStops = !firstLine && otherStops[0];
   const stopsLine = otherStops.length === 0 ? undefined
-    : `${firstFromStops ? "First for you: " : ""}${stopLine(otherStops[0])}${otherStops.length > 1 ? ` ${otherStops.length - 1} more ${otherStops.length === 2 ? "plan has" : "plans have"} stopped at you.` : ""}`;
+    : `${firstFromStops ? `${FIRST}: ` : ""}${stopLine(otherStops[0])}${otherStops.length > 1 ? ` ${otherStops.length - 1} more ${otherStops.length === 2 ? "plan has" : "plans have"} stopped at you.` : ""}`;
   const highlights = [
     firstLine,
     stopsLine,

@@ -8,6 +8,7 @@
 import { withoutCode } from "../design/titles.ts";
 import type { BoardStep, DecisionCard } from "../contract/operator.ts";
 import { needsYouNow } from "../design/attention.ts";
+import { needsSentence, type Needs } from "../views/one.ts";
 import { normalize, numberWord } from "./grammar.ts";
 import { cardSentence, plural } from "./sentences.ts";
 
@@ -52,15 +53,19 @@ export interface Waiting {
   steps: BoardStep[];
   /** A Project's title by slug. */
   title: (slug: string) => string;
+  /** The home screen's list (views/oneFacts.ts useNeeds), so what was put off isn't asked and the number is the same one. */
+  needs: Needs;
+  /** How many of those this menu can't hold, such as finished changes: they wait on the screen. */
+  elsewhere: number;
 }
 
 const end = (s: string) => s.trim().replace(/[.?!:;,]*$/, "");
 
-/** Cards that ask the operator something now, oldest first; then their own Focus Board steps not done or parked. */
-export function waitingItems({ cards, steps }: Waiting): { cards: DecisionCard[]; steps: BoardStep[] } {
+/** Of what needs the operator: the cards, oldest first; then their own Focus Board steps not done or parked. */
+export function waitingItems({ cards, steps, needs }: Pick<Waiting, "cards" | "steps" | "needs">): { cards: DecisionCard[]; steps: BoardStep[] } {
   return {
-    cards: cards.filter(needsYouNow).sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
-    steps: steps.filter((s) => s.kind === "you" && !s.doneAt && !s.parked)
+    cards: cards.filter((c) => needsYouNow(c) && needs.keys.has(`card:${c.id}`)).sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    steps: steps.filter((s) => s.kind === "you" && !s.doneAt && !s.parked && needs.keys.has(`step:${s.code}`))
   };
 }
 
@@ -104,12 +109,20 @@ export function topMenu(w: Waiting, page = 0): Menu {
   const n = items.length;
   return {
     title: "What needs you",
-    intro: n === 0 ? "Nothing needs you right now." : `${cap(plural(n, "thing"))} ${n === 1 ? "needs" : "need"} you.`,
+    // An answer just given is out of the list before the records are read again, so the number is counted from the list.
+    intro: needsSentence({ count: n + w.elsewhere || (w.needs.count === null ? null : 0), putOff: w.needs.putOff }) +
+      (w.elsewhere === 0 ? "" : n === 0 ? w.elsewhere === 1 ? " It waits on your screen." : " They wait on your screen." : ` ${w.elsewhere} ${w.elsewhere === 1 ? "waits" : "wait"} on your screen.`),
     items,
     prompt: n === 0 ? "" : more(n, page) ? "Say a number, or say more." : "Say a number.",
     page,
     level: "top"
   };
+}
+
+/** What needs the operator that the menu doesn't list. */
+export function elsewhereOf(w: Pick<Waiting, "cards" | "steps" | "needs">): number {
+  const { cards, steps } = waitingItems(w);
+  return Math.max(0, (w.needs.count ?? 0) - cards.length - steps.length);
 }
 
 /** A card's own menu: its options with their consequences, the recommended one named. */

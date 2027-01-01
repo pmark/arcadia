@@ -28,7 +28,7 @@ describe("the morning brief", () => {
       ])
     ];
     const brief = composeBrief(projects, [card("c1"), card("c2", { createdAt: ago(2) })], ago(9), NOW, TZ);
-    expect(brief.headline).toBe("Good morning. 2 things need you.");
+    expect(brief.headline).toBe("Good morning.");
     expect(brief.lines).toEqual([
       "Since yesterday 10:30 PM: 2 merged, 1 stuck.",
       "First for you in Number Trek: Add a sound library.",
@@ -41,16 +41,16 @@ describe("the morning brief", () => {
     expect(brief.at).toBe(NOW.toISOString());
   });
 
-  it("says Nothing needs you plainly, and names the newest merge when nothing is stuck", () => {
+  it("leaves the count to the screen, and names the newest merge when nothing is stuck", () => {
     const brief = composeBrief([trek([task("map", { title: "Level map", mergedAt: ago(3) })])], [card("c1", { answer: { optionId: "a", at: ago(1) } as never })], ago(9), NOW, TZ);
-    expect(brief.headline).toBe("Good morning. Nothing needs you.");
+    expect(brief.headline).toBe("Good morning.");
     expect(brief.lines).toEqual(["Since yesterday 10:30 PM: 1 merged, 0 stuck.", "Merged in Number Trek: Level map."]);
     expect(brief.needYou).toEqual([]);
   });
 
   it("has a line even on a quiet night", () => {
     const brief = composeBrief([trek([])], [], ago(9), NOW, TZ);
-    expect(brief.spoken).toBe("Good morning. Nothing needs you. Since yesterday 10:30 PM: nothing merged and nothing stuck.");
+    expect(brief.spoken).toBe("Good morning. Since yesterday 10:30 PM: nothing merged and nothing stuck.");
   });
 
   it("stays within five lines and 70 words, cutting long titles", () => {
@@ -82,7 +82,7 @@ describe("the morning brief", () => {
 
     it("counts with the cards, says the plan stopped at them and names what waits on it", () => {
       const brief = composeBrief(tasks(), [card("c1")], ago(9), NOW, TZ, { steps: [stop()] });
-      expect(brief.headline).toBe("Good morning. 2 things need you.");
+      expect(brief.headline).toBe("Good morning.");
       expect(brief.lines).toEqual([
         "Since yesterday 10:30 PM: nothing merged and nothing stuck.",
         "First for you in Number Trek: Add a sound library.",
@@ -103,9 +103,9 @@ describe("the morning brief", () => {
 
     it("counts a step and its card once, and names more stopped plans by number", () => {
       const about = card("c1", { taskId: "sign" });
-      expect(composeBrief(tasks(), [about], ago(9), NOW, TZ, { steps: [stop()] }).headline).toBe("Good morning. 1 thing needs you.");
+      expect(composeBrief(tasks(), [about], ago(9), NOW, TZ, { steps: [stop()] }).headline).toBe("Good morning.");
       const two = composeBrief(tasks(), [], ago(9), NOW, TZ, { steps: [stop(), stop({ project: "trek", taskId: "other", code: "YOU-OTHER", plan: { id: "q", title: "Sounds" } })] });
-      expect(two.headline).toBe("Good morning. 2 things need you.");
+      expect(two.headline).toBe("Good morning.");
       expect(two.lines[1]).toBe("First for you: “Ship to the store” in Number Trek has stopped at your step “Sign the store form”; “Upload the build” and 2 more steps wait on it. 1 more plan has stopped at you.");
       // Nothing waiting behind the stopped plan is "next up".
       expect(two.lines.some((l) => l.startsWith("Next up"))).toBe(false);

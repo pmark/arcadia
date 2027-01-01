@@ -168,7 +168,7 @@ describe("the morning brief over HTTP", () => {
       expect(brief.since).toBe("2026-12-14T06:30:00.000Z");
       expect(brief.at).toBe(clock.toISOString());
       expect(brief.needYou).toHaveLength(asking.length);
-      expect(brief.headline).toMatch(new RegExp(`${asking.length} things need you\\.$`));
+      expect(brief.headline).toMatch(/^Good \w+\.$/);
       expect(brief.merged.map((r) => r.at)).toContain("2026-12-14T10:00:00.000Z");
       expect(brief.lines[0]).toMatch(/^Since .+: \d+ merged, \d+ stuck\.$/);
       expect(brief.spoken).toBe([brief.headline, ...brief.lines].join(" "));
@@ -199,10 +199,10 @@ describe("the morning brief over HTTP", () => {
       const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
       const phone = createHttpSource(base);
       const pacific = await phone.brief!({ timeZone: "America/Los_Angeles" });
-      expect(pacific.headline).toMatch(/^Good morning\. /);
+      expect(pacific.headline).toMatch(/^Good morning\.$/);
       expect(pacific.lines[0]).toMatch(/^Since yesterday 10:30 PM: /);
       const london = await phone.brief!({ timeZone: "Europe/London" });
-      expect(london.headline).toMatch(/^Good afternoon\. /);
+      expect(london.headline).toMatch(/^Good afternoon\.$/);
       expect(london.lines[0]).toMatch(/^Since 6:30 AM: /);
       // With no zone given, the client sends this device's own.
       const device = Intl.DateTimeFormat().resolvedOptions().timeZone;

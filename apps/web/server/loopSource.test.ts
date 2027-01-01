@@ -127,8 +127,9 @@ describe("loop source", () => {
     expect(p.projects.find((x) => x.slug === "ppn")?.health).toBe("attention");
     expect(p.projects.find((x) => x.slug === "rebuster")).toMatchObject({ paused: true, summary: "Paused." });
     const w = await source.weather();
-    // The one rule for amber: every open card with options counts, the given-up failure card (Retry / Set aside) included.
-    expect(w).toMatchObject({ health: "attention", line: "5 cards wait for you." });
+    // How Arcadia is doing, never a second count of what needs the operator; a failure whose card asks them is no alarm as well.
+    expect(w.health).not.toMatch(/attention|failed/);
+    expect(w.line).not.toMatch(/for you|needs? you/);
   });
 
   it("reads cards once for all projects and respects open and answered failure cards", async () => {

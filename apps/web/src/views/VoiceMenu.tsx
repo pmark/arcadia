@@ -10,7 +10,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { BoardStep, DecisionCard } from "../contract/operator.ts";
 import { useRead, useWrite } from "../client/data.tsx";
 import { hostVoice, unlockedPlayer } from "../client/catchUp.ts";
-import { cardMenu, cardVoice, changes, stepVoice, confirms, hear, isEcho, menuPrompt, menuSentence, pageItems, readBack, stepMenu, topMenu, type Menu, type MenuAction, type MenuItem, type Waiting } from "../voice/menu.ts";
+import { cardMenu, cardVoice, changes, stepVoice, confirms, hear, elsewhereOf, isEcho, menuPrompt, menuSentence, pageItems, readBack, stepMenu, topMenu, type Menu, type MenuAction, type MenuItem, type Waiting } from "../voice/menu.ts";
+import { NEEDS_UNKNOWN } from "./one.ts";
+import { useNeeds } from "./oneFacts.ts";
 import { listenForAnswer, openMic, pickEars, type EarsKind } from "../voice/ears.ts";
 import { earcon, speak as deviceSpeak, stopSpeaking } from "../voice/speech.ts";
 
@@ -38,19 +40,23 @@ export function VoiceMenu() {
   const { run } = useWrite();
 
   const title = useCallback((slug: string) => portfolio.data?.projects.find((p) => p.slug === slug)?.title ?? slug, [portfolio.data]);
-  const waiting = useCallback((c: DecisionCard[], b: BoardStep[]): Waiting => ({ cards: c, steps: b, title }), [title]);
+  const live = useRef({ cards: [] as DecisionCard[], steps: [] as BoardStep[] });
+  live.current = { cards: cards.data ?? [], steps: board.data?.steps ?? [] };
+  const needs = useNeeds();
+  const seen = useRef(needs);
+  seen.current = needs;
+  const needed = [needs.count, needs.putOff, ...needs.keys].join("\n");
+  const waiting = useCallback((c: DecisionCard[], b: BoardStep[]): Waiting => ({ cards: c, steps: b, title, needs: seen.current, elsewhere: elsewhereOf({ ...live.current, needs: seen.current }) }), [title]);
 
   const [phase, setPhase] = useState<Phase>("off");
-  const [menu, setMenu] = useState<Menu>(() => topMenu({ cards: [], steps: [], title: (s) => s }));
+  const [menu, setMenu] = useState<Menu>(() => topMenu({ cards: [], steps: [], title: (s) => s, needs: NEEDS_UNKNOWN, elsewhere: 0 }));
   const [caption, setCaption] = useState("");
   const [ears, setEars] = useState<EarsKind | null>(null);
 
-  const live = useRef({ cards: [] as DecisionCard[], steps: [] as BoardStep[] });
-  live.current = { cards: cards.data ?? [], steps: board.data?.steps ?? [] };
   // Before a session, the screen shows the live top menu.
   useEffect(() => {
     if (phase === "off") setMenu(topMenu(waiting(live.current.cards, live.current.steps)));
-  }, [phase, cards.data, board.data, waiting]);
+  }, [phase, cards.data, board.data, needed, waiting]);
 
   const session = useRef<Session | null>(null);
 

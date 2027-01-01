@@ -19,6 +19,7 @@ import { withNames } from "../contract/personaNames.ts";
 import { agoWords, everythingWords, lately, moving, type Lately } from "../design/everything.ts";
 import { withoutCode } from "../design/titles.ts";
 import { frontProject, frontTitle, needCount, restWords, type Front } from "./one.ts";
+import { OneCause } from "./One.tsx";
 import { useLater, useOneFacts } from "./oneFacts.ts";
 
 /** Rows shown before the rest fold away. */
@@ -27,16 +28,16 @@ const FIRST = 6;
 const NONE = "";
 
 /** Where one tap on a request goes: the place it is answered. */
-export function frontHref(front: Front): string {
+export function frontHref(front: Exclude<Front, { kind: "cause" }>): string {
   if (front.kind === "merge") return "#/merge";
   if (front.kind === "site") return siteHref(front.site.project);
   if (front.kind === "work") return priorityHref(front.work);
-  return askHref(front.kind === "cause" ? front.cause.members[0].card.id : front.card.id);
+  return askHref(front.card.id);
 }
 
 export function EverythingPage() {
   const facts = useOneFacts();
-  const [later] = useLater(facts);
+  const [later, setLater] = useLater(facts);
   const releases = useRead("releases", (s) => s.releases?.() ?? Promise.resolve(null));
   const { portfolio, cards, fronts, held, ready, known, unsure } = facts;
   const now = Date.now();
@@ -62,8 +63,8 @@ export function EverythingPage() {
       <Stale read={cards} />
       {fronts.length + held.length > 0 && (
         <Part id="everything-needs" title="Needs you">
-          <Requests fronts={asks} projectOf={projectOf} />
-          {put.length > 0 && <TapFold title={`You put off ${put.length}`}><Requests fronts={put} projectOf={projectOf} /></TapFold>}
+          <Requests fronts={asks} projects={projects} projectOf={projectOf} onLater={(key) => setLater(new Set([...later, key]))} />
+          {put.length > 0 && <TapFold title={`You put off ${put.length}`}><Requests fronts={put} projects={projects} projectOf={projectOf} /></TapFold>}
           {held.length > 0 && (
             <TapFold title={`${held.length} ${held.length === 1 ? "waits" : "wait"} for something else first`}>
               <ProjectGroups items={held} projectOf={projectOf} keyOf={({ id }) => id}>{(card) => <TapRow to={askHref(card.id)}>{withNames(withoutCode(card.title))}</TapRow>}</ProjectGroups>
@@ -141,9 +142,14 @@ function Some<T>({ items, more, children }: { items: readonly T[]; more: string;
   return <>{children(first)}{rest.length > 0 && <TapFold title={`${rest.length} more ${more}`}>{children(rest)}</TapFold>}</>;
 }
 
-function Requests({ fronts, projectOf }: { fronts: readonly Front[]; projectOf: (slug: string) => ProjectSummary | null }) {
+function Requests({ fronts, projects, projectOf, onLater }: { fronts: readonly Front[]; projects: ProjectSummary[]; projectOf: (slug: string) => ProjectSummary | null; /** "Not now"; left out for what was put off already. */ onLater?: (key: string) => void }) {
   const rows = fronts.map((front) => ({ front, project: frontProject(front) ?? NONE }));
-  const row = ({ front }: { front: Front }) => <TapRow to={frontHref(front)}>{withNames(frontTitle(front))}</TapRow>;
+  // Several requests with one cause are answered once, here: no single one of them says what stopped them all.
+  const row = ({ front }: { front: Front }) => front.kind === "cause" ? (
+    <TapFold title={withNames(frontTitle(front))}>
+      <OneCause inList cause={front.cause} projects={projects} projectOf={(slug) => (slug ? projectOf(slug) : null)} onLater={onLater && (() => onLater(front.key))} />
+    </TapFold>
+  ) : <TapRow to={frontHref(front)}>{withNames(frontTitle(front))}</TapRow>;
   const shared = rows.filter(({ project }) => project === NONE);
   const own = rows.filter(({ project }) => project !== NONE);
   return (
