@@ -258,12 +258,12 @@ describe("what a started plan already said it leaves out", () => {
       expect((await holds(undefined, { ...old, ...change }))(), JSON.stringify(change)).toHaveLength(1);
   });
 
-  it("covers a plan started from a Start it? card", async () => {
+  it("covers a plan started from a Start it? card", () => {
     const { api } = setup();
     const { id } = api.savePlan("trail", { plan: second([NO_SOUND]), place: { to: "draft" } }).plan;
     api.askToStartPlan("trail", id);
     const card = api.listCards({ open: true }).find((item) => item.questionKey.includes(id))!;
-    await api.answerCard(card.id, { optionId: card.options.find((option) => option.id.startsWith("start"))!.id });
+    api.answerCard(card.id, { optionId: card.options.find((option) => option.id.startsWith("start"))!.id });
     expect(api.getProject("trail").plans.find((plan) => plan.id === id)!.acceptedGaps).toEqual([NO_SOUND]);
   });
 
