@@ -70,6 +70,8 @@ const PR_NUMBER = /\b(?:PR|pull request)\s*#?\s*(\d{1,6})\b/gi;
 /** Words that point back at something just said ("make it bigger", "that too"). */
 const REQUEST_MODIFIERS = /^(?:(?:please|just|also|(?:can|could|would) you|go ahead and)\s+)*/i;
 const POINTS_BACK = /^(?:get rid of\s+|(?:\S+\s+){0,2})(?:it|its|this|that|these|those|them)\b|^(?:simpler|bigger|smaller|larger|less|more|one more)\b/i;
+/** Agreement or filler before the real request ("yes, delete it", "ok so publish that"). */
+const ACKNOWLEDGEMENTS = /^(?:(?:ok(?:ay)?|yes|yeah|yep|yup|sure|alright|all right|right|fine|great|good|cool|then|so|now|well)\b[\s,!.:;-]*)*/i;
 const CONSEQUENTIAL = /^(?:delete|erase|purge|wipe|drop|destroy|remove|publish|deploy|submit|merge|send|charge|pay|spend|buy|transfer|overwrite|revoke|reset|get rid of|make (?:it|this|that) public)\b/i;
 
 const norm = (text: string) => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
@@ -122,7 +124,7 @@ export function readThreadPlainly(text: string, ctx: RouteContext): RoutedMessag
     const tasks = last?.parts.flatMap((p) => p.kind === "started" ? p.tasks : []) ?? [];
     const choices = ctx.tasks.filter((t) => tasks.includes(t.id)).map((t) => ({ key: threadKey({ kind: "task", id: t.id }), title: t.title }));
     if (choices.length > 1) return clarify(choices.slice(0, ROUTE_CHOICES), "Which thread do you mean?");
-    if (text.split(/[.;]|\band\s+/i).some((clause) => CONSEQUENTIAL.test(clause.trim().replace(REQUEST_MODIFIERS, "")))) {
+    if (text.split(/[.;,!?]|\b(?:and|then)\s+/i).some((clause) => CONSEQUENTIAL.test(clause.trim().replace(ACKNOWLEDGEMENTS, "").replace(REQUEST_MODIFIERS, "")))) {
       const choices = choicesFor([about ? threadKey(about) : null], routeCandidates(ctx));
       return clarify(choices, "Which thread should this affect?", about ?? undefined);
     }
