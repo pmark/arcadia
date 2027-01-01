@@ -1026,6 +1026,25 @@ describe("the newest merge, built by itself", () => {
     expect(fake.wrangler.mock.calls.length).toBe(sends);
   });
 
+  it("keeps Publish for a newest version that is only known to be live by its files", async () => {
+    let at = Date.now();
+    const fake = cloud();
+    const { sites: made, repo } = await watched(project(), fake, { now: () => new Date(at) });
+    await publishNow(made);
+    commit(repo, "src/site.css", "body{color:red}", "Make it red");
+    const front = readFileSync(join(repo, "src/index.html"));
+    fake.network.get.mockImplementation(async (url) => ({
+      status: 200, type: "text/html", location: null, close: () => {},
+      body: (async function* () { yield url.pathname === "/" ? front : Buffer.from("body{color:red}"); })()
+    }));
+    at += 10 * 60_000;
+    for (let i = 0; i < 4; i++) await made.look("rover");
+    const view = await made.open("rover");
+    expect(view.latest).toMatchObject({ state: "same", liveElsewhere: true, liveBehind: 0 });
+    expect(view.preview!.press).toBeTruthy();
+    expect(made.waiting()).toEqual([]);
+  });
+
   it("doesn't take one old page from a cache for another publish", async () => {
     let at = Date.now();
     const fake = cloud();

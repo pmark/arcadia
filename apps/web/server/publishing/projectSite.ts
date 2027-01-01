@@ -38,7 +38,7 @@ import { jsonc, labSiteOn, writeDoc, type Doc } from "../labSite.ts";
 import { buildSitePieces, labWorker, parsePlayCounts, OUT } from "../labSitePublish.ts";
 import { fetchPublic, type FetchOptions } from "../publicFetch.ts";
 import { changePieces, hasPieceManifest, pieceDocument, pieceRevision, pieceView, readPieceCover, type PieceDraft } from "./projectPieces.ts";
-import { liveVersion, PRINTS_KEPT, type SitePrint } from "./siteVersions.ts";
+import { liveVersion, PRINTS_KEPT, type Served, type SitePrint, workerPaths } from "./siteVersions.ts";
 import { commitMarker, readMarkers, sendSite, siteAddress, versionMarker, type Wrangler } from "./site.ts";
 
 const fail = (message: string) => new OperatorError("conflict", message);
@@ -55,6 +55,8 @@ const OPEN_LOOK_MS = 10_000;
 const READY_PING_MS = 15 * 60_000;
 /** The newest merges built again, one a look, to name a live version that carries no mark. */
 const VERSIONS_BUILT = 15;
+/** How long a version named by all its files stands on the ones that merges changed, before every file is read again. */
+const FILES_STAND_MS = 6 * 60 * 60_000;
 /** Changes that never reach a visitor, whatever the site's Worker does. */
 const NOT_SERVED = [":(exclude,icase)*.md", ":(exclude).github"];
 const PIECE_WORKER = "arcadia-piece-worker.mjs";
@@ -331,6 +333,7 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
   const pinged = new Map<string, number>();
   /** Sites whose live version is being worked out from its files. */
   const naming = new Set<string>();
+  const filesRead = new Map<string, { sha: string; front: string; at: number }>();
   const printed = new Map<string, Map<string, SitePrint>>();
   /** What the address answered once that differs from this host's publish: believed when the next read says it too. */
   const doubted = new Map<string, string>();
@@ -509,7 +512,8 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
       if (!live?.elsewhere && record?.buildId === kept.id) return "live";
       if (kept.missing.length || kept.refused?.length) return "refused";
       // Another way already put the newest merge up.
-      if (live?.elsewhere && live.sha === head.sha) return "live";
+      // Named by its files alone, something they don't show (its Worker) may still differ: publishing stays possible.
+      if (live?.elsewhere && live.sha === head.sha) return seen.get(slug)?.front && kept.press ? "same" : "live";
       if (!kept.press && !sending.has(slug)) return "behind";
       return kept.quiet && kept.basis === liveKey(slug) ? "same" : "ready";
     }
@@ -675,21 +679,31 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
     const all = merged.out.split("\n").filter(Boolean);
     const from = all.indexOf(record.sha);
     const commits = from === -1 ? all : all.slice(0, from + 1);
-    const read = async (path: string): Promise<string | null> => {
+    const read = async (path: string): Promise<Served> => {
       const url = new URL(path, record.address);
       url.searchParams.set("build", randomBytes(6).toString("hex"));
       try {
         return sha256((await fetchPublic(url.href, { timeoutMs: 15_000, ...opts.fetch, maxRedirects: 0, maxBytes: 30_000_000 })).body);
       } catch (error) {
-        if (error instanceof Error && / answered 4(04|10)\.$/.test(error.message)) return null;
+        const why = error instanceof Error ? error.message : "";
+        if (/ answered 4(04|10)\.$/.test(why)) return null;
+        // An answer, but not the file: a redirect, a sign-in, or more than is read. One that is the host's trouble is asked again later.
+        if (/ answered [1-4]\d\d\.$|too many redirects|larger than/.test(why) && !/ answered 4(08|29)\./.test(why)) return undefined;
         throw error;
       }
     };
-    const version = await liveVersion(commits, printsOf(slug), answer.front, read, VERSIONS_BUILT);
+    const last = filesRead.get(slug);
+    const whole = last?.front === answer.front && now().getTime() - last.at < FILES_STAND_MS ? last.sha : null;
+    const version = await liveVersion(commits, printsOf(slug), answer.front, read, VERSIONS_BUILT, whole).catch((error: unknown) => {
+      // Nothing is being worked out while the address doesn't answer.
+      naming.delete(slug);
+      throw error;
+    });
     // Read again, or published, while the files were compared: the next look starts from that.
     if (seen.get(slug) !== answer) return false;
     if (version.settled) {
       naming.delete(slug);
+      if (version.sha && version.sha !== whole) filesRead.set(slug, { sha: version.sha, front: answer.front, at: now().getTime() });
       seen.set(slug, { ...answer, sha: version.sha, told: true });
       return version.sha !== answer.sha;
     }
@@ -849,7 +863,7 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
     if (!draft) {
       const prints = printsOf(slug);
       prints.delete(sha);
-      prints.set(sha, { sha, how: howBuilt(settings), files: Object.fromEntries(files.map((file) => [file, sha256(readFileSync(join(outDir, file)))])) });
+      prints.set(sha, { sha, how: howBuilt(settings), files: Object.fromEntries(files.map((file) => [file, sha256(readFileSync(join(outDir, file)))])), worker: workerPaths(ownConfig ? readText(join(copy, ownConfig)) : null) });
       keepPrints(slug);
     }
     return { ownConfig, pieces, outDir, files };
