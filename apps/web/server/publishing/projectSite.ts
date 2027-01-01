@@ -75,6 +75,9 @@ export const runGroup: Run = (file, args, opts) => new Promise((resolve) => {
   const timer = setTimeout(() => {
     late = true;
     end();
+    // A helper that left the group may still hold the output open; the build's turn is over all the same.
+    child.stdout.destroy();
+    child.stderr.destroy();
   }, opts.timeoutMs);
   process.once("exit", end);
   const take = (chunk: Buffer) => { out = (out + chunk.toString("utf8")).slice(-OUTPUT_KEPT); };

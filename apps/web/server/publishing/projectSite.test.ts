@@ -993,6 +993,12 @@ describe("the newest merge, built by itself", () => {
     }).toThrow());
   });
 
+  it.skipIf(process.platform !== "linux")("ends a build's turn even when a helper that left its group holds the output", async () => {
+    const from = Date.now();
+    expect((await runGroup("/bin/sh", ["-c", "setsid sleep 4 & echo built; wait"], { cwd: tmpdir(), env: { PATH: process.env.PATH }, timeoutMs: 500 })).ok).toBe(false);
+    expect(Date.now() - from).toBeLessThan(3000);
+  });
+
   it("builds nothing by itself until it is told to watch", async () => {
     const { sites: made } = sites(project(), cloud());
     await made.save("rover", SETTINGS);

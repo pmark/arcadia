@@ -212,12 +212,26 @@ function previewWords({ preview, latest }: ProjectSiteView, state: ProjectSiteSt
   return `${latest.previewBehind ? `${changes(latest.previewBehind)} behind` : "The newest"} (${built})`;
 }
 
-/** The build last opened with Look at it, by site: kept while a card comes and goes, so a newer build never takes its place unsaid. */
-const lookedAt = new Map<string, string>();
+/** The build last opened with Look at it, by site: kept for the tab, through a card coming and going or the page loading again, so a newer build never takes its place unsaid. */
+const lookedKey = (slug: string) => `arcadia-site-looked:${slug}`;
+function lastLookedAt(slug: string): string | null {
+  try {
+    return sessionStorage.getItem(lookedKey(slug));
+  } catch {
+    return null;
+  }
+}
+function keepLookedAt(slug: string, build: string): void {
+  try {
+    sessionStorage.setItem(lookedKey(slug), build);
+  } catch {
+    // Without storage it holds while the card is on screen.
+  }
+}
 
 /** The whole job on one card: where the site stands, the newest version to look at, and Publish. */
 function Now({ view, name, state, busy, build, publish }: { view: ProjectSiteView; /** Said first where the card stands away from its project. */ name?: string; state: ProjectSiteState | "none"; busy: string | null; build: () => void; publish: (build: string, press: string) => void }) {
-  const [looked, setLooked] = useState<string | null>(lookedAt.get(view.project) ?? null);
+  const [looked, setLooked] = useState<string | null>(() => lastLookedAt(view.project));
   const preview = view.preview;
   const { latest } = view;
   // Only the newest version is offered: an older preview is never the one to look at or publish.
@@ -226,6 +240,11 @@ function Now({ view, name, state, busy, build, publish }: { view: ProjectSiteVie
   const seen = looked === offered?.id;
   // Previews build themselves, so one may arrive while the operator reads the last: that one needs its own look before Publish.
   const replaced = !!offered && !!looked && !seen && looked !== view.live?.buildId;
+  const look = () => {
+    if (!offered) return;
+    keepLookedAt(view.project, offered.id);
+    setLooked(offered.id);
+  };
   const ready = !!offered?.press && blocked.length === 0;
   const canPublish = ready && !replaced;
   return (
@@ -242,7 +261,7 @@ function Now({ view, name, state, busy, build, publish }: { view: ProjectSiteVie
       {replaced && ready && <p className="t-small" role="status">A newer version was built since you looked. Look at this one to publish it.</p>}
       {latest?.problem && <p className="t-small">{latest.problem}</p>}
       <div className="row row-wrap site-actions">
-        {offered && <a className={`btn${ready && !seen && state === "ready" ? " btn-primary" : ""}`} href={offered.href} target="_blank" rel="noopener noreferrer" onClick={() => { lookedAt.set(view.project, offered.id); setLooked(offered.id); }}>Look at it</a>}
+        {offered && <a className={`btn${ready && !seen && state === "ready" ? " btn-primary" : ""}`} href={offered.href} target="_blank" rel="noopener noreferrer" onClick={look} onAuxClick={look} onContextMenu={look}>Look at it</a>}
         {offered && canPublish && (
           <button type="button" className={`btn${seen && state === "ready" ? " btn-primary" : ""}`} disabled={!!busy}
             onClick={(event) => { if (event.nativeEvent.isTrusted && offered.press) publish(offered.id, offered.press); }}>
