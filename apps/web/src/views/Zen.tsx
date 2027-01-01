@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { DecisionCard, ProjectSummary, RankedWork } from "../contract/operator.ts";
-import { notifyWrote, useBump, useOverHttp, useRead, useSource } from "../client/data.tsx";
+import { notifyWrote, useAskAgain, useBump, useOverHttp, useRead, useSource } from "../client/data.tsx";
 import { answerSoon, sendNow, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
 import { go, href, usePlace } from "../client/router.ts";
 import { lastLooked, lastProject, setLastProject } from "../client/zen.ts";
@@ -73,7 +73,7 @@ export function Zen() {
   const overHttp = useOverHttp();
   const connected = useHostReachable();
   const fresh = useHomeReadsLive();
-  useHomeReadRetry(overHttp, useBump());
+  useHomeReadRetry(overHttp, useAskAgain());
   const live = !overHttp || (fresh && portfolio.state === "ready" && cards.state === "ready" && priority.state === "ready");
   const [selected, setSelected] = useState<SelectedRequest | null>(lastSelectedRequest);
   const [screen, setScreen] = useState<Screen>(selected ? "asks" : "home");
@@ -100,7 +100,7 @@ export function Zen() {
   }, [screen, selected, cards.data, left]);
   if (composing) return <ZenStart projects={p?.projects ?? []} live={live} onDone={() => go({ name: "board", step: null, home: "zen" })} />;
   // Never "All calm" before the asks are read: not knowing isn't calm.
-  if (!p || !cards.data || priority.state === "reading") {
+  if (!p || !cards.data || (priority.state === "reading" && !priority.data)) {
     const failed = portfolio.state === "error" || cards.state === "error";
     return (
       <section className="zen" aria-busy="true">

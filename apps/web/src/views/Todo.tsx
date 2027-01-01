@@ -6,7 +6,7 @@ import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { SwipeCard, useLeaving, type Side } from "../components/SwipeCard.tsx";
 import { TapRow } from "../components/TapRow.tsx";
 import { PRIORITY_STALE, priorityHref, useWorkPriority } from "../components/WorkPriority.tsx";
-import { useBump, useOverHttp, useRead, useSourceWithRefresh } from "../client/data.tsx";
+import { useAskAgain, useOverHttp, useRead, useSourceWithRefresh } from "../client/data.tsx";
 import { useHomeReadRetry, useHomeReadsLive } from "../client/network.ts";
 import { usePrFlow } from "../client/prFlow.ts";
 import { href } from "../client/router.ts";
@@ -34,7 +34,7 @@ export function TodoPage() {
   const { view: flow } = usePrFlow();
   const overHttp = useOverHttp();
   const fresh = useHomeReadsLive();
-  useHomeReadRetry(overHttp, useBump());
+  useHomeReadRetry(overHttp, useAskAgain());
   const live = !overHttp || (fresh && priority.state === "ready");
   if (!priority.data?.next) {
     return (

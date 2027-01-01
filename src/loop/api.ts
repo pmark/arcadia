@@ -277,6 +277,10 @@ function takeBack(step: BoardStep, moved: DayFitRecord["moved"][number]): void {
   if (moved.cameBack) step.cameBack = moved.cameBack;
 }
 
+/** A board step's task, when it was launched, from projects already read: reading a big project again for every step is most of what a page waits for. */
+const taskIn = (projects: ReadonlyMap<string, LoopProject>) => (step: BoardStep): LoopTask | undefined =>
+  step.taskId ? projects.get(step.project)?.tasks.find((task) => task.id === step.taskId) : undefined;
+
 export interface ReadContext { stateDir: string; env: NodeJS.ProcessEnv; now: Date; waits: WaitMemory }
 
 export class LoopApi {
@@ -864,9 +868,10 @@ export class LoopApi {
     const now = this.clock();
     // Only what some process will really start: without one, each keeps its press.
     const starting = new Set(passedLately(this.store.stateDir, now) ? this.selfStarting().map(({ code }) => code) : []);
-    return nextSteps({ ranked, steps, done: codes((step) => this.boardStepDone(step)), held: codes((step) => !!this.boardTaskOf(step)?.onHold),
+    const taskOf = taskIn(projects);
+    return nextSteps({ ranked, steps, done: codes((step) => this.boardStepDone(step, taskOf)), held: codes((step) => !!taskOf(step)?.onHold),
       starts: starting,
-      started: codes((step) => step.kind !== "you" && startedByItself(this.boardTaskOf(step), now)),
+      started: codes((step) => step.kind !== "you" && startedByItself(taskOf(step), now)),
       moving: new Set([...projects.values()].filter(({ tasks }) => tasks.some(({ status }) => status === "running")).map(({ slug }) => slug)),
       projects: [...projects.values()], since: this.waitingSince(), answers, choice: this.focusChoice()?.id, now });
   }
@@ -2906,8 +2911,9 @@ export class LoopApi {
     const { board, unknown } = readWorkBoard(this.store.stateDir);
     if (!board || unknown) return [];
     const steps = board.steps.filter((step) => !damaged.has(step.project));
-    const isOpen = (step: BoardStep) => !step.doneAt && !step.letGo && !this.boardStepDone(step);
-    return steps.filter((step) => step.kind !== "you" && isOpen(step) && mayStartIn(projects.get(step.project)) && pressReason(step, this.boardTaskOf(step)) === null && !before(step, steps, isOpen, () => false));
+    const taskOf = taskIn(projects);
+    const isOpen = (step: BoardStep) => !step.doneAt && !step.letGo && !this.boardStepDone(step, taskOf);
+    return steps.filter((step) => step.kind !== "you" && isOpen(step) && mayStartIn(projects.get(step.project)) && pressReason(step, taskOf(step)) === null && !before(step, steps, isOpen, () => false));
   }
 
   /**

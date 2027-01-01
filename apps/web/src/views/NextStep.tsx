@@ -6,7 +6,7 @@ import { ProjectGroups, ProjectName } from "../components/ProjectGroups.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { PRIORITY_STALE, priorityHref, useWorkPriority } from "../components/WorkPriority.tsx";
-import { useBump, useOverHttp, useRead, useSourceWithRefresh, useWrite } from "../client/data.tsx";
+import { useAskAgain, useOverHttp, useRead, useSourceWithRefresh, useWrite } from "../client/data.tsx";
 import { launchRefusal, mayAskAgain, pendingLaunch } from "../client/launchProgress.ts";
 import { newLaunch, sendLaunch } from "../client/launchStep.ts";
 import { homeReadsLive, useHomeReadRetry, useHomeReadsLive } from "../client/network.ts";
@@ -53,7 +53,7 @@ export function NextStepPage() {
   const { sites } = useSitesWaiting();
   const overHttp = useOverHttp();
   const fresh = useHomeReadsLive();
-  useHomeReadRetry(overHttp, useBump());
+  useHomeReadRetry(overHttp, useAskAgain());
   const live = !overHttp || (fresh && priority.state === "ready");
   if (!priority.data?.next) {
     return (

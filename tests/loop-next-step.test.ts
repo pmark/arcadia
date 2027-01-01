@@ -1,7 +1,7 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { calculatePriority } from "../apps/web/server/priority.ts";
 import { timeBox } from "../apps/web/src/design/timeBox.ts";
 import { comesBack, LONG_WAIT_DAYS, nextSteps, type NextInput, type NextStep } from "../src/loop/nextStep.js";
@@ -168,4 +168,25 @@ it("fits a sitting best first, never counts an untimed step, and leaves the Mac'
   const at = (phone: boolean) => { const { steps, ...rest } = timeBox(order, 16, phone); return { ids: steps.map(({ id }) => id), ...rest }; };
   expect(at(false)).toEqual({ ids: ["a", "d", "e"], minutes: 16, untimed: 1 });
   expect(at(true)).toEqual({ ids: ["a", "e"], minutes: 11, untimed: 1 });
+});
+
+it("works out the next step from one read of each project, however many steps were launched", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "arcadia-next-"));
+  dirs.push(dir);
+  const { api } = nextStepState(dir);
+  const { ranked } = calculatePriority(api, true)!;
+  const reads = () => {
+    const spy = vi.spyOn(api.store, "readProject");
+    const { order } = api.nextSteps(ranked);
+    const count = spy.mock.calls.length;
+    spy.mockRestore();
+    return { count, order };
+  };
+  const before = reads();
+  const file = path.join(api.store.stateDir, "board.json");
+  const board = JSON.parse(readFileSync(file, "utf8"));
+  for (const step of board.steps) step.taskId ??= "task_launched_before";
+  writeFileSync(file, JSON.stringify(board));
+  expect(reads().count).toBe(before.count);
+  expect(before.order.length).toBeGreaterThan(0);
 });

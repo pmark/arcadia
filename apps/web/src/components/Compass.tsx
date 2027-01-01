@@ -187,6 +187,15 @@ export function Compass({ project, cards, people, rows }: { project: LoopProject
     </div>
   );
 
+  // The order decides which page this is. Until it has answered once, say so: an older host's page would flash first.
+  if (priority.state === "reading" && !priority.data) {
+    return (
+      <section className="compass panel stack" aria-label="Where this project stands" aria-busy="true">
+        <p className="t-title">One moment.</p>
+      </section>
+    );
+  }
+
   // The host's shared status leads: one step, the goal, then Arcadia's read behind a row.
   if (shared) {
     return (

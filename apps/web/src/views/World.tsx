@@ -51,6 +51,8 @@ const BARE_KEY = "arcadia.world.bare";
 /** Long enough to fly there and see it go; also the least time between two moves of the view. */
 const LAUNCH_MS = 8_000;
 /** Home base's key: what needs the operator and belongs to no one project. */
+/** What the page says before the host has answered once. */
+const MOMENT = "One moment.";
 const HOME = "";
 
 const read = (key: string): string | null => {
@@ -209,8 +211,10 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   // The scene waits for the first full read, so its replay starts from facts. After that it stays while Arcadia is out of reach, and says so.
   const started = useRef(false);
   if (known) started.current = true;
-  const lost = !known && (overHttp && !connected ? "Arcadia can't be reached right now." : started.current ? "Checking for current work." : portfolio.state === "error" || facts.cards.state === "error" ? "Arcadia couldn't check everything." : "One moment.");
-  const sentence = lost || (world ? worldWords(world) : "One moment.");
+  const lost = !known && (overHttp && !connected ? "Arcadia can't be reached right now." : started.current ? "Checking for current work." : portfolio.state === "error" || facts.cards.state === "error" ? "Arcadia couldn't check everything." : MOMENT);
+  // Opened again, the list stands as it was last read while the host is asked. Nothing on it can be acted on until then.
+  const settling = flat && !!world && lost === MOMENT;
+  const sentence = lost || (world ? worldWords(world) : MOMENT);
   const rover = world?.rovers.find(({ slug }) => slug === close) ?? null;
   const base = close === HOME ? world?.home ?? null : null;
   const visiting = rover || base ? close : null;
@@ -469,11 +473,11 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   const opened = more !== null && more === spotKey;
 
   return (
-    <div className="world" data-alone={alone ? "" : undefined} data-lost={lost ? "" : undefined} data-flat={flat ? "" : undefined} data-says={launching || grounded || refused !== null || lost || answering ? "" : undefined}>
+    <div className="world" data-alone={alone ? "" : undefined} data-lost={lost && !settling ? "" : undefined} data-flat={flat ? "" : undefined} data-says={launching || grounded || refused !== null || (lost && !settling) || answering ? "" : undefined}>
       {!flat && started.current && world && <Scene world={{ ...world, rovers: drawn }} live={!lost && !sheet} still={paused} close={visiting} look={look} part={lookPart} quick={launching} launch={launched ? (above ? `${cheer.length}${cheer.at(-1)!.key}\n*` : `${launched.key}\n${launched.look}`) : cheer.length || next ? "hold" : null} shown={shown} onPick={(slug, bot) => (slug === null ? zoomOut() : bot ? goTo(slug, bot, { play: false }) : goTo(slug))} onTouch={() => setHeld((n) => n + 1)} onPlain={toggle} onFail={() => setUndrawn(true)} />}
       {alone && <button type="button" className="btn world-show" onClick={() => { toggle(); words.current?.focus(); }}>Show the controls</button>}
       {alone && hint && <p className="t-small world-hint" onAnimationEnd={() => setHint(false)}>Tap open ground to bring everything back.</p>}
-      <h1 ref={words} className={lost || (flat && !priority.data?.next) || (world?.unchecked && !flat) || world?.rovers.length === 0 ? "t-heading world-words" : "sr-only"} tabIndex={-1}>
+      <h1 ref={words} className={(lost && !settling) || (flat && !priority.data?.next) || (world?.unchecked && !flat) || world?.rovers.length === 0 ? "t-heading world-words" : "sr-only"} tabIndex={-1}>
         <span role="status">{bare ? "No projects yet." : sentence}</span>
       </h1>
       {flat && world && <WorldList world={world} asked={asked} next={priority.data?.next ?? null} projects={projects} live={!lost} released={shipped} maybeMore={!!releases?.unread.length} handled={handledLine(handled, new Date())} stuck={stuck?.fix ? stuck : null} onFix={(pr) => void sendFixes([pr])} onRovers={undrawn ? null : swap} onOpen={open} onLater={(key) => keepLater(new Set([...later, key]))} />}
@@ -520,8 +524,8 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
           {(card || told) && !flat && !lost ? <SpotCard key={spotKey} words={(card ?? told)!} note={note} label={card ? "What is happening here" : `Status report ${tour.at + 1} of ${stops.length}`} more={opened} onMore={(on) => setMore(on ? spotKey : null)} /> : stop && <Caption stop={stop} label={`Status report ${tour.at + 1} of ${stops.length}`} />}
           <div className="world-three">
             {!flat && !lost && asks.length > 0 && <button type="button" className="btn btn-large" onClick={isReady}>I'm ready</button>}
-            {!lost && projects.length > 0 && <button type="button" className="btn btn-large" aria-haspopup="dialog" onClick={() => setElsewhere("write")}>Say anything</button>}
-            {lost ? <a className="btn" href={href({ name: "diary" })}>Operator diary</a> : other}
+            {(!lost || settling) && projects.length > 0 && <button type="button" className="btn btn-large" aria-haspopup="dialog" onClick={() => setElsewhere("write")}>Say anything</button>}
+            {lost && !settling ? <a className="btn" href={href({ name: "diary" })}>Operator diary</a> : other}
           </div>
         </div>
       )}
