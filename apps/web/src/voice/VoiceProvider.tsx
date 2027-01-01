@@ -35,10 +35,9 @@ import { useSession } from "../client/session.tsx";
 import { placeLabel, useHandoff } from "../client/handoff.ts";
 import { rememberedPairs } from "../client/pairing.ts";
 import { HELP_SENTENCE, matchProject, parse, resolveOption, type Command } from "./grammar.ts";
-import { cardSentence, confirmSentence, earlierSentence, planStartResult, planStartSentence, portfolioSummary, projectSentence, threadSentence } from "./sentences.ts";
+import { cardSentence, confirmSentence, earlierSentence, planStartResult, planStartSentence, portfolioSummary, projectSentence, replyReadBack, threadSentence } from "./sentences.ts";
 import { startRefusal } from "../design/plans.ts";
 import { earcon, listenOnce, recognitionAvailable, speak, speechAvailable, stopSpeaking, type Earcon, type Listening } from "./speech.ts";
-import { plainText } from "../components/Markdown.tsx";
 import { receiptHerald } from "../design/receipt.ts";
 import { useAnnouncer } from "../client/announcer.tsx";
 import { needsYouNow } from "../design/attention.ts";
@@ -322,23 +321,24 @@ function Voice({ children }: { children: ReactNode }) {
     }
     say("Sent. Waiting for the coordinator.", "heard");
     let reply = "";
+    let failed = false;
     let saidId: string | null = null;
     for await (const ev of streamTurn(slug, { text, ...(about ? { about } : {}) })) {
       if (ev.kind === "said") receiptHerald.mark((saidId = ev.message.id), "sent");
-      if (ev.kind === "reply") {
-        reply = ev.message.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join(" ");
+      if (ev.kind === "reply" || (ev.kind === "error" && ev.reply)) {
+        const message = ev.kind === "reply" ? ev.message : ev.reply!;
+        failed = ev.kind === "error";
+        reply = replyReadBack(message, 600);
         // Spoken (or announced) just below as the result; the companion mustn't announce it again.
         // Only its words are spoken, so its cards stay unclaimed for the card announcer to name.
-        announcer.claim(`message:${ev.message.id}`);
+        announcer.claim(`message:${message.id}`);
       }
-      if (ev.kind === "error") throw new Error(ev.message);
+      if (ev.kind === "error" && !ev.reply) throw new Error(ev.message);
     }
     // Reading the answer aloud is its receipt: Seen and Answered aren't said over it (design/receipt.ts).
-    if (saidId && reply) receiptHerald.mark(saidId, "seen", "answered");
+    if (saidId && reply && !failed) receiptHerald.mark(saidId, "seen", "answered");
     refresh();
-    const plain = plainText(reply);
-    const short = plain.length > 600 ? `${plain.slice(0, 600).replace(/\s\S*$/, "")}. The rest is on screen.` : plain;
-    say(short || "The coordinator answered with no text.", "done");
+    say(reply || "The coordinator answered with no text.", failed ? "refused" : "done");
   };
 
   const exec = async (cmd: Command): Promise<void> => {

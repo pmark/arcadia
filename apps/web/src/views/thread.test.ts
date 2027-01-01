@@ -550,7 +550,8 @@ describe("calm and quick (pmark, 2026-12-20)", () => {
   it("hangs the threads a reply started under it, each opening its thread, with its state", async () => {
     const s = await setting();
     const [a, b] = s.project.tasks;
-    const project = { ...s.project, tasks: s.project.tasks.map((x) => (x.id === a.id ? { ...x, status: "running" as const, openCardId: null } : x.id === b.id ? { ...x, status: "ready" as const, openCardId: null } : x)) };
+    const launched = { ...a, status: "running" as const, openCardId: null, attempts: [{ id: "att-1", persona: a.persona, workerId: "worker-1", startedAt: "2026-12-10T06:00:00Z", endedAt: null, outcome: null, summary: null, links: [] }] };
+    const project = { ...s.project, tasks: [launched, { ...b, status: "ready" as const, openCardId: null }, ...s.project.tasks.slice(2)] };
     const reply: ConversationMessage = { ...by("rowan", "I'm starting all of it now."), parts: [{ kind: "text", text: "I'm starting all of it now." }, { kind: "started", tasks: [a.id, b.id] }] };
     const html = wrap(s.source, createElement(HistoryView, { project, people: s.people, messages: [reply], cards: [], threads: [] }));
     expect(html).toContain('aria-label="Threads it started"');

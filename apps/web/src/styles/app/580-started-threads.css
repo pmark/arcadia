@@ -34,8 +34,7 @@
   min-width: 0;
   padding-block: calc((var(--size-target-min) - 1lh) / 2);
 }
-.started-thread .glyph[data-status] {
+.started-thread > .insignia,
+.started-thread > .status-pair {
   flex: none;
-  align-self: flex-start;
-  margin-top: calc((var(--size-target-min) - 1lh) / 2);
 }

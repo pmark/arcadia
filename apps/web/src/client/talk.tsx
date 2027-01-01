@@ -13,8 +13,8 @@ import type { About, ConversationMessage } from "../contract/operator.ts";
 import { coordinatorStatus, streamTurn, useCoordinatorStatus } from "./coordinator.ts";
 import { useOverHttp, useRead, useWrite } from "./data.tsx";
 import { useAnnouncer } from "./announcer.tsx";
-import { plainText } from "../components/Markdown.tsx";
 import { replySentence } from "../voice/activity.ts";
+import { replyReadBack } from "../voice/sentences.ts";
 import { useHoldReload } from "./reloadHolds.ts";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { focusComposer } from "./composer.ts";
@@ -98,10 +98,11 @@ export function TalkProvider({ children }: { children: ReactNode }) {
       const from = m.from;
       const who = from.kind === "persona" ? (names.current.people?.find((p) => p.id === from.persona)?.name ?? from.persona.charAt(0).toUpperCase() + from.persona.slice(1)) : "Arcadia";
       const where = names.current.portfolio?.projects.find((p) => p.slug === slug)?.title ?? slug;
-      const words = plainText(m.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join("\n\n"));
+      const words = replyReadBack(m);
       // Only the message's own key: the sentence says its words, not its cards, so a card it raises
       // stays unclaimed and is still named aloud by the card announcer (Activity).
-      const sentence = replySentence(who, where, words);
+      const hasAssignments = m.parts.some((part) => part.kind === "started" && part.assignments !== undefined);
+      const sentence = replySentence(who, where, words, hasAssignments ? Infinity : undefined);
       const v = voice.current;
       if (v?.readBack && v.canSpeak) {
         // Spoken by Arcadia, so the live region stays quiet and the reply isn't heard twice.

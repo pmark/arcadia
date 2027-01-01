@@ -183,6 +183,8 @@ After [host setup](docs/loop.md#one-weekly-suggestion), a weekly suggestion can 
 
 Press **Say anything** to open the message box. Include a project name and your message goes there. If the message could be for several projects, the box keeps your words and shows **Send to** with each project's name. **See old changes** lets you review changes that have sat for a while and put them away.
 
+When the coordinator hands out work from a project conversation, its reply shows who took each task and the status the host recorded when it replied. Tap an assignment to open the task thread from the room or History. Read-back includes those same assignments. If a task needs approval, answer its decision card in the task thread.
+
 To open on Zen instead, open **Settings → Home on this device** and choose **Zen**, or open Operator once with `?world=0` at the end of its address, before any `#`. In Zen, **Show me** opens the recommended step or request. **Other choices** opens the ranked alternatives when there are any. **Catch me up** shows the recap and reads it aloud if speech is available. **Start something** writes a request for a plan. The plan still needs its own approval before it starts.
 
 Use **Full view** for the Focus Board and **Back to Zen** to return. To choose where ordinary home visits open on this device, open **Settings → Home on this device** and choose **Rovers**, **Zen** or **Full view**. A temporary visit to either view leaves that setting alone. An old `?zen=0` link still selects Full view, and `?zen=1` leaves it. Project, card, step and pairing links open their own destinations.
