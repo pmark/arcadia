@@ -102,13 +102,13 @@ function Said({ said, error }: { said: string[]; error: string | null }) {
 }
 
 /** The same card on a home screen: look at the newest version and publish it without going to the project. */
-export function SiteCard({ slug, name, client: given, onPublished }: { slug: string; name: string; client?: ProjectSiteClient; onPublished?: () => void }) {
+export function SiteCard({ slug, name, client: given, onPublish }: { slug: string; name: string; client?: ProjectSiteClient; /** Publish was pressed: what comes of it is said on this card, so it has to stay. */ onPublish?: () => void }) {
   const { view, state, busy, error, said, build, publish } = useSite(slug, given, false);
-  const published = said.length > 0;
+  const publishing = busy === "publish";
   useEffect(() => {
-    if (published) onPublished?.();
-    // Told once for each publish.
-  }, [published]);
+    if (publishing) onPublish?.();
+    // Told once for each press.
+  }, [publishing]);
   if (!view?.settings || !state) return error ? <p className="panel lab-error" role="alert">{error}</p> : <Reading what="the site" />;
   return (
     <section className="stack project-site" aria-label={`${name}'s site`}>
@@ -181,7 +181,7 @@ const GLYPH: Record<ProjectSiteState | "none", Status> = { checking: "working", 
 function headline(view: ProjectSiteView, state: ProjectSiteState | "none"): string {
   const behind = view.latest?.liveBehind;
   switch (state) {
-    case "checking": return "Looking for the newest changes…";
+    case "checking": return view.latest?.problem ? "Couldn't look for newer changes" : "Looking for the newest changes…";
     case "behind":
     case "building": return "Building the newest version…";
     case "ready": return behind ? `${changes(behind)} ready to publish` : "The newest version is ready to publish";
@@ -212,16 +212,22 @@ function previewWords({ preview, latest }: ProjectSiteView, state: ProjectSiteSt
   return `${latest.previewBehind ? `${changes(latest.previewBehind)} behind` : "The newest"} (${built})`;
 }
 
+/** The build last opened with Look at it, by site: kept while a card comes and goes, so a newer build never takes its place unsaid. */
+const lookedAt = new Map<string, string>();
+
 /** The whole job on one card: where the site stands, the newest version to look at, and Publish. */
 function Now({ view, name, state, busy, build, publish }: { view: ProjectSiteView; /** Said first where the card stands away from its project. */ name?: string; state: ProjectSiteState | "none"; busy: string | null; build: () => void; publish: (build: string, press: string) => void }) {
-  const [looked, setLooked] = useState<string | null>(null);
+  const [looked, setLooked] = useState<string | null>(lookedAt.get(view.project) ?? null);
   const preview = view.preview;
   const { latest } = view;
   // Only the newest version is offered: an older preview is never the one to look at or publish.
   const offered = preview && (state === "ready" || state === "refused" || state === "same") ? preview : null;
   const blocked = offered ? [...offered.missing, ...offered.refused] : [];
-  const canPublish = !!offered?.press && blocked.length === 0;
   const seen = looked === offered?.id;
+  // Previews build themselves, so one may arrive while the operator reads the last: that one needs its own look before Publish.
+  const replaced = !!offered && !!looked && !seen && looked !== view.live?.buildId;
+  const ready = !!offered?.press && blocked.length === 0;
+  const canPublish = ready && !replaced;
   return (
     <div className="panel stack site-now">
       <h3 className="t-heading row"><StatusGlyph status={GLYPH[state]} size="sm" /><span role="status">{name && `${name}: `}{headline(view, state)}</span></h3>
@@ -233,9 +239,10 @@ function Now({ view, name, state, busy, build, publish }: { view: ProjectSiteVie
       {state === "same" && <p className="t-small">The merges since the live version don't change the site, so there's nothing you need to publish.</p>}
       {state === "failed" && latest?.why && <p className="t-small lab-error" role="alert">{latest.why}</p>}
       {blocked.length > 0 && <div role="alert" className="stack lab-error"><ul>{blocked.map((m) => <li key={m}>{m}</li>)}</ul></div>}
+      {replaced && ready && <p className="t-small" role="status">A newer version was built since you looked. Look at this one to publish it.</p>}
       {latest?.problem && <p className="t-small">{latest.problem}</p>}
       <div className="row row-wrap site-actions">
-        {offered && <a className={`btn${canPublish && !seen && state === "ready" ? " btn-primary" : ""}`} href={offered.href} target="_blank" rel="noopener noreferrer" onClick={() => setLooked(offered.id)}>Look at it</a>}
+        {offered && <a className={`btn${ready && !seen && state === "ready" ? " btn-primary" : ""}`} href={offered.href} target="_blank" rel="noopener noreferrer" onClick={() => { lookedAt.set(view.project, offered.id); setLooked(offered.id); }}>Look at it</a>}
         {offered && canPublish && (
           <button type="button" className={`btn${seen && state === "ready" ? " btn-primary" : ""}`} disabled={!!busy}
             onClick={(event) => { if (event.nativeEvent.isTrusted && offered.press) publish(offered.id, offered.press); }}>

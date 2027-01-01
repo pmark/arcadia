@@ -194,6 +194,23 @@ describe("a project's Site", () => {
     expect(card).toContain("Published outside Operator, so which version it is can't be told");
   });
 
+  it("asks for a look at a newer version built since the last look, before Publish", async () => {
+    const view = { ...set, preview: preview(), latest: latest() };
+    const client = fake(view);
+    await render(<ProjectSite slug="rover" client={client} />);
+    const look = () => [...document.querySelectorAll<HTMLAnchorElement>(".site-now a")].find((a) => a.textContent === "Look at it")!;
+    look().addEventListener("click", (event) => event.preventDefault());
+    await act(async () => look().click());
+    expect(publishButton()).toBeDefined();
+    // The card comes back with another build, as it does on a later read or another screen.
+    await render(<ProjectSite key="later" slug="rover" client={fake({ ...view, preview: preview({ id: "bbbbbbbbbbbb", press: "press-2" }) })} />);
+    expect(document.querySelector(".site-now")!.textContent).toContain("A newer version was built since you looked");
+    expect(publishButton()).toBeUndefined();
+    look().addEventListener("click", (event) => event.preventDefault());
+    await act(async () => look().click());
+    expect(publishButton()).toBeDefined();
+  });
+
   it("offers neither a look nor Publish for an older preview while the newest is being built", async () => {
     await render(<ProjectSite slug="rover" client={fake({ ...set, preview: preview(), latest: latest({ state: "building", previewBehind: 5 }) })} />);
     const card = document.querySelector(".site-now")!;

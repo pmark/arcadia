@@ -12,7 +12,7 @@
  * gave for that build.
  */
 import { experimentsOnFor } from "../experimentsOn.ts";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -58,8 +58,37 @@ const PIECE_WORKER = "arcadia-piece-worker.mjs";
 const PIECE_TEMPLATE = fileURLToPath(new URL("../../../../templates/lab/", import.meta.url));
 
 /** Runs one program and says how it went; output is kept for the operator's own error line only. */
-export type Run = (file: string, args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number }) => Promise<{ ok: boolean; out: string }>;
-const run: Run = (file, args, opts) => new Promise((resolve) => {
+export type Run = (file: string, args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; /** Ends everything the program started when its time is up, not only the program. */ group?: boolean }) => Promise<{ ok: boolean; out: string }>;
+const OUTPUT_KEPT = 1024 * 1024;
+/** A build in a process group of its own, so one that never ends leaves nothing running behind it. */
+export const runGroup: Run = (file, args, opts) => new Promise((resolve) => {
+  const child = spawn(file, args, { cwd: opts.cwd, env: opts.env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  let out = "";
+  let late = false;
+  const end = () => {
+    try {
+      if (child.pid) process.kill(-child.pid, "SIGKILL");
+    } catch {
+      // Already gone.
+    }
+  };
+  const timer = setTimeout(() => {
+    late = true;
+    end();
+  }, opts.timeoutMs);
+  process.once("exit", end);
+  const take = (chunk: Buffer) => { out = (out + chunk.toString("utf8")).slice(-OUTPUT_KEPT); };
+  child.stdout.on("data", take);
+  child.stderr.on("data", take);
+  const done = (ok: boolean, why = "") => {
+    clearTimeout(timer);
+    process.off("exit", end);
+    resolve({ ok, out: `${out}${why}`.trim() });
+  };
+  child.once("error", (error) => done(false, error.message));
+  child.once("close", (code) => done(code === 0 && !late, late ? `\nIt was still running after ${Math.round(opts.timeoutMs / 60_000)} minutes, so it was stopped.` : ""));
+});
+const run: Run = (file, args, opts) => opts.group ? runGroup(file, args, opts) : new Promise((resolve) => {
   execFile(file, args, { cwd: opts.cwd, env: opts.env, timeout: opts.timeoutMs, maxBuffer: 32 * 1024 * 1024 }, (error, stdout, stderr) => {
     resolve({ ok: !error, out: `${stdout}${stderr}`.trim() });
   });
@@ -85,7 +114,7 @@ export interface ProjectSitesOptions {
   now?: () => Date;
   labDestination?: () => Promise<{ address: string | null; worker?: string } | null>;
   /** A merge's build is ready to look at; told once for merges that come close together. */
-  onReady?: (site: SiteWaiting) => void | Promise<void>;
+  onReady?: (site: SiteWaiting) => void | boolean | Promise<void | boolean>;
   log?: (line: string) => void;
 }
 
@@ -134,6 +163,8 @@ interface BuildRecord {
   basis?: string;
   /** Nothing a visitor gets differs from the live version. */
   quiet?: boolean;
+  /** Built by itself and not yet said to be ready. */
+  untold?: boolean;
 }
 
 /** What is known about merged main, read on each look. */
@@ -559,28 +590,42 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
     });
   }
 
+  /** Says once that a build made by itself is ready. One held for the night, or too soon after the last, stays untold (kept with the build) for a later look. */
+  async function tell(slug: string): Promise<void> {
+    const kept = readBuild(slug);
+    const ready = kept?.record.untold ? waitingFor(slug) : null;
+    const last = pinged.get(slug);
+    if (!kept || ready?.state !== "ready" || !opts.onReady || (last !== undefined && now().getTime() - last < READY_PING_MS)) return;
+    // A ping that failed on the way isn't repeated each minute: the card is on the home screen all the same.
+    let taken: void | boolean = undefined;
+    try {
+      taken = await opts.onReady(ready);
+    } catch (error) {
+      log(`The ping for ${slug}'s site preview failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (taken === false) return;
+    pinged.set(slug, now().getTime());
+    await serial(slug, () => {
+      const at = readBuild(slug);
+      if (at?.record.id === kept.record.id) keep(at.dir, { ...at.record, untold: undefined });
+      return Promise.resolve();
+    });
+  }
+
   const look = (slug: string, fresh = false): Promise<void> => {
     const running = looking.get(slug);
     if (running) return running;
     const next = (async () => {
       const found = opts.project(slug);
       const settings = found && shown(slug, found);
-      if (!found?.repoPath || !settings || !existsSync(found.repoPath) || isLabFolder(found.repoPath)) return;
+      if (!found?.repoPath || !settings || isLabFolder(found.repoPath)) return;
+      if (!existsSync(found.repoPath)) return void headProblems.set(slug, "This project's folder isn't on this host any more, so newer merges can't be seen. Check the project's folder in its settings.");
       lookedAt.set(slug, now().getTime());
       await Promise.all([readHead(slug, found.repoPath), readLive(slug, fresh ? LIVE_READ_OPEN_MS : LIVE_READ_MS)]);
       await compareAgain(slug, found.repoPath);
-      if (stateOf(slug, settings) !== "behind") return;
-      // One build by itself at a time on this host.
-      await inTurn("builds", async () => {
-        const before = readBuild(slug)?.record.id;
-        await build(slug, true);
-        if (readBuild(slug)?.record.id === before) return;
-        const ready = waitingFor(slug);
-        const last = pinged.get(slug);
-        if (ready?.state !== "ready" || (last !== undefined && now().getTime() - last < READY_PING_MS)) return;
-        pinged.set(slug, now().getTime());
-        await opts.onReady?.(ready);
-      });
+      // One build by itself at a time on this host. A failed one is shown on the page, and is not news for a ping.
+      if (stateOf(slug, settings) === "behind") await inTurn("builds", () => build(slug, true));
+      await tell(slug);
     })().catch((error: unknown) => log(`Preparing ${slug}'s site preview failed: ${error instanceof Error ? error.message : String(error)}`))
       .finally(() => looking.delete(slug));
     looking.set(slug, next);
@@ -698,7 +743,7 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
       if (pieces && ownConfig) checkPieceAssets(ownConfig, readFileSync(join(copy, ownConfig), "utf8"), settings.out);
       const outDir = settings.out === "." ? copy : join(copy, settings.out);
       if (settings.build) {
-        const built = await exec("/bin/sh", ["-c", settings.build], { cwd: copy, env, timeoutMs: BUILD_MINUTES * 60_000 });
+        const built = await exec("/bin/sh", ["-c", settings.build], { cwd: copy, env, timeoutMs: BUILD_MINUTES * 60_000, group: true });
         if (!built.ok) throw fail(`The site's build failed, so there is nothing to preview: ${tail(built.out) || "it gave no reason"}`);
       } else if (pieces) {
         if (existsSync(outDir)) throw fail("The built pieces need an output folder that isn't already in the repository.");
@@ -724,7 +769,7 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
       const { changes, quiet } = await changesSince(slug, found.repoPath, { sha, hashes, ownConfig, worker, settings: settingsShown });
       const record: BuildRecord = {
         id, slug, sha, builtAt: now().toISOString(), settings: settingsShown, ownConfig, worker, files, hashes,
-        digest: digestOf(outDir, files, ownConfig ? join(copy, ownConfig) : null), changes, quiet, basis, missing, refused, tag,
+        digest: digestOf(outDir, files, ownConfig ? join(copy, ownConfig) : null), changes, quiet, basis, missing, refused, tag, ...(byItself ? { untold: true } : {}),
         press: missing.length || refused.length ? null : randomBytes(18).toString("base64url"),
         ...(pieces ? { pieces, pieceDraft: draft ? pieceRevision(draft.doc) : null } : {}),
         ...(pieceWorker ? { pieceWorker: sha256(pieceWorker) } : {})
@@ -978,7 +1023,11 @@ export function createProjectSites(opts: ProjectSitesOptions): ProjectSites {
       });
     },
     preview: (slug) => build(slug),
-    publish: (slug, input) => serial(slug, () => publish(slug, input)),
+    publish: (slug, input) => {
+      // Said at once: after that build this preview would be refused anyway.
+      if (building.has(slug)) return Promise.reject(new OperatorError("conflict", "A newer version is being built, so nothing was published. Look at it when it's ready, then publish."));
+      return serial(slug, () => publish(slug, input));
+    },
     serve,
     active: () => pending > 0
   };

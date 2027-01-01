@@ -1,7 +1,7 @@
 // Any Project's site from Operator (projectSite.ts). Nothing here publishes: Wrangler and Cloudflare are
 // stand-ins, and each project is a real git repository in a temp folder, built by a real shell command.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
@@ -16,7 +16,7 @@ import { readSitePublish, readSiteSettings, recordSitePublish } from "../../../.
 import { BEACON_SRC, loadsBeacon, tagFor } from "../../../../src/loop/siteCounting.ts";
 import type { CountingChoice, UsageSource } from "../../../../src/loop/productUsage.ts";
 import type { FetchOptions } from "../publicFetch.ts";
-import { createProjectSites, guessSite, type ProjectSitesOptions } from "./projectSite.ts";
+import { createProjectSites, guessSite, type ProjectSitesOptions, runGroup } from "./projectSite.ts";
 import type { Wrangler } from "./site.ts";
 import { setExperimentsOn } from "../experimentsOn.ts";
 import { LAB_SITE_PUBLISH_PATH } from "../../src/contract/labSite.ts";
@@ -945,6 +945,52 @@ describe("the newest merge, built by itself", () => {
     await made.look("rover");
     expect((await fetchPreview(made, open.href)).status).toBe(200);
     await expect(made.publish("rover", { build: open.id, press: open.press! })).rejects.toThrow(/isn't the latest/);
+  });
+
+  it("keeps a ping held for the night until it is taken, then says it once", async () => {
+    let quiet = true;
+    const said: string[] = [];
+    const { sites: made } = await watched(project(), cloud(), { onReady: (site) => (quiet ? false : void said.push(site.title)) });
+    await made.look("rover");
+    expect(said).toEqual([]);
+    quiet = false;
+    await made.look("rover");
+    await made.look("rover");
+    expect(said).toEqual(["Rover's newest version is ready to look at and publish."]);
+  });
+
+  it("refuses a Publish at once while a newer version is being built, and sends nothing", async () => {
+    const { sites: made, repo, fake } = await watched();
+    const open = (await made.open("rover")).preview!;
+    const sends = fake.wrangler.mock.calls.length;
+    commit(repo, "src/site.css", "body{color:red}", "Make it red");
+    const building = made.look("rover");
+    await vi.waitFor(async () => expect((await made.open("rover")).latest!.state).toBe("building"), { interval: 2 });
+    await expect(made.publish("rover", { build: open.id, press: open.press! })).rejects.toThrow(/newer version is being built/);
+    await building;
+    expect(fake.wrangler.mock.calls.length).toBe(sends);
+  });
+
+  it("says the project's folder is gone instead of looking forever", async () => {
+    const repo = project();
+    const { sites: made } = sites(repo, cloud());
+    await made.save("rover", SETTINGS);
+    rmSync(repo, { recursive: true });
+    made.watch(EVERY);
+    await made.look("rover");
+    expect((await made.open("rover")).latest).toMatchObject({ state: "checking", problem: expect.stringMatching(/folder isn't on this host/) as string });
+  });
+
+  it("leaves nothing of a build running when its time is up", async () => {
+    const built = await runGroup("/bin/sh", ["-c", "sleep 60 & echo $!; wait"], { cwd: tmpdir(), env: { PATH: process.env.PATH }, timeoutMs: 500 });
+    expect(built.ok).toBe(false);
+    expect(built.out).toMatch(/so it was stopped/);
+    const pid = Number(built.out.split("\n")[0]);
+    // Ended, though a container may keep its name until something collects it.
+    await vi.waitFor(() => expect(() => {
+      if (/^State:\s+Z/m.test(existsSync(`/proc/${pid}/status`) ? readFileSync(`/proc/${pid}/status`, "utf8") : "")) throw new Error("ended");
+      process.kill(pid, 0);
+    }).toThrow());
   });
 
   it("builds nothing by itself until it is told to watch", async () => {

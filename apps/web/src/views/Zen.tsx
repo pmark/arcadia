@@ -160,7 +160,7 @@ export function Zen() {
   return (
     <ZenHome
       sentence={!live ? connected ? "Checking for current work." : "Arcadia can't be reached right now."
-        : recommendation && recommendation.target.kind !== "card" && counted === 0 ? "There’s a next step." : awaiting ? heldLine : sites.length > 0 && state.sentence === "All calm." ? sites.length === 1 ? "A site is ready for you." : "Some sites are ready for you." : state.sentence}
+        : recommendation && recommendation.target.kind !== "card" && counted === 0 ? "There’s a next step." : awaiting ? heldLine : sites.length > 0 && state.sentence === "All calm." ? !sites.every((site) => site.state === "ready") ? "A site needs a look." : sites.length === 1 ? "A site is ready for you." : "Some sites are ready for you." : state.sentence}
       // What was calm when it was last read says nothing about now.
       line={!live && !recommendation && state.asks.length === 0 ? "" : recommendation && recommendation.target.kind !== "card" ? zenWords(recommendation.title, p.projects) ?? "There’s work ready to review." : awaiting || (sites.length > 0 && state.sentence === "All calm.") ? "" : state.line}
       heldLine={awaiting && !recommendation ? "" : heldLine}
@@ -223,9 +223,9 @@ function ZenHome({
   rotationAvailable?: boolean;
 }) {
   const overHttp = useOverHttp();
-  // A site just published here stays with its "live" words while the home is open, instead of vanishing under the press.
-  const [published, setPublished] = useState<string[]>([]);
-  const siteSlugs = [...new Set([...sites.map(({ project }) => project), ...published])];
+  // A site whose Publish was pressed here stays while the home is open, so what came of it is never lost under the press.
+  const [pressed, setPressed] = useState<string[]>([]);
+  const siteSlugs = [...new Set([...sites.map(({ project }) => project), ...pressed])];
   const [open, setOpen] = useState<string | null>(null);
   const [said, setSaid] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
@@ -293,7 +293,7 @@ function ZenHome({
       </div>
       {siteSlugs.map((slug) => (
         <SiteCard key={slug} slug={slug} name={zenProjectName(projects.find((project) => project.slug === slug), projects)}
-          onPublished={() => setPublished((was) => (was.includes(slug) ? was : [...was, slug]))} />
+          onPublish={() => setPressed((was) => (was.includes(slug) ? was : [...was, slug]))} />
       ))}
       {projects.length > 0 && (
         <div className="panel zen-panel">

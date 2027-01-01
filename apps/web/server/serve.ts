@@ -542,9 +542,10 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
       const steps = readBoard(opts.stateDir)?.steps ?? [];
       return deployed.filter((code) => steps.some((step) => step.code === code && step.project === slug));
     } : undefined,
-    // The newest version is built and waits for a look: one ping with its Site page, unless pings are held for the night.
+    // The newest version is built and waits for a look: one ping with its Site page. Held for the night, it says so and is asked again on a later look.
     onReady: async (site) => {
-      if (!opts.prFlow?.ping || opts.prFlow.quietNow?.(new Date())) return;
+      if (opts.prFlow?.quietNow?.(new Date())) return false;
+      if (!opts.prFlow?.ping) return;
       const base = opts.prFlow.appUrl?.trim().replace(/\/+$/, "");
       await opts.prFlow.ping({ message: site.title, link: base ? `${base}/#/p/${encodeURIComponent(site.project)}/site` : null, kind: "attention", rung: 1 });
     },
