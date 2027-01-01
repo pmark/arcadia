@@ -7,11 +7,22 @@
 }
 /* Words never sit on the sky (DESIGN.md §5a): on their own, they bring a panel. */
 .main > .reading,
-.main > :not(.panel) > .reading:only-child {
+.main > :not(.panel) > .reading:only-child,
+.pane-talk > .reading {
   padding: var(--space-gap-group);
   border: 1px solid var(--color-line-subtle);
   border-radius: var(--radius-card);
   background: var(--color-surface-raised);
+}
+/* Before the first screen: the sky alone, and words only when it takes long enough to wonder. */
+.opening {
+  display: grid;
+  min-height: 100dvh;
+  place-content: center;
+}
+.opening > .reading {
+  margin: 0;
+  padding: var(--space-gap-group);
 }
 .stale {
   display: flex;

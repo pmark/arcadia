@@ -197,6 +197,10 @@
 .next-shorter h3 {
   margin: 0;
 }
+/* It starts where the opening list does, so nothing jumps between them. */
+.zen.next-step {
+  padding-block-start: 0;
+}
 .next-step .panel {
   padding: var(--space-gap-group);
 }

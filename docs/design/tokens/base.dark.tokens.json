@@ -15,7 +15,7 @@
           "colorSpace": "srgb",
           "components": [0.1216, 0.1176, 0.1529],
           "hex": "#1f1e27",
-          "alpha": 0.86
+          "alpha": 0.94
         }
       },
       "raised": {
@@ -23,7 +23,7 @@
           "colorSpace": "srgb",
           "components": [0.1569, 0.1529, 0.1922],
           "hex": "#282731",
-          "alpha": 0.92
+          "alpha": 0.96
         }
       },
       "sunken": {

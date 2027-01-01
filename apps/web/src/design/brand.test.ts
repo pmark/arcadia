@@ -32,7 +32,7 @@ describe("brand derivation (DESIGN.md §4)", () => {
   });
 
   it("warns when a saturated accent sits near a status hue", () => {
-    expect(statusHueClash("#1f9d5a")).toBe("done");
+    expect(statusHueClash("#1c9153")).toBe("done");
     expect(statusHueClash("#2f8f8a")).toBeNull();
     expect(statusHueClash("#808080")).toBeNull();
   });

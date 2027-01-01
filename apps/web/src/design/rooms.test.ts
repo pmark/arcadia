@@ -105,15 +105,11 @@ describe("rooms: colour, mark and sky for each current Project", () => {
       expect(worst(slug, scheme, (v) => hexToRgb(v["--scope-accent"]))).toBeGreaterThanOrEqual(3);
     });
 
-    it.each(["light", "dark"] as const)("%s: status glyphs and the focus ring read at 3:1 there, or no worse than on the base sky", (scheme) => {
-      // Status and focus are base tokens, never themed. On the light scheme's night sky four of them
-      // (done, working, waiting, attention) already fall under 3:1 with no room at all: a base-token
-      // defect recorded in docs/design/themes/README.md §5. A room must not make any of them worse
-      // beyond its own tint's small cast, and must hold 3:1 wherever the base sky does.
+    it.each(["light", "dark"] as const)("%s: status glyphs and the focus ring read at 3:1 there", (scheme) => {
+      // Status and focus are base tokens, never themed, so every room and the base sky must leave them readable.
       for (const fg of [...GLYPHS.map((st) => ["status", st]), ["line", "focus"]] as const) {
         const rgb = val(scheme, fg[0], fg[1]).rgb;
-        const floor = Math.min(3, baseWorst(scheme, rgb) - 0.2);
-        expect(worst(slug, scheme, () => rgb), fg[1]).toBeGreaterThanOrEqual(floor);
+        expect(Math.min(baseWorst(scheme, rgb), worst(slug, scheme, () => rgb)), fg[1]).toBeGreaterThanOrEqual(3);
       }
     });
 
