@@ -85,6 +85,19 @@ describe("before Start", () => {
     expect(buildPersonaBrief({ project, plan: project.plans[0], task: project.tasks[0], attemptId: "a", memoryIndex: null })).toContain(`The plan leaves out, of what the operator asked for: ${GAP.missing}`);
   });
 
+  it("tells a worker not to reword entries already on the list, which would make its pull request wait", () => {
+    const { api } = setup({ leavesOut: [GAP.missing] });
+    const project = api.getProject("trail");
+    const task = { ...project.tasks[0], persona: "ellis" as const };
+    const brief = buildPersonaBrief({ project, plan: project.plans[0], task, attemptId: "a", memoryIndex: null });
+    expect(brief).toContain("change an existing entry only when your work changes what is built or missing");
+    const entry = { id: "NB-1", asked: "No map.", askedSource: "brief", built: "a list", missing: "a map", status: "open" };
+    const list = (items: unknown[]) => JSON.stringify({ items });
+    const added = { ...entry, id: "NB-2", asked: "No sound." };
+    expect(addedOpenGaps(list([entry]), list([entry, added]))).toEqual(["No sound."]);
+    expect(addedOpenGaps(list([entry]), list([{ ...entry, asked: "No map. It has its own plan." }, added]))).toBeNull();
+  });
+
   it("shows a gap added after the card was raised", () => {
     const { api, plan } = setup();
     api.askToStartPlan("trail", plan.id);
