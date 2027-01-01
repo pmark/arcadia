@@ -15,7 +15,7 @@
  * words or fewer. With no classifier (echo mode) the message is never held
  * up: it goes to General with the question. In ask mode (the default until the
  * replay passes; docs/design/room-routing.md) the classifier never files on
- * its own word; ARCADIA_ROUTE_MODE=auto lets it.
+ * its own word.
  */
 import type { About, BoardStep, ConversationMessage, LoopTask, OperatorSource } from "../src/contract/operator.ts";
 import { STEP_CODE } from "../src/contract/ask.ts";
@@ -284,9 +284,9 @@ export function threadClassifierPrompt(text: string, candidates: RouteCandidate[
   ].join("\n");
 }
 
-/** The route mode from the environment: ask unless ARCADIA_ROUTE_MODE=auto (the replay set the default; docs/design/room-routing.md). */
+/** An environment override can always ask. Only the recorded replay can justify changing the default. */
 export function routeModeFromEnv(env: NodeJS.ProcessEnv = process.env): RouteMode {
-  return (env.ARCADIA_ROUTE_MODE ?? "").trim().toLowerCase() === "auto" ? "auto" : DEFAULT_ROUTE_MODE;
+  return (env.ARCADIA_ROUTE_MODE ?? "").trim().toLowerCase() === "ask" ? "ask" : DEFAULT_ROUTE_MODE;
 }
 
 /** Set by the replay (server/routeReplay.ts): auto only once it scores ≥ 85% right and < 5% wrong-but-sure. */

@@ -84,6 +84,7 @@ interface SdkMessage {
     delta?: { type: string; text?: string };
   };
   result?: string;
+  total_cost_usd?: number;
   errors?: string[];
   /** On a result: the turn ended on an API error, and result holds its text. */
   is_error?: boolean;
@@ -315,7 +316,9 @@ export function withAbout(about: string[] | undefined, pictureRefs: string[] | u
  * at all, in an empty folder, that sees the pictures and answers JSON. Any
  * failure is null, and the router asks the operator instead.
  */
-export function createAgentSdkClassifier(opts: { model?: string; query?: QueryFn; timeoutMs?: number } = {}): RouteClassifier {
+type ClassifierOptions = { model?: string; query?: QueryFn; timeoutMs?: number; onCost?: (usd: number) => void };
+
+export function createAgentSdkClassifier(opts: ClassifierOptions = {}): RouteClassifier {
   return async ({ text, pictures, candidates }) => {
     const query = opts.query ?? ((await import(/* @vite-ignore */ SDK)) as { query: QueryFn }).query;
     const abortController = new AbortController();
@@ -337,11 +340,13 @@ export function createAgentSdkClassifier(opts: { model?: string; query?: QueryFn
           mcpServers: {},
           strictMcpConfig: true,
           maxTurns: 1,
+          persistSession: false,
           systemPrompt: "You sort an operator's message to the right Project. Reply with one JSON object only.",
           ...(opts.model ? { model: opts.model } : {})
         }
       })) {
         if (msg.type === "result") {
+          if (typeof msg.total_cost_usd === "number") opts.onCost?.(msg.total_cost_usd);
           ended.resolve();
           if (msg.subtype === "success" && !msg.is_error && msg.result) reply = msg.result;
         }
@@ -357,7 +362,7 @@ export function createAgentSdkClassifier(opts: { model?: string; query?: QueryFn
 }
 
 /** The room's thread classifier (threadRoute.ts): one no-tools turn on a small model, its JSON answer parsed. Null on any failure. */
-export function createAgentSdkThreadClassifier(opts: { model?: string; query?: QueryFn; timeoutMs?: number } = {}): ThreadClassifier {
+export function createAgentSdkThreadClassifier(opts: ClassifierOptions = {}): ThreadClassifier {
   return async ({ text, candidates, corrections }) => {
     const query = opts.query ?? ((await import(/* @vite-ignore */ SDK)) as { query: QueryFn }).query;
     const abortController = new AbortController();
@@ -376,11 +381,15 @@ export function createAgentSdkThreadClassifier(opts: { model?: string; query?: Q
           mcpServers: {},
           strictMcpConfig: true,
           maxTurns: 1,
+          persistSession: false,
           systemPrompt: "You file an operator's message in the right thread. Reply with one JSON object only.",
           ...(opts.model ? { model: opts.model } : {})
         }
       })) {
-        if (msg.type === "result" && msg.subtype === "success" && !msg.is_error && msg.result) reply = msg.result;
+        if (msg.type === "result") {
+          if (typeof msg.total_cost_usd === "number") opts.onCost?.(msg.total_cost_usd);
+          if (msg.subtype === "success" && !msg.is_error && msg.result) reply = msg.result;
+        }
       }
     } catch {
       return null;

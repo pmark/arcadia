@@ -200,19 +200,22 @@ describe("working out the Project", () => {
   it("runs the classifier with no tools and the pictures as image blocks", async () => {
     const calls: { prompt: unknown; options: Record<string, unknown> }[] = [];
     const blocks: unknown[] = [];
+    const costs: number[] = [];
     const classify = createAgentSdkClassifier({
+      onCost: (usd) => costs.push(usd),
       query: async function* (params: { prompt: unknown; options: Record<string, unknown> }) {
         calls.push(params);
         if (typeof params.prompt !== "string") {
           const it = (params.prompt as AsyncIterable<{ message: { content: unknown[] } }>)[Symbol.asyncIterator]();
           blocks.push(...(await it.next()).value.message.content);
         }
-        yield { type: "result", subtype: "success", result: '{"slug":"ppn","code":null,"sure":true}' };
+        yield { type: "result", subtype: "success", total_cost_usd: 0.002, result: '{"slug":"ppn","code":null,"sure":true}' };
       } as never
     });
     const guess = await classify({ text: "", pictures: [{ type: "image/png", bytes: PNG }], candidates: { projects: [{ slug: "ppn", title: "P" }], steps: [] } });
     expect(guess).toMatchObject({ slug: "ppn", sure: true });
-    expect(calls[0].options).toMatchObject({ tools: [], maxTurns: 1, settingSources: [], mcpServers: {} });
+    expect(calls[0].options).toMatchObject({ tools: [], maxTurns: 1, settingSources: [], mcpServers: {}, persistSession: false });
+    expect(costs).toEqual([0.002]);
     expect(blocks[0]).toMatchObject({ type: "image", source: { type: "base64", media_type: "image/png" } });
   });
 });

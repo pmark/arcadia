@@ -2,6 +2,14 @@
   "schema": "arcadia-not-built-v1",
   "items": [
     {
+      "id": "NB-one-conversation-live-model-replay",
+      "asked": "Run apps/web/server/routeReplay.ts on the host with its model over the operator's real messages, read-only. The pull request and report hold only totals and invented examples, never the operator's words.",
+      "askedSource": "Measure filing on real messages before Coe files by itself, acceptance criterion 1 (worker brief)",
+      "built": "The host replay scored 62 real messages with plain reading and reported only totals. Tests exercise both model adapters and cost reporting with invented messages.",
+      "missing": "The model-backed host replay and its cost per message. The Claude spend check has not returned a clear receipt.",
+      "status": "open"
+    },
+    {
       "id": "NB-worker-startup-live-samples",
       "asked": "Use the three case types and paired protocol in docs/design/worker-startup/README.md. Respect the project daily-start cap, attempt cap, and a fresh spend check on each provider used. Use only normal authorized worker launch paths.",
       "askedSource": "Collect bounded paired startup samples, acceptance criterion 2 (worker brief)",
@@ -37,7 +45,7 @@
     },
     {
       "id": "NB-one-conversation-coe-name",
-      "asked": "Renaming the coordinator to Coe.",
+      "asked": "Renaming the coordinator to Coe. That has its own plan (request coe-default-name-cutover-20261230). Every screen here shows the name set in Settings, Agent names.",
       "askedSource": "One conversation with Coe across every project, plan leaves out (worker brief)",
       "built": "The conversation uses the coordinator name from Settings.",
       "missing": "The default-name cutover belongs to coe-default-name-cutover-20261230.",
@@ -53,7 +61,7 @@
     },
     {
       "id": "NB-one-conversation-old-relay",
-      "asked": "The older Rowan and Signal handoff relay and its spend check.",
+      "asked": "The older Rowan and Signal handoff relay and its spend check. Engine work is paused, and this plan uses the spend check Operator's own workers already use.",
       "askedSource": "One conversation with Coe across every project, plan leaves out (worker brief)",
       "built": "The existing worker note path handles corrections.",
       "missing": "Engine work on the older relay and its spend check is paused.",
@@ -61,7 +69,7 @@
     },
     {
       "id": "NB-one-conversation-assignment-picker",
-      "asked": "The @ picker and the list of who was assigned under each reply",
+      "asked": "The @ picker and the list of who was assigned under each reply (pull request 4023 and its own plan).",
       "askedSource": "One conversation with Coe across every project, plan leaves out (worker brief)",
       "built": "Messages show their thread and the conversation offers Move.",
       "missing": "The picker and assignment list belong to pull request 4023 and its plan.",
@@ -69,7 +77,7 @@
     },
     {
       "id": "NB-one-conversation-new-approvals",
-      "asked": "New approvals.",
+      "asked": "New approvals. New goals, extra spending, deleting, publishing, messaging people and merges that need the operator still ask..",
       "askedSource": "One conversation with Coe across every project, plan leaves out (worker brief)",
       "built": "The existing approval rules still cover work that needs operator approval.",
       "missing": "A new approval mechanism is outside this plan.",
