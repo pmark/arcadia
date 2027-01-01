@@ -39,6 +39,15 @@
   flex: 1;
   min-width: 0;
 }
+/* Words keep room for a few of themselves: a button or a note that doesn't fit beside them on a phone goes under them. */
+@media (max-width: 700px) {
+  .row:has(> .grow):has(> :is(.btn, .seg, .row, .row-tight, .t-small)) {
+    flex-wrap: wrap;
+  }
+  .row:has(> .grow):has(> :is(.btn, .seg, .row, .row-tight, .t-small)) > .grow {
+    flex-basis: calc(3 * var(--size-target-min));
+  }
+}
 .spread {
   display: flex;
   flex-wrap: wrap;

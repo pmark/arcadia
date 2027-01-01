@@ -296,7 +296,7 @@ describe("show on big screen, and bring to phone", () => {
     expect(laptop.follows()[0]).toMatchObject({ follow: true, focus: { hash: "#/board/MO-2" } });
     await until(() => window.location.hash === "#/remote" && !!button("Hold to talk"), "the phone to become the remote");
     // The phone keeps its path back while the detail is on the big screen.
-    const back = [...document.querySelectorAll<HTMLAnchorElement>("a.btn")].find((a) => /^Back to (Zen|Focus)$/.test(a.textContent ?? ""));
+    const back = [...document.querySelectorAll<HTMLAnchorElement>("a.btn")].find((a) => /^Back to (the calm view|Focus)$/.test(a.textContent ?? ""));
     expect(back?.getAttribute("href")).toBe("#/zen");
 
     // The big screen shows it, again and again: ambient viewing, with no write from the phone.
@@ -314,7 +314,7 @@ describe("show on big screen, and bring to phone", () => {
     // Sent again, the phone's way back goes home, and still writes nothing.
     await until(() => !!inSheet(), "the sheet's own Show on big screen, again");
     await act(async () => inSheet()!.click());
-    const backLink = () => [...document.querySelectorAll<HTMLAnchorElement>("a.btn")].find((a) => /^Back to (Zen|Focus)$/.test(a.textContent ?? ""));
+    const backLink = () => [...document.querySelectorAll<HTMLAnchorElement>("a.btn")].find((a) => /^Back to (the calm view|Focus)$/.test(a.textContent ?? ""));
     await until(() => window.location.hash === "#/remote" && !!backLink(), "the remote again, with its way back");
     const home = backLink()!;
     await act(async () => home.click());

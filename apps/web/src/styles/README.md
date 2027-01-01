@@ -71,7 +71,7 @@ the foundations (010–100).
 | `330-learned` | 3778–4173 | Learned, Plans, jump-to-newest, Closeout | `views/Learned.tsx`, `views/Plans.tsx` | 250 (corner) |
 | `340-crew-busy-rows` | 4174–4326 | Crew rows and graph | `views/Crew.tsx` | 180 |
 | `350-session-queued-notes` | 4327–4383 | Queued notes, tool calls, `.composer.note-edit` | `views/TaskSession.tsx` | 150 |
-| `360-zen` | 4384–4533 | Zen Mode, `Checklist.tsx` | `views/Zen.tsx`, `views/NextStep.tsx` | |
+| `360-zen` | 4384–4533 | Zen Mode, `Checklist.tsx` | `views/Zen.tsx`, `views/NextStep.tsx`, `components/TapRow.tsx` | |
 | `370-session-spring-in` | 4534–4621 | Spring-in, answer-soon, work groups | `TaskRow.tsx`, `DecisionCardView.tsx` | 120 |
 | `380-room` | 4622–4847 | The room | `views/Room.tsx`, `RoutedPair.tsx` | 510 |
 | `390-thread` | 4848–5063 | A thread | `views/ThreadView.tsx` | |
@@ -85,7 +85,7 @@ the foundations (010–100).
 | `530-catch-me-up` | 6673–6766 | Catch me up; with its "Just <project>" button out, a taller `--corner-row` and `.main` bottom padding | `CatchUpFab.tsx` | 230, 250, 500, vision.css |
 | `540-voice-menu` | 6767–6849 | Voice menu | `views/VoiceMenu.tsx` | |
 | `560-compass` | 7040–7101 | Compass | `components/Compass.tsx` | 120 |
-| `570-shared-next` | — (added after the split, from main) | The shared next step on Project and Focus | `components/SharedNext.tsx` | |
+| `570-shared-next` | — (added after the split, from main) | The shared next step on Project and Focus | `components/SharedNext.tsx`, `components/ProjectNext.tsx` | 380 (the head's status) |
 | `590-room-display` | — (added after the split) | The room display: cue, still controls, named tiles, the field of marks, the index | `views/Ambient.tsx` | 050, 060, 070, 080, 200 |
 | `600-one` | — (added after the split) | The one calm screen behind `?one=1`: front, held list, box | `views/One.tsx` | 250, 260, 360, 530 |
 | `610-world` | — (added after the split) | The rover world: the scene, its few controls, the tour, the details | `views/World.tsx` | 020, 060, 600 |

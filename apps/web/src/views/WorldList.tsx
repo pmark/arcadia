@@ -6,6 +6,8 @@
  * operator and a row for each that doesn't. It also stands in wherever the scene can't
  * be drawn.
  */
+import type { FlowPr } from "../contract/prFlow.ts";
+import type { Cover } from "./cover.ts";
 import { useEffect, useState } from "react";
 import { href } from "../client/router.ts";
 import { Mark } from "../components/Mark.tsx";
@@ -13,7 +15,7 @@ import { Scope } from "../components/Scope.tsx";
 import type { NextSteps } from "../../../../src/loop/nextStep.ts";
 import type { ProjectSummary } from "../contract/operator.ts";
 import { HomeStep } from "./HomeStep.tsx";
-import { Chevron } from "./Settings.tsx";
+import { Chevron } from "../components/Chevron.tsx";
 import { MERGE, worldGroups, type Ask, type Rover, type World } from "./world.ts";
 import { FACTS, factOf, looksLike, type FactKey } from "./worldRows.ts";
 
@@ -29,7 +31,7 @@ const NAMED = 3;
 /** A request with technical words is still named by them in a row, where "It needs you" would say nothing. Longer ones wait for "Exact words" on the screen it opens. */
 const SHORT_EXACT = 120;
 
-export function WorldList({ world, asked, next, projects, live, released, maybeMore, handled, onRovers, onOpen, onLater }: {
+export function WorldList({ world, asked, next, projects, live, released, maybeMore, handled, stuck, onFix, onRovers, onOpen, onLater }: {
   world: World;
   /** How many things need the operator now. */
   asked: number;
@@ -44,6 +46,9 @@ export function WorldList({ world, asked, next, projects, live, released, maybeM
   maybeMore: boolean;
   /** What Arcadia settled without the operator since their last visit; null when nothing is on record. */
   handled: string | null;
+  /** A change nobody is on, which the operator can send someone to; null when there is none. */
+  stuck: Cover | null;
+  onFix: (pr: FlowPr) => void;
   /** Back to the scene; null where it can't be drawn. */
   onRovers: (() => void) | null;
 } & Moves) {
@@ -64,9 +69,16 @@ export function WorldList({ world, asked, next, projects, live, released, maybeM
       {next && world.unchecked && <p className="panel world-block">Arcadia couldn't check everything. It keeps trying, and there may be more than this.</p>}
       {next && <HomeStep next={next} projects={projects} live={live} />}
       {world.launch && (
-        <div className="panel world-rows">
-          <button type="button" className="world-row" onClick={() => onOpen(MERGE)}><span className="grow">{ready > 1 ? `Review and merge ${ready} finished changes` : "Review and merge a finished change"}</span><Chevron open={false} /></button>
+        <div className="panel tap-rows">
+          <button type="button" className="tap-row" onClick={() => onOpen(MERGE)}><span className="grow">{ready > 1 ? `Review and merge ${ready} finished changes` : ready === 1 ? "Review and merge a finished change" : "See the changes on their way"}</span><Chevron open={false} /></button>
         </div>
+      )}
+      {stuck?.fix && (
+        <section className="panel world-block" aria-labelledby="world-stuck">
+          <h2 id="world-stuck" className="t-title">{stuck.title}</h2>
+          <p>{stuck.said}</p>
+          <button type="button" className="btn btn-large" disabled={!live} onClick={() => onFix(stuck.fix!)}>{stuck.fix.stage === "needs-fix" ? "Fix it" : "Try again"}</button>
+        </section>
       )}
       {(world.asks.length > 0 || world.pad.ready.length > 0) && (
         <section className="panel world-block" aria-labelledby="world-home">
@@ -166,7 +178,7 @@ function Fold({ title, children }: { title: React.ReactNode; children: React.Rea
   const [open, setOpen] = useState(false);
   return (
     <details className="world-more" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="world-row"><span className="row grow">{title}</span><Chevron open={open} /></summary>
+      <summary className="tap-row"><span className="row grow">{title}</span><Chevron open={open} /></summary>
       <div className="world-inside">{children}</div>
     </details>
   );
@@ -176,7 +188,7 @@ function Fold({ title, children }: { title: React.ReactNode; children: React.Rea
 function Requests({ asks, onOpen }: { asks: readonly Ask[]; onOpen: Moves["onOpen"] }) {
   const row = ({ key, title, exact, later, why }: Ask) => (
     <li key={key}>
-      <button type="button" className="world-row" onClick={() => onOpen(key)}>
+      <button type="button" className="tap-row" onClick={() => onOpen(key)}>
         <span className="grow world-two"><span>{exact && exact.length <= SHORT_EXACT ? exact : title}</span>{(later || why) && <span className="t-small world-note">{[later && "You put it off.", why].filter(Boolean).join(" ")}</span>}</span>
         <Chevron open={false} />
       </button>

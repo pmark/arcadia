@@ -11,6 +11,7 @@
  * save first reads the change back ("Daily starts: 12 → 20") and waits for
  * Yes; after it, Undo puts the old value back for a few seconds.
  */
+import { Chevron } from "../components/Chevron.tsx";
 import { useEffect, useState, type ReactNode } from "react";
 import { DRAWN_MARK, ICON_AUTO, ICON_NONE, INSTRUCTIONS_MAX, PUSH_CHANNELS, type Brand, type LoopSettings, type OperatorSource, type PushChannel, type RoomPush, type ThemeInput } from "../contract/operator.ts";
 import { BRAND_SWATCHES, MARK_CHOICES, markIssue } from "../contract/newProject.ts";
@@ -821,10 +822,3 @@ export function SourceMark({ source }: { source: RowSource }) {
   );
 }
 
-export function Chevron({ open }: { open: boolean }) {
-  return (
-    <svg className="glyph sz-sm" viewBox="0 0 16 16" aria-hidden="true">
-      <path d={open ? "M4 6 L8 10 L12 6" : "M6 4 L10 8 L6 12"} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}

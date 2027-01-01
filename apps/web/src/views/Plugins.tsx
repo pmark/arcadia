@@ -361,7 +361,7 @@ function AddPlugin({ api, onAdded }: { api: Api; onAdded: (id: string) => void }
         <div className="field-with-button">
           <label>
             <span className="t-label">Folder</span>
-            <input type="text" value={folder} placeholder="~/plugins/my-plugin" autoCapitalize="off" autoCorrect="off" spellCheck={false} onChange={(e) => setFolder(e.target.value)} />
+            <input type="text" value={folder} placeholder="~/plugin" autoCapitalize="off" autoCorrect="off" spellCheck={false} onChange={(e) => setFolder(e.target.value)} />
           </label>
           <button type="submit" className="btn" disabled={busy || !folder.trim()}>{busy ? "Adding" : "Add plugin"}</button>
         </div>

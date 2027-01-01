@@ -72,7 +72,7 @@ const press = (words: string) => act(async () => { button(words)!.click(); await
 /** One project's own block in the list. */
 const block = (name: string) => document.querySelector(`.world-block[aria-label="${name}"]`)!;
 /** Opens the first request at one project. */
-const openIn = (name: string) => act(async () => { block(name).querySelector<HTMLButtonElement>(".world-requests .world-row")!.click(); await settle(); });
+const openIn = (name: string) => act(async () => { block(name).querySelector<HTMLButtonElement>(".world-requests .tap-row")!.click(); await settle(); });
 /** What stands over the scene, by its buttons. */
 const choices = () => [...document.querySelectorAll(".world-foot .world-three button")].map((el) => el.textContent);
 const question = () => document.querySelector(".world-ask h2")?.textContent;
@@ -761,6 +761,30 @@ describe("the rover world", () => {
     expect(text()).toContain("Merged since you last looked: Finished change 1.");
   });
 
+  it("offers a change nobody is on its fix in the list too, where there is no glass", async () => {
+    const broken = { ...finished(1, null), title: "Add a postcard page", stage: "needs-fix" as const, owner: "author" as const, move: "fix" as const, forOperator: true };
+    flow.view = { ...PR_FLOW_OFF, on: true, canFix: true, prs: [broken] };
+    await draw();
+    expect(document.querySelector(".merge-glass")).toBeNull();
+    expect(text()).toContain("Add a postcard page");
+    merging.mockResolvedValueOnce({ ok: true, line: "" });
+    await press("Fix it");
+    expect(merging).toHaveBeenCalledWith(expect.objectContaining({ move: "fix", number: 1 }));
+  });
+
+  it("asks once, not twice, about a change that stayed down in the list", async () => {
+    flow.view = ready(finished(1, null));
+    const down = { ...PR_FLOW_OFF, on: true, canFix: true, prs: [{ ...finished(1, null), stage: "needs-fix" as const, owner: "ellis" as const, move: "fix" as const, forOperator: true }] };
+    merging.mockImplementation(async () => { await answer(down, "ready"); return { ok: false, line: "It clashes with a newer change.", view: down }; });
+    await draw();
+    await act(async () => { window.location.hash = "#/merge"; await settle(); });
+    await press("Launch");
+    const fixes = () => [...document.querySelectorAll("button")].filter((b) => b.textContent === "Fix it").length;
+    expect(question()).toBe("“Finished change 1” didn't launch.");
+    expect(fixes()).toBe(1);
+    await press("Not now");
+  });
+
   it("puts the list in the scene's place, keeps that choice, and shows the same facts in a table where there is room", async () => {
     drawn.on = true;
     const source = withAmbientFixture(createFixtureSource({ latencyMs: 0 }), { count: 4, seed: 2612, urgentAt: 0, sharedAt: [1, 2], launchAt: [3] });
@@ -848,8 +872,8 @@ it("is what an ordinary visit opens, until the operator chooses Zen on this devi
   const pressed = () => home.querySelector("[aria-pressed='true']")?.textContent;
   const choose = (words: string) => act(async () => { [...home.querySelectorAll("button")].find((el) => el.textContent === words)!.click(); await settle(); });
   expect(pressed()).toBe("Rovers");
-  await choose("Zen");
-  expect([pressed(), worldOn()]).toEqual(["Zen", false]);
+  await choose("Calm view");
+  expect([pressed(), worldOn()]).toEqual(["Calm view", false]);
   await choose("Full view");
   expect(pressed()).toBe("Full view");
   await choose("Rovers");

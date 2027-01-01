@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
 import {
   ASK_CLIP,
@@ -298,6 +298,8 @@ describe("the current brief as the fallback (criterion 3)", () => {
     expect(readFileSync(path.join(runs, id, "brief.md"), "utf8")).toBe("CURRENT");
     const meta = JSON.parse(readFileSync(path.join(runs, id, "meta.json"), "utf8"));
     expect(meta.startup).toMatchObject({ briefVariant: "current", briefFallback: "unsupported-harness", briefBytes: 7 });
+    // Its last write: the folder can go once the worker is done with it.
+    await vi.waitFor(() => expect(existsSync(path.join(runs, id, "exit"))).toBe(true));
   });
 
   it("with the switch off, nothing changes: the current brief, no fallback, and the stamp says why", async () => {

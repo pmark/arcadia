@@ -1,5 +1,9 @@
 import { ActiveWork } from "../components/ActiveWork.tsx";
+import type { CatchUp } from "../components/CatchUpFab.tsx";
 import { Compass } from "../components/Compass.tsx";
+import { TapRow } from "../components/TapRow.tsx";
+import { coordinatorName } from "../contract/personaNames.ts";
+import { useTalk } from "../client/talk.tsx";
 import { activeTasks } from "../design/activeTasks.ts";
 import { useEffect, useRef, useState } from "react";
 import { isOpenCard, type Brand, type LoopProject, type Persona } from "../contract/operator.ts";
@@ -54,13 +58,14 @@ export const threadShowsRoom = (sheet: Sheet, narrow: boolean): boolean => narro
  * what has been learned and the whole conversation (History) open from the
  * room's views menu, beside the room on a desk and in its place on a phone.
  */
-export function Project({ slug, tab, sheet, row = null, field = null, experiment = null }: { slug: string; tab: Tab; sheet: Sheet; row?: string | null; field?: string | null; experiment?: string | null }) {
+export function Project({ slug, tab, sheet, row = null, field = null, experiment = null, recap = null }: { /** "Catch me up", which the page offers as a row (components/CatchUpFab.tsx). */ recap?: Pick<CatchUp, "phase" | "press"> | null; slug: string; tab: Tab; sheet: Sheet; row?: string | null; field?: string | null; experiment?: string | null }) {
   const project = useRead(`project:${slug}`, (s) => s.project(slug));
   const people = useRead("personas", (s) => s.personas());
   // The same read as the room's: a request waiting here folds Active work above it.
   const cards = useRead(`cards:${slug}`, (s) => s.cards({ project: slug }));
   const waiting = (cards.data ?? []).filter((c) => isOpenCard(c)).length;
   const { run, busy, error: pauseError } = useWrite();
+  const { send } = useTalk();
   // The room alone until a view is opened; then a desk shows both and a phone shows the view.
   const [pane, setPane] = useState<"talk" | "map">(inPane(tab) ? "map" : "talk");
   // Docs, Crew, Learned and History live in the views pane: a route to them shows that pane.
@@ -78,9 +83,9 @@ export function Project({ slug, tab, sheet, row = null, field = null, experiment
   // One pending focus move at a time, dropped if another choice or a navigation comes first.
   const frame = useRef(0);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
-  const show = (next: "talk" | "map") => {
+  const show = (next: "talk" | "map", focus?: string) => {
     setPane(next);
-    const sel = next === "map" ? ".pane-map [aria-selected='true']" : ".project-head .views-button";
+    const sel = focus ?? (next === "map" ? ".pane-map [aria-selected='true']" : ".project-head .views-button");
     cancelAnimationFrame(frame.current);
     frame.current = requestAnimationFrame(() => {
       frame.current = requestAnimationFrame(() => {
@@ -115,9 +120,9 @@ export function Project({ slug, tab, sheet, row = null, field = null, experiment
         <div className="grow">
           <h1 className="t-title project-title">{p.title}</h1>
         </div>
-        {/* Health is a glyph; its word is its name. */}
-        <span className="project-health" title={p.settings.paused ? "Paused" : STATUS_WORD[health]}>
-          <StatusGlyph status={health} size="md" label={p.settings.paused ? "Paused" : STATUS_WORD[health]} />
+        <span className="project-health row-tight">
+          <StatusGlyph status={health} size="md" />
+          <span className="t-heading">{p.settings.paused ? "Paused" : STATUS_WORD[health]}</span>
         </span>
         <MemoryChip slug={slug} people={crew} onOpen={() => setPane("map")} />
         <button
@@ -138,7 +143,16 @@ export function Project({ slug, tab, sheet, row = null, field = null, experiment
         </p>
       </header>
       {/* Where this project is heading, how it is going, why it stalls and what to do next (design/compass.ts). */}
-      <Compass key={`compass:${slug}`} project={p} cards={cards.data ?? []} people={crew} />
+      <Compass key={`compass:${slug}`} project={p} cards={cards.data ?? []} people={crew} rows={(
+        <>
+          <TapRow onPress={() => {
+            // A phone with a view open hides the conversation: close the view, then put the caret in the composer.
+            if (tab !== "map") go({ name: "project", slug, tab: "map", sheet });
+            show("talk", ".room-composer textarea");
+          }}>{`Talk to ${coordinatorName()}`}</TapRow>
+          {(recap?.phase === "idle" || recap?.phase === "failed") && <TapRow onPress={() => void recap.press(send, "project")}>{`Catch me up on ${p.title}`}</TapRow>}
+        </>
+      )} />
       <ActiveWork key={slug} projects={[{ ...p, activeTasks: activeTasks(p.tasks, p.settings) }]} people={crew} single waiting={waiting} />
       {pauseError && <Failed error={pauseError} />}
 

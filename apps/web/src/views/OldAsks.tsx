@@ -29,7 +29,7 @@ export function OldAsks({ asks, projectOf, live }: { asks: DecisionCard[]; proje
     for (const [index, card] of chosen.entries()) {
       setAt({ n: index + 1, of: chosen.length });
       try {
-        await source.answerCard(card.id, { optionId: "reject", note: "Turned down in Zen: no longer needed", ...(card.selectionRevision ? { expectedRevision: card.selectionRevision } : {}) });
+        await source.answerCard(card.id, { optionId: "reject", note: "Turned down by the operator: no longer needed", ...(card.selectionRevision ? { expectedRevision: card.selectionRevision } : {}) });
         done++;
         setGone((was) => new Set(was).add(card.id));
       } catch (error) {

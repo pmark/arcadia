@@ -20,7 +20,8 @@ import { WayPanel } from "../components/WayPanel.tsx";
 import { Failed, Reading, Stale } from "../components/Reading.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { fieldDomId, PORTFOLIO_FIELDS, PORTFOLIO_ROWS, portfolioSettingsHref, resolvePortfolioField, resolvePortfolioRow, rowDomId, type PortfolioRow } from "../design/settingsRows.ts";
-import { Chevron, Confirm, readBack, RowForm, SourceMark, UNDO_MS, useRowSave, type Saved } from "./Settings.tsx";
+import { Chevron } from "../components/Chevron.tsx";
+import { Confirm, readBack, RowForm, SourceMark, UNDO_MS, useRowSave, type Saved } from "./Settings.tsx";
 
 export const PORTFOLIO_LABEL: Record<PortfolioRow, string> = {
   autopilot: "Autopilot",
@@ -159,7 +160,7 @@ function HomeSetting() {
               url.searchParams.delete("world");
               window.history.replaceState(window.history.state, "", url);
             }
-          }}>{choice === "rovers" ? "Rovers" : choice === "zen" ? "Zen" : "Full view"}</button>
+          }}>{choice === "rovers" ? "Rovers" : choice === "zen" ? "Calm view" : "Full view"}</button>
         ))}
       </span>
     </section>
@@ -585,7 +586,7 @@ function PushRow({ settings, onSaved }: { settings: PortfolioSettings; onSaved: 
         </label>
         <label className="stack">
           <span className="t-label">Topic (keep it private: anyone who knows it can read these pings)</span>
-          <input className="field" value={draft.topic} spellCheck={false} autoCapitalize="off" placeholder="A private random one is picked when ntfy turns on" onChange={(e) => set({ topic: e.target.value })} />
+          <input className="field" value={draft.topic} spellCheck={false} autoCapitalize="off" placeholder="Picked for you" onChange={(e) => set({ topic: e.target.value })} />
         </label>
         <p className="t-small">{settings.push.ntfy.keySet ? "Access token set ✓" : "No access token (only a protected topic or private server needs one: ARCADIA_NTFY_TOKEN)."}</p>
       </fieldset>
