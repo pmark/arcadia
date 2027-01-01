@@ -34,10 +34,13 @@ export interface PingSendOptions {
   env?: NodeJS.ProcessEnv;
   /** News about agents' own housekeeping, however it is worded: kept off the phone with the other notes from agents. */
   routine?: boolean;
+  /** Arcadia's own once-a-day report: not a note from an agent, so it is sent. */
+  report?: boolean;
 }
 
 /** Notes from agents stay in the app unless the operator asked for them (src/loop/pingKinds.ts). Only where the loop is set up: elsewhere Discord is the only place a note shows. */
 function keptInApp(workspacePath: string, options: PingSendOptions): boolean {
+  if (options.report) return false;
   if (!options.routine && options.kind?.trim().toLowerCase() === "attention") return false;
   const stateDir = path.join(workspacePath, "loop");
   try {

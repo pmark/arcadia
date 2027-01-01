@@ -659,7 +659,7 @@ function PingsRow({ choices, onSaved }: { choices: PingChoices; onSaved: Saved }
           {PING_WORDS[kind]}
         </label>
       ))}
-      <p className="t-small">Everything else waits here in the app. An agent that asks permission and hears nothing for 30 minutes is told no, and works around it.</p>
+      <p className="t-small">Everything else waits here in the app. An agent that asks permission and hears nothing for a while is told no, and works around it.</p>
       <Confirm save={row} label="Save" />
     </RowForm>
   );

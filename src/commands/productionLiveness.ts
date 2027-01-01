@@ -388,6 +388,8 @@ export interface LivenessPingInput {
   now: Date;
   /** Housekeeping among agents (ping.ts). */
   routine?: boolean;
+  /** Arcadia's own daily report (ping.ts). */
+  report?: boolean;
 }
 
 export interface ProductionLivenessDependencies {

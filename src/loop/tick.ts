@@ -1725,7 +1725,7 @@ function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
   const at = now();
   const quiet = deps.quietNow?.(at) === true;
   const pings = pingsFor(deps.store);
-  const { broken } = pingChoices(deps.store.readConfig());
+  const { broken, setup } = pingChoices(deps.store.readConfig());
   const before = deps.store.readCards();
   const focus = activeFocus(before.focus, at);
   let order: ReturnType<typeof focusOrder> | null = null;
@@ -1741,7 +1741,7 @@ function takeDigest(deps: TickDeps, now: () => Date): CardBatch | null {
     const currentFocus = activeFocus(file.focus, at);
     const offDuty = activeOffDuty(file, at);
     // Off duty decides, with or without a focus: an exception the operator allowed isn't silenced by a creative block reserved for the same time.
-    if (offDuty) return claimOffDutyException(file, offDuty, at, (card) => offDutyAllows(offDuty, card, quiet));
+    if (offDuty) return claimOffDutyException(file, offDuty, at, (card) => offDutyAllows(offDuty, card, quiet) && (setup || card.kind !== "fix-it") && (broken || card.kind !== "product-outage"));
     // A met goal ends the day's asks, but a live product outage is customer harm now.
     if (currentFocus?.kind !== "creative" && dailyGoalHolds(file, at)) {
       if (quiet || !broken || !deps.notify || !(deps.notifyOn?.() ?? true)) return null;

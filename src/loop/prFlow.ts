@@ -535,7 +535,8 @@ export interface MergePings { merge: boolean; reminders: boolean }
 export function announce(ledger: FlowLedger, prs: readonly FlowPr[], now: Date, appUrl?: string | null): FlowPing | null {
   const previous = ledger.escalation;
   const open = new Set(prs.map(prKey));
-  const told = previous.keys.filter((key) => open.has(key));
+  // The ledger still holds what a failed look at its repo left out. Below the first rung, `escalate` only noted the keys: nobody was told.
+  const told = previous.rung > 0 ? previous.keys.filter((key) => open.has(key) || key in ledger.prs) : [];
   ledger.escalation = { rung: told.length ? 1 : 0, at: previous.at, keys: told };
   const fresh = prs.filter((pr) => waitsOnOperator(pr) && pr.stage === "ready" && pr.waitingMinutes >= ESCALATION_LADDER[0] && !told.includes(prKey(pr)));
   if (!fresh.length || (previous.at && now.getTime() - Date.parse(previous.at) < JOINED_PING_MINUTES * 60_000)) return null;

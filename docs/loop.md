@@ -112,13 +112,13 @@ The operator, 2027-01-01: "My Discord notifications are out of control." In the 
 | `broken` | on | A confirmed product outage. |
 | `setup` | on | A fix-it card: Arcadia itself can't work. |
 | `dates` | on | The operator's own step with a recorded date, once, in the day before it; and whatever comes back from the back burner. |
-| `questions` | off | Every other question. One still open when its project stops pings then. |
+| `questions` | off | Every other question, and a site's new version that is ready for a look. A question still open when its project stops pings then. |
 | `permission` | off | A worker asking about a technical step. Unanswered for 30 minutes it becomes a no, and the worker goes on without it. |
 | `reminders` | off | The climbing reminders about a merge that waits. |
 | `done` | off | Finished work. |
-| `agents` | off | Notes agents send with `arcadia ping`: every `fyi` and `look`, and the session budget's pages. They are recorded (`arcadia ping` says so) and never delivered. `--kind attention`, for a blocker only the operator can clear, still goes out. |
+| `agents` | off | Notes agents send with `arcadia ping`: every `fyi` and `look`, and the session budget's pages. By default they are recorded (`arcadia ping` says so) and not delivered. `--kind attention`, for a blocker only the operator can clear, still goes out, and so does the morning report on the night's production, once a day. |
 
-Turning a kind on later doesn't bring old news back. Quiet nights, focus and off duty hold what is left, as before.
+Turning a kind on later doesn't bring back finished work, permission asks or agents' notes that were kept in the app. A question still open, or a date still ahead, can ping then. Quiet nights, focus and off duty hold what is left, as before.
 
 ## Phone push (ntfy, Pushover)
 

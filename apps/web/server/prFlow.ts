@@ -546,8 +546,9 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
     })));
     const quiet = held || opts.quietNow?.(at) === true;
     // Without reminders a quiet night changes nothing: what was mentioned stays so, and the rest is mentioned after it.
-    if (!quiet) ledger.escalation = nextEscalation.escalation;
-    else if (pings.reminders) holdEscalation(ledger, prs);
+    const before = ledger.escalation;
+    if (!quiet && (pings.reminders || !ping || opts.ping)) ledger.escalation = nextEscalation.escalation;
+    else if (quiet && pings.reminders) holdEscalation(ledger, prs);
     // Kept to ask about again; placing the open ones lets go of the rest.
     for (const [key, was] of asked) ledger.prs[key] = was;
     const left = ledger.leftDrafts?.filter((key) => key in ledger.prs);
@@ -563,6 +564,8 @@ export function createPrFlow(opts: PrFlowOptions): PrFlow {
         opts.onLog?.(`PR flow: pinged (rung ${ping.rung}): ${ping.message}`);
       } catch (error) {
         problems.push(`The ping wasn't sent: ${error instanceof Error ? error.message : String(error)}`);
+        // Said only once, so one that reached nobody is said at the next sweep. Read again: a merge may have been noted meanwhile.
+        if (!pings.reminders) opts.api.savePrFlowLedger({ ...opts.api.prFlowLedger(), escalation: before });
       }
     }
     // Once more: a merge can be pressed while the ping is on its way.

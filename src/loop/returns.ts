@@ -32,7 +32,7 @@ export interface ReturnPing {
   link: string | null;
   kind: "attention";
   /** What came back, and when its ping was claimed: lets an undelivered ping be released. */
-  ref: { plan: string; claimedAt: string } | { step: string; claimedAt: string } | { due: string; claimedAt: string };
+  ref: { plan: string; claimedAt: string } | { step: string; claimedAt: string } | { due: string; date: string; claimedAt: string };
 }
 
 /** Whether a board step counts as done for the back burner, and whether its task is at work or waiting on the operator. */
@@ -160,7 +160,7 @@ export function takeReturnPings(store: LoopStore, now: Date, appUrl: string | nu
         message: `Due ${day}, ${clock(step.consequenceAt!, zoneOf(step.project))}, in ${title}: "${clip(step.title)}".${step.waitingCost ? ` ${clip(step.waitingCost)}` : ""}`,
         link: stepLink(appUrl, step.code),
         kind: "attention",
-        ref: { due: step.code, claimedAt: at }
+        ref: { due: step.code, date: step.consequenceAt!, claimedAt: at }
       });
     }
     board.updatedAt = at;
@@ -188,13 +188,13 @@ export function releaseReturnPings(store: LoopStore, pings: ReturnPing[], now: D
     }, now);
   }
   const steps = pings.flatMap((ping) => ("step" in ping.ref ? [ping.ref] : []));
-  const dated = new Set(pings.flatMap((ping) => ("due" in ping.ref ? [ping.ref.due] : [])));
+  const dated = new Map(pings.flatMap((ping) => ("due" in ping.ref ? [[ping.ref.due, ping.ref.date] as const] : [])));
   if (!steps.length && !dated.size) return;
   const board = readBoard(store.stateDir);
   if (!board) return;
   let changed = false;
   for (const step of board.steps) {
-    if (!dated.has(step.code) || !step.duePinged) continue;
+    if (!step.duePinged || dated.get(step.code) !== step.duePinged) continue;
     delete step.duePinged;
     changed = true;
   }

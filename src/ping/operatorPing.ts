@@ -102,7 +102,8 @@ export function queueOperatorPing(db: Database.Database, input: OperatorPingInpu
         WHERE agent = ? AND instr(message, ?) > 0 AND created_at > ?
         ORDER BY created_at DESC LIMIT 1`)
         .get(fields.agent, input.episodeKey, input.episodeAfter ?? "");
-      if (episode) return { ping: toPing(episode as PingRow), deduplicated: true, warnings: linkWarnings(fields) };
+      const kept = (episode as { discord_message_id?: string | null } | undefined)?.discord_message_id === KEPT_PING;
+      if (episode && (input.kept || !kept)) return { ping: toPing(episode as PingRow), deduplicated: true, ...(kept ? { kept: true } : {}), warnings: linkWarnings(fields) };
     }
     const duplicate = db.prepare(`SELECT * FROM operator_pings
       WHERE message = ? AND COALESCE(channel, '') = ? AND COALESCE(todo_key, '') = ? AND created_at >= ?
@@ -114,7 +115,7 @@ export function queueOperatorPing(db: Database.Database, input: OperatorPingInpu
 
     const recent = db.prepare("SELECT COUNT(*) AS n FROM operator_pings WHERE created_at >= ? AND COALESCE(discord_message_id, '') <> ?")
       .get(new Date(now.getTime() - 60 * 60 * 1000).toISOString(), KEPT_PING) as { n: number };
-    if (recent.n >= OPERATOR_PING_HOURLY_CAP) {
+    if (!input.kept && recent.n >= OPERATOR_PING_HOURLY_CAP) {
       throw validationError(
         `Ping not sent: ${OPERATOR_PING_HOURLY_CAP} pings already queued in the last hour. Batch what you have into one message, or record it in the PR handoff.`,
         { hourlyCap: OPERATOR_PING_HOURLY_CAP }

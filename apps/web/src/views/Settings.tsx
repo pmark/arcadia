@@ -262,7 +262,7 @@ export type Saved = (words: string, undo: (() => Promise<unknown>) | null) => vo
 export function useRowSave<D>(before: D, onSaved: Saved) {
   const { run, busy, error } = useWrite();
   const source = useSource();
-  const [asking, setAsking] = useState<{ draft: D; lines: string[] } | null>(null);
+  const [asking, setAsking] = useState<{ draft: D; from: D; lines: string[] } | null>(null);
   const [nothing, setNothing] = useState(false);
   return {
     busy,
@@ -272,16 +272,17 @@ export function useRowSave<D>(before: D, onSaved: Saved) {
     cancel: () => setAsking(null),
     propose: (draft: D, lines: string[]) => {
       setNothing(lines.length === 0);
-      setAsking(lines.length ? { draft, lines } : null);
+      setAsking(lines.length ? { draft, from: before, lines } : null);
     },
     /** Writes the read-back change; true once it is saved, false when nothing was asked or the write was refused. */
     confirm: async (write: (s: OperatorSource, value: D, from: D) => Promise<unknown>): Promise<boolean> => {
       if (!asking) return false;
-      const { draft, lines } = asking;
-      const ok = await run((s) => write(s, draft, before).then(() => true));
+      // What was read back is what is saved, even if the settings changed elsewhere meanwhile.
+      const { draft, from, lines } = asking;
+      const ok = await run((s) => write(s, draft, from).then(() => true));
       if (!ok) return false;
       setAsking(null);
-      onSaved(lines.join("; "), () => write(source, before, draft));
+      onSaved(lines.join("; "), () => write(source, from, draft));
       return true;
     }
   };

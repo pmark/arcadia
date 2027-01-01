@@ -6,7 +6,7 @@ import { runPingPendingCommand, runPingSendCommand } from "../src/commands/ping.
 import { LoopApi } from "../src/loop/api.js";
 import { raiseCard } from "../src/loop/cards.js";
 import { DEFAULT_PINGS, KEPT_IN_APP, pingChoices, projectStopped } from "../src/loop/pingKinds.js";
-import { announce, type FlowLedger, type FlowPr } from "../src/loop/prFlow.js";
+import { announce, escalate, type FlowLedger, type FlowPr } from "../src/loop/prFlow.js";
 import { releaseReturnPings, takeReturnPings } from "../src/loop/returns.js";
 import type { DecisionCard, LoopProject } from "../src/loop/types.js";
 import { OPERATOR_PING_HOURLY_CAP } from "../src/ping/operatorPing.js";
@@ -101,6 +101,16 @@ describe("which cards ping", () => {
     expect(sent).toEqual([["question"]]);
   });
 
+  it("still sends the rest when one project can't be read", async () => {
+    const { api, sent, raise, check } = host();
+    raise("question", "needs-you");
+    raise("setup", "fix-it");
+    const read = api.store.readProject.bind(api.store);
+    api.store.readProject = (slug: string) => { if (slug === "shop") throw new Error("unreadable"); return read(slug); };
+    await check();
+    expect(sent.flat()).toContain("setup");
+  });
+
   it("calls a project stopped only when approved work is left and none of it can move", () => {
     const project = (tasks: object[], plans: object[] = [{ id: "p", status: "approved" }]) => ({ plans, tasks: tasks.map((task, n) => ({ id: `t${n}`, planId: "p", dependsOn: [], ...task })) }) as unknown as LoopProject;
     expect(projectStopped(project([]))).toBe(false);
@@ -108,6 +118,7 @@ describe("which cards ping", () => {
     expect(projectStopped(project([{ status: "needs-you" }]))).toBe(true);
     expect(projectStopped(project([{ status: "failed" }, { status: "ready", dependsOn: ["t0"] }]))).toBe(true);
     expect(projectStopped(project([{ status: "needs-you" }, { status: "ready" }]))).toBe(false);
+    expect(projectStopped(project([{ status: "needs-you" }, { status: "ready", onHold: true }]))).toBe(true);
     expect(projectStopped(project([{ status: "needs-you" }, { status: "running" }]))).toBe(false);
     expect(projectStopped(project([{ status: "needs-you" }], [{ id: "p", status: "draft" }]))).toBe(false);
   });
@@ -136,6 +147,16 @@ describe("merges", () => {
     // Back in line after a new push: still the same change.
     expect(announce(ledger, [pr(1, { stage: "checks" as never })], later(1100))).toBeNull();
     expect(announce(ledger, [pr(1)], later(1200))).toBeNull();
+    // A failed look at its repo leaves it out of the list, but the ledger still holds it.
+    ledger.prs["acme/shop#1"] = { stage: "ready", headSha: "a", since: START.toISOString() };
+    expect(announce(ledger, [], later(1300))).toBeNull();
+    expect(announce(ledger, [pr(1)], later(1400))).toBeNull();
+  });
+
+  it("still says one the reminders had only noted when they were switched off", () => {
+    const ledger: FlowLedger = { prs: {}, escalation: { rung: 0, at: null, keys: [] }, sweptAt: null };
+    expect(escalate(ledger, [pr(1, { waitingMinutes: 2 })], START)).toBeNull();
+    expect(announce(ledger, [pr(1)], later(20))?.message).toBe("Ready for you to merge: Change 1");
   });
 });
 
@@ -163,6 +184,9 @@ describe("dates", () => {
     expect(takeReturnPings(api.store, now, null)).toEqual([]);
     board("2027-01-06T10:00:00Z");
     expect(takeReturnPings(api.store, now, null)).toHaveLength(1);
+    // A late failure about the old date leaves what was said about the new one.
+    releaseReturnPings(api.store, pings, now);
+    expect(takeReturnPings(api.store, now, null)).toEqual([]);
   });
 });
 
@@ -190,10 +214,24 @@ describe("arcadia ping", () => {
     expect(runPingSendCommand({ workspace: dir, message: "Note 1", kind: "attention" }).data).toMatchObject({ deduplicated: false, ping: { status: "pending" } });
   });
 
+  it("sends the morning report, and never lets a kept note stand in for one that should go out", () => {
+    const dir = workspace({});
+    expect(runPingSendCommand({ workspace: dir, message: "Overnight: 3 merged", kind: "fyi", report: true }).data.kept).toBeUndefined();
+    const page = { workspace: dir, message: "Budget page one", kind: "attention", agent: "Budget", episodeKey: "page one" };
+    expect(runPingSendCommand({ ...page, routine: true }).data.kept).toBe(true);
+    expect(runPingSendCommand({ ...page, routine: true }).data).toMatchObject({ kept: true, deduplicated: true });
+    expect(runPingSendCommand(page).data).toMatchObject({ deduplicated: false, ping: { status: "pending" } });
+    expect(pending(dir)).toEqual(["Overnight: 3 merged", "Budget page one"]);
+  });
+
   it("sends them where the operator asked for them, or where no loop is set up", () => {
     const asked = workspace({ pings: { agents: true } });
     runPingSendCommand({ workspace: asked, message: "Note" });
     expect(pending(asked)).toEqual(["Note"]);
+    // The hour's limit is on what is sent: a note that is only kept is still recorded.
+    for (let n = 1; n < OPERATOR_PING_HOURLY_CAP; n++) runPingSendCommand({ workspace: asked, message: `Note ${n}` });
+    writeFileSync(path.join(asked, "loop", "config.json"), "{}");
+    expect(runPingSendCommand({ workspace: asked, message: "One more" }).data.kept).toBe(true);
     const bare = workspace();
     runPingSendCommand({ workspace: bare, message: "Note" });
     expect(pending(bare)).toEqual(["Note"]);

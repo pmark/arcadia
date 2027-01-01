@@ -30,7 +30,7 @@ export function projectStopped(project: LoopProject | null): boolean {
   const moving = new Set(project.plans.filter((plan) => plan.status === "approved" && !plan.parked).map((plan) => plan.id));
   const left = project.tasks.filter((task) => task.status !== "done" && task.status !== "skipped" && (!task.planId || moving.has(task.planId)));
   const held = (task: LoopProject["tasks"][number]) => task.dependsOn.some((id) => left.some((other) => other.id === id));
-  return left.length > 0 && !left.some((task) => task.status === "running" || (task.status === "ready" && !held(task)));
+  return left.length > 0 && !left.some((task) => task.status === "running" || (task.status === "ready" && !task.onHold && !held(task)));
 }
 
 /** The kind of news a card is, were it to ping now. */
@@ -50,7 +50,14 @@ export function pingsFor(store: Pick<LoopStore, "readConfig" | "readProject">): 
   const choices = pingChoices(store.readConfig());
   const known = new Map<string, boolean>();
   const stopped = (slug: string): boolean => {
-    if (!known.has(slug)) known.set(slug, projectStopped(store.readProject(slug)));
+    if (!known.has(slug)) {
+      try {
+        known.set(slug, projectStopped(store.readProject(slug)));
+      } catch {
+        // A project that can't be read moves nothing, and never keeps the others' news from going out.
+        known.set(slug, true);
+      }
+    }
     return known.get(slug)!;
   };
   return {

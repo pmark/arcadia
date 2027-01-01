@@ -79,6 +79,7 @@ function harness(opts: { prs?: OpenPr[]; repos?: string[]; verdicts?: Record<str
   const dir = mkdtempSync(join(tmpdir(), "pr-flow-"));
   let clock = NOW;
   let badReads = 0;
+  let failPings = 0;
   const make = () => createPrFlow({
     api,
     list: async (repo) => {
@@ -129,6 +130,7 @@ function harness(opts: { prs?: OpenPr[]; repos?: string[]; verdicts?: Record<str
     settleMs: 1,
     resweepMs: 60 * 60_000,
     ping: (p) => {
+      if (failPings-- > 0) throw new Error("no channel answered");
       pings.push(p);
     },
     quietNow: opts.quietNow,
@@ -139,7 +141,7 @@ function harness(opts: { prs?: OpenPr[]; repos?: string[]; verdicts?: Record<str
     now: () => clock
   });
   const flow = make();
-  return { flow, restart: make, failReads: (n: number) => void (badReads = n), pull, notes, calls, started, queued, republished, pings, fixes, logFile: join(dir, "log.jsonl"), setClock: (d: Date) => (clock = d), getLedger: () => ledger };
+  return { flow, restart: make, failReads: (n: number) => void (badReads = n), failPings: (n: number) => void (failPings = n), pull, notes, calls, started, queued, republished, pings, fixes, logFile: join(dir, "log.jsonl"), setClock: (d: Date) => (clock = d), getLedger: () => ledger };
 }
 
 describe("PR flow sweep", () => {
@@ -194,6 +196,18 @@ describe("PR flow sweep", () => {
     expect(h.pings[0].link).toBe("http://mac.local:3031/#/merge");
     h.setClock(new Date(NOW.getTime() + 25 * 60_000));
     await h.flow.sweep();
+    expect(h.pings).toHaveLength(1);
+  });
+
+  it("says it at the next sweep when the one mention reached nobody", async () => {
+    const h = harness({ mergePings: () => ({ merge: true, reminders: false }) });
+    const after = async (minutes: number) => { h.setClock(new Date(NOW.getTime() + minutes * 60_000)); await h.flow.sweep(); };
+    await h.flow.sweep();
+    h.failPings(1);
+    await after(20);
+    expect(h.pings).toEqual([]);
+    await after(25);
+    await after(400);
     expect(h.pings).toHaveLength(1);
   });
 
