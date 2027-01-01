@@ -1,11 +1,12 @@
 import { withoutCode } from "../design/titles.ts";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useBump, useWrite } from "../client/data.tsx";
 import { href } from "../client/router.ts";
 import type { WorkNext } from "../contract/operator.ts";
 import type { FitEnergy } from "../../../../src/loop/dayFit.ts";
 import { consequenceWords, controlWords, effortWords, sharedView, waitWords, whyFirst } from "../design/sharedNext.ts";
 import { focusFacts, focusOrder } from "../design/focusAdvice.ts";
+import { ProjectNext } from "./ProjectNext.tsx";
 import { Failed, Reading } from "./Reading.tsx";
 import { priorityHref, ROTATION_UNAVAILABLE, useWorkPriority } from "./WorkPriority.tsx";
 
@@ -16,8 +17,11 @@ import { priorityHref, ROTATION_UNAVAILABLE, useWorkPriority } from "./WorkPrior
  * control: the top action, or the permitted move for the precise idle cause.
  * Reading it writes nothing; stale evidence offers only a fresh read.
  */
-export function SharedNext({ project = null, pause = true, budget }: {
+export function SharedNext({ project = null, pause = true, rows, children, budget }: {
   project?: string | null;
+  /** A Project page's own rows and read, among the panels this draws there (ProjectNext.tsx). */
+  rows?: ReactNode;
+  children?: ReactNode;
   pause?: boolean;
   budget?: {
     available: number | null;
@@ -45,7 +49,7 @@ export function SharedNext({ project = null, pause = true, budget }: {
   // Times are as of the host's read, so every device says the same.
   const now = Date.parse(data.observedAt ?? "") || Date.now();
   const status = view.status;
-  const scope = project ?? view.top?.project ?? status?.project ?? null;
+  const scope = view.top?.project ?? status?.project ?? null;
   const title = status?.title ?? scope;
   const nextControl = (next: WorkNext) => {
     if (stale || next.kind === "refresh") return <button type="button" className="btn btn-primary btn-wrap" onClick={bump}>{stale ? "Check again" : next.label}</button>;
@@ -54,6 +58,14 @@ export function SharedNext({ project = null, pause = true, budget }: {
     if (next.kind === "open-task") return <a className="btn btn-primary btn-wrap" href={href({ name: "project", slug: status!.project, tab: "map", sheet: { kind: "task", id: next.taskId } })}>{next.label}</a>;
     return <a className="btn btn-primary btn-wrap" href={href({ name: "project", slug: status!.project, tab: "map", sheet: null })}>{next.label}</a>;
   };
+  if (project) {
+    return (
+      <>
+        <ProjectNext view={view} data={data} stale={stale} now={now} rows={rows} control={status || stale ? nextControl(status?.next ?? { kind: "refresh", label: "Check again", consequence: "" }) : null}>{children}</ProjectNext>
+        {error && <Failed error={error} />}
+      </>
+    );
+  }
   const top = stale ? null : view.top;
   return (
     <section className="panel next-up stack shared-next" aria-label="Do this next" data-work-revision={view.revision} data-cause={stale ? "stale" : status?.cause}>
@@ -65,14 +77,13 @@ export function SharedNext({ project = null, pause = true, budget }: {
         <div>
           <dt className="t-label">Moving</dt>
           <dd>
-            {view.moving.length ? view.moving.map((m) => project ? m.title : `${m.project}: ${m.title}`).join(" · ") : project ? "Nothing is running here." : "Nothing is running."}
-            {view.movingElsewhere.length > 0 && <span className="t-small"> Elsewhere: {view.movingElsewhere.map((m) => `${m.project}: ${m.title}`).join(" · ")}</span>}
+            {view.moving.length ? view.moving.map((m) => `${m.project}: ${m.title}`).join(" · ") : "Nothing is running."}
           </dd>
         </div>
       </dl>
       {top ? (
         <div className="stack shared-top">
-          <p className="t-label">{chosen ? "Your choice" : "Top action"}{project ? "" : ` · ${title}`}</p>
+          <p className="t-label">{chosen ? "Your choice" : "Top action"}{` · ${title}`}</p>
           <a className="btn btn-primary btn-wrap" href={priorityHref(top)}>{top.title}</a>
           <p className="t-small">{controlWords(top)}</p>
           {focus?.choiceExceedsBudget && <p className="t-small">Your choice's recorded estimate exceeds this time budget.</p>}
@@ -83,13 +94,13 @@ export function SharedNext({ project = null, pause = true, budget }: {
           </dl>
           {!focus && <details className="shared-why">
             <summary>Why first?</summary>
-            <ul className="t-small">{whyFirst(top, view.batch[0] ?? (project ? undefined : data.ranked[1])).map((line) => <li key={line}>{line}</li>)}</ul>
+            <ul className="t-small">{whyFirst(top, view.batch[0] ?? data.ranked[1]).map((line) => <li key={line}>{line}</li>)}</ul>
           </details>}
           {status && status.cause !== "action" && <p className="t-small" data-status={status.cause}>Also: {status.text}</p>}
         </div>
       ) : (
         <div className="stack shared-idle">
-          <p className="t-label">{advice && data.ranked.length ? "Nothing fits this time budget" : stale ? "Couldn't refresh" : `Why nothing is next${project || !title ? "" : ` · ${title}`}`}</p>
+          <p className="t-label">{advice && data.ranked.length ? "Nothing fits this time budget" : stale ? "Couldn't refresh" : `Why nothing is next${title ? ` · ${title}` : ""}`}</p>
           {(!advice || data.ranked.length === 0) && <>
           <p className="shared-cause" data-status={stale ? "stale" : status?.cause}>
             {stale ? `This is the last read, from ${new Date(data.observedAt ?? now).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Arcadia offers nothing to start or restart until a fresh read.` :
@@ -161,7 +172,6 @@ export function SharedNext({ project = null, pause = true, budget }: {
           </ol>
         </div>
       )}
-      {view.elsewhere && !stale && <p className="t-small">Unblock more work elsewhere · <a href={priorityHref(view.elsewhere)}>{withoutCode(view.elsewhere.title)}</a></p>}
       {!stale && view.alerts.map((a) => <p key={a.project} className="t-small" data-alert={a.cause}>{a.title}: {a.text}</p>)}
       {!view.rotationAvailable && <p className="t-small">{ROTATION_UNAVAILABLE}</p>}
       <nav className="row shared-also t-small" aria-label="Also here">

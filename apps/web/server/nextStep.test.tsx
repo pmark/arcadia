@@ -82,6 +82,15 @@ it("leads the list Operator can open on with the same step, and a way on for the
   expect(el.textContent).toContain("Play the tuner on a real phone");
 });
 
+it("says a sitting is finished in the list too, before offering more", async () => {
+  localStorage.setItem("arcadia.world.list", "1");
+  sessionStorage.setItem("arcadia.next-step", JSON.stringify({ skipped: [], run: { ids: ["gone"], minutes: 5 }, at: Date.now() }));
+  const { el, press } = await open(<World />);
+  expect(el.querySelector(".world-next h2")?.textContent).toContain("That's your 5 minutes.");
+  await press("Keep going");
+  expect(el.querySelector(".world-next #next-title")?.textContent).toBe("Choose the home page copy");
+});
+
 it("offers the step opened last under its project, unless it is the one shown", async () => {
   localStorage.setItem("arcadia.world.list", "1");
   const shown = await open(<World />, undefined, true, "GP-1");

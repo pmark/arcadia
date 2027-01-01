@@ -1,5 +1,5 @@
 import { withoutCode } from "../design/titles.ts";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { DecisionCard, LoopProject, Persona } from "../contract/operator.ts";
 import { notifyWrote, useBump, useSource, useWrite } from "../client/data.tsx";
 import { answerSoon, sendNow, undoAnswer, usePendingAnswer } from "../client/answerSoon.ts";
@@ -10,6 +10,7 @@ import { Failed } from "./Reading.tsx";
 import { coordinatorName, withNames } from "../contract/personaNames.ts";
 import { heldRequestsLine, priorityHref, priorityRequests, projectPriority, ROTATION_UNAVAILABLE, useWorkPriority } from "./WorkPriority.tsx";
 import { SharedNext } from "./SharedNext.tsx";
+import { TapFold } from "./TapRow.tsx";
 
 /** What an ask says while it goes, with the coordinator's shown name. */
 const askedWords = (state: "sending" | "sent" | "failed"): string => {
@@ -27,7 +28,7 @@ const STALE_WORDS = "This request changed. You can't submit until you review it 
  * of next moves, each with what it does. A move is always the operator's
  * tap; asking Rowan puts the question in the room, where the answer arrives.
  */
-export function Compass({ project, cards, people }: { project: LoopProject; cards: readonly DecisionCard[]; people: readonly Persona[] }) {
+export function Compass({ project, cards, people, rows }: { project: LoopProject; cards: readonly DecisionCard[]; people: readonly Persona[]; /** The page's own ways on, a row each. */ rows?: ReactNode }) {
   const compass = projectCompass({ project, cards, people });
   const priority = useWorkPriority();
   const currentPriority = priority.state === "ready" ? priority.data : null;
@@ -98,44 +99,27 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
     }
   };
 
-  return (
-    <section className="compass panel stack" aria-labelledby={`compass-read-${slug}`} data-state={compass.state} data-you={compass.operatorHolds ? "" : undefined}>
-      {heading && !shared && (
-        <div className="compass-heading stack">
-          <p className="t-label compass-kicker">Heading toward</p>
-          <p className="compass-plan">{heading.title}</p>
-          {heading.outcome && <p className="t-small compass-outcome">{heading.outcome.length > 240 ? `${heading.outcome.slice(0, 237).trimEnd()}…` : heading.outcome}</p>}
-          <div className="row compass-progress">
-            <span className="compass-bar grow" role="progressbar" aria-label="Steps finished" aria-valuemin={0} aria-valuemax={heading.total} aria-valuenow={heading.done}>
-              <span style={{ width: `${pct}%` }} />
-            </span>
-            <span className="t-small">
-              {heading.done} of {heading.total} steps
-            </span>
-          </div>
-        </div>
+  const evidence = (
+    <>
+      {compass.why.length > 0 && (
+        <ul className="compass-why t-small">
+          {compass.why.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
       )}
-      <div className="compass-read stack">
-        <p className="t-label compass-kicker">{compass.operatorHolds ? "Arcadia's read · you can move this" : "Arcadia's read"}</p>
-        <h2 id={`compass-read-${slug}`} className="t-heading compass-sentence">
-          {compass.read}
-        </h2>
-        {compass.why.length > 0 && (
-          <ul className="compass-why t-small">
-            {compass.why.map((line) => (
-              <li key={line}>{line}</li>
-            ))}
-          </ul>
-        )}
-        {compass.wonder && <p className="compass-wonder">{compass.wonder}</p>}
-        {compass.also.length > 0 && (
-          <ul className="compass-also t-small">
-            {compass.also.map((line) => (
-              <li key={line}>{line}</li>
-            ))}
-          </ul>
-        )}
-      </div>
+      {compass.wonder && <p className="compass-wonder">{compass.wonder}</p>}
+      {compass.also.length > 0 && (
+        <ul className="compass-also t-small">
+          {compass.also.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+  const answering = (
+    <>
       {pending && stale && (
         <div className="row compass-pending" role="status">
           <span className="grow">{STALE_WORDS}</span>
@@ -168,15 +152,88 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
           )}
         </div>
       )}
-      {shared && priority.data && (
-        <div className="stack">
-          {heldLine && <p className="t-small">{heldLine}</p>}
-          {/* The same next step Focus shows, scoped to this project (components/SharedNext.tsx). Pause lives in the header. */}
-          <SharedNext project={slug} pause={false} />
+    </>
+  );
+  const moves = compass.moves.filter((move) => (!ranked && !shared) || (move.action.kind !== "answer" && move.action.kind !== "open-card"));
+  const menu = moves.length > 0 && (
+    <div className="options compass-moves" role="group" aria-label="Next moves">
+      {moves.map((m) =>
+        m.action.kind === "open-link" ? (
+          <a key={m.id} className="option option-tap" href={m.action.url} target="_blank" rel="noreferrer" data-quiet="">
+            <span className="option-label">{m.label}</span>
+            <span className="option-consequence">{m.consequence}</span>
+          </a>
+        ) : (
+          <button
+            key={m.id}
+            type="button"
+            className="option option-tap"
+            data-recommended={m.recommended && !ranked && !shared ? "" : undefined}
+            disabled={busy || pending !== null || (m.action.kind === "ask" && askedHere?.id === m.id && askedHere.state !== "failed")}
+            onClick={() => act(m)}
+          >
+            <span className="row">
+              <span className="option-label grow">{m.label}</span>
+              {m.recommended && !ranked && !shared && (
+                <span className="t-label recommend">
+                  <span aria-hidden="true">★ </span>Best next move
+                </span>
+              )}
+            </span>
+            <span className="option-consequence">{m.action.kind === "ask" && askedHere?.id === m.id ? askedWords(askedHere.state) : withNames(m.consequence)}</span>
+          </button>
+        ),
+      )}
+    </div>
+  );
+
+  // The host's shared status leads: one step, the goal, then Arcadia's read behind a row.
+  if (shared) {
+    return (
+      <section className="compass project-top" aria-label="Where this project stands" data-state={compass.state} data-you={compass.operatorHolds ? "" : undefined}>
+        {answering}
+        <SharedNext project={slug} rows={rows}>
+          <div className="panel tap-rows">
+            <TapFold title="What Arcadia sees">
+              <p className="t-heading compass-sentence">{compass.read}</p>
+              {evidence}
+              {heldLine && <p>{heldLine}</p>}
+              {menu}
+            </TapFold>
+          </div>
+        </SharedNext>
+        {error && <Failed error={error} />}
+      </section>
+    );
+  }
+
+  return (
+    <section className="compass panel stack" aria-labelledby={`compass-read-${slug}`} data-state={compass.state} data-you={compass.operatorHolds ? "" : undefined}>
+      {heading && (
+        <div className="compass-heading stack">
+          <p className="t-label compass-kicker">Heading toward</p>
+          <p className="compass-plan">{heading.title}</p>
+          {heading.outcome && <p className="t-small compass-outcome">{heading.outcome.length > 240 ? `${heading.outcome.slice(0, 237).trimEnd()}…` : heading.outcome}</p>}
+          <div className="row compass-progress">
+            <span className="compass-bar grow" role="progressbar" aria-label="Steps finished" aria-valuemin={0} aria-valuemax={heading.total} aria-valuenow={heading.done}>
+              <span style={{ width: `${pct}%` }} />
+            </span>
+            <span className="t-small">
+              {heading.done} of {heading.total} steps
+            </span>
+          </div>
         </div>
       )}
+      <div className="compass-read stack">
+        <p className="t-label compass-kicker">{compass.operatorHolds ? "Arcadia's read · you can move this" : "Arcadia's read"}</p>
+        <h2 id={`compass-read-${slug}`} className="t-heading compass-sentence">
+          {compass.read}
+        </h2>
+        {evidence}
+      </div>
+      {answering}
       {/* An older host sends the order without project status: its first item here, as before. */}
-      {!shared && ranked && priority.data && (
+      {ranked && priority.data && (
         <div className="stack" data-work-revision={priority.data.revision}>
           {heldLine && <p className="t-small">{heldLine}</p>}
           {ranked.here && <>
@@ -187,37 +244,7 @@ export function Compass({ project, cards, people }: { project: LoopProject; card
           {!priority.data.rotationAvailable && <p className="t-small">{ROTATION_UNAVAILABLE}</p>}
         </div>
       )}
-      {compass.moves.length > 0 && (
-        <div className="options compass-moves" role="group" aria-label="Next moves">
-          {compass.moves.filter((move) => (!ranked && !shared) || (move.action.kind !== "answer" && move.action.kind !== "open-card")).map((m) =>
-            m.action.kind === "open-link" ? (
-              <a key={m.id} className="option option-tap" href={m.action.url} target="_blank" rel="noreferrer" data-quiet="">
-                <span className="option-label">{m.label}</span>
-                <span className="option-consequence">{m.consequence}</span>
-              </a>
-            ) : (
-              <button
-                key={m.id}
-                type="button"
-                className="option option-tap"
-                data-recommended={m.recommended && !ranked && !shared ? "" : undefined}
-                disabled={busy || pending !== null || (m.action.kind === "ask" && askedHere?.id === m.id && askedHere.state !== "failed")}
-                onClick={() => act(m)}
-              >
-                <span className="row">
-                  <span className="option-label grow">{m.label}</span>
-                  {m.recommended && !ranked && !shared && (
-                    <span className="t-label recommend">
-                      <span aria-hidden="true">★ </span>Best next move
-                    </span>
-                  )}
-                </span>
-                <span className="option-consequence">{m.action.kind === "ask" && askedHere?.id === m.id ? askedWords(askedHere.state) : withNames(m.consequence)}</span>
-              </button>
-            ),
-          )}
-        </div>
-      )}
+      {menu}
       {error && <Failed error={error} />}
     </section>
   );

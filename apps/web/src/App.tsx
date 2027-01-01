@@ -262,7 +262,7 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
             ) : place.name === "settings" ? (
               <PortfolioSettingsView row={place.row} field={place.field} />
             ) : place.name === "display" ? null : (
-              <Project slug={place.slug} tab={place.tab} sheet={place.sheet} row={place.row ?? null} field={place.field ?? null} experiment={place.experiment ?? null} />
+              <Project recap={recap} slug={place.slug} tab={place.tab} sheet={place.sheet} row={place.row ?? null} field={place.field ?? null} experiment={place.experiment ?? null} />
             )}
           </main>
         </Scope>

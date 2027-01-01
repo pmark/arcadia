@@ -20,7 +20,8 @@ import { WayPanel } from "../components/WayPanel.tsx";
 import { Failed, Reading, Stale } from "../components/Reading.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { fieldDomId, PORTFOLIO_FIELDS, PORTFOLIO_ROWS, portfolioSettingsHref, resolvePortfolioField, resolvePortfolioRow, rowDomId, type PortfolioRow } from "../design/settingsRows.ts";
-import { Chevron, Confirm, readBack, RowForm, SourceMark, UNDO_MS, useRowSave, type Saved } from "./Settings.tsx";
+import { Chevron } from "../components/Chevron.tsx";
+import { Confirm, readBack, RowForm, SourceMark, UNDO_MS, useRowSave, type Saved } from "./Settings.tsx";
 
 export const PORTFOLIO_LABEL: Record<PortfolioRow, string> = {
   autopilot: "Autopilot",

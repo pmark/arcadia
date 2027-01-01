@@ -19,7 +19,8 @@ import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { Graduate, NewExperiment, Report, useAction } from "./Lab.tsx";
 import { Replies, TellRowan } from "./ExperimentPage.tsx";
 import { IdeaBoard } from "./IdeaBoard.tsx";
-import { Chevron, SourceMark } from "./Settings.tsx";
+import { Chevron } from "../components/Chevron.tsx";
+import { SourceMark } from "./Settings.tsx";
 import { coordinatorName } from "../contract/personaNames.ts";
 
 const settingsHref = (slug: string) => href({ name: "project", slug, tab: "settings", sheet: null });

@@ -72,7 +72,7 @@ const press = (words: string) => act(async () => { button(words)!.click(); await
 /** One project's own block in the list. */
 const block = (name: string) => document.querySelector(`.world-block[aria-label="${name}"]`)!;
 /** Opens the first request at one project. */
-const openIn = (name: string) => act(async () => { block(name).querySelector<HTMLButtonElement>(".world-requests .world-row")!.click(); await settle(); });
+const openIn = (name: string) => act(async () => { block(name).querySelector<HTMLButtonElement>(".world-requests .tap-row")!.click(); await settle(); });
 /** What stands over the scene, by its buttons. */
 const choices = () => [...document.querySelectorAll(".world-foot .world-three button")].map((el) => el.textContent);
 const question = () => document.querySelector(".world-ask h2")?.textContent;
@@ -759,6 +759,17 @@ describe("the rover world", () => {
     await answer({ ...ready(), landed: [{ repo: "acme/storefront", number: 1, title: "Finished change 1", project: null, at: new Date().toISOString() }] }, "ready");
     expect(document.querySelector(".world-caption")).toBeNull();
     expect(text()).toContain("Merged since you last looked: Finished change 1.");
+  });
+
+  it("offers a change nobody is on its fix in the list too, where there is no glass", async () => {
+    const broken = { ...finished(1, null), title: "Add a postcard page", stage: "needs-fix" as const, owner: "author" as const, move: "fix" as const, forOperator: true };
+    flow.view = { ...PR_FLOW_OFF, on: true, canFix: true, prs: [broken] };
+    await draw();
+    expect(document.querySelector(".merge-glass")).toBeNull();
+    expect(text()).toContain("Add a postcard page");
+    merging.mockResolvedValueOnce({ ok: true, line: "" });
+    await press("Fix it");
+    expect(merging).toHaveBeenCalledWith(expect.objectContaining({ move: "fix", number: 1 }));
   });
 
   it("puts the list in the scene's place, keeps that choice, and shows the same facts in a table where there is room", async () => {
