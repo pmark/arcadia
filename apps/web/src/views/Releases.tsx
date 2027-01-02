@@ -1,21 +1,26 @@
 /**
  * Releases (#/releases): the North Star's measure, as facts. This week's
  * releases that reached customers, by product, each with a link where a
- * customer finds it, then the four weeks before; then finished work that
- * hasn't reached customers yet, with who it waits on and since when. It
+ * customer finds it; then finished work that hasn't reached customers yet,
+ * with who it waits on and since when; then the four weeks before. A product
+ * or a week opens into what each release brought (design/releases.ts). It
  * informs and asks nothing: no streak, score, comparison, reminder or ping.
  * The record behind it (src/loop/releases.ts) is the same one any other
  * view, the room display or a future theme, reads.
  */
-import type { ReleasesView } from "../contract/operator.ts";
+import { useId, type ReactNode } from "react";
+import type { ProjectSummary, ReleasesView } from "../contract/operator.ts";
 import { OperatorError } from "../contract/operator.ts";
 import { useRead } from "../client/data.tsx";
 import { href } from "../client/router.ts";
 import { Failed, Reading, Stale } from "../components/Reading.tsx";
-import { TapRow } from "../components/TapRow.tsx";
+import { ProjectName } from "../components/ProjectGroups.tsx";
+import { Scope } from "../components/Scope.tsx";
+import { TapFold, TapRow } from "../components/TapRow.tsx";
 import { ExtLink } from "../components/ExtLink.tsx";
 import { SiteCounting } from "./Usage.tsx";
-import { WAITS_ON_WORDS, channelWords, countWords, momentWords, releasesSentence, waitWords, waitingGroups, weekName } from "../design/releases.ts";
+import { plainTitle } from "./one.ts";
+import { WAITS_ON_WORDS, channelWords, momentWords, releaseFacts, releaseName, releasesSentence, unreadWords, waitingGroups, weekName } from "../design/releases.ts";
 
 const OFF = "This host can't show releases yet.";
 
@@ -24,17 +29,18 @@ const unknownWords = (n: number) => `${n} ${n === 1 ? "deploy" : "deploys"} that
 
 export function ReleasesPage() {
   const read = useRead("releases", (s) => (s.releases ? s.releases() : Promise.reject(new OperatorError("unavailable", OFF))));
+  const portfolio = useRead("portfolio", (s) => s.portfolio());
   return (
     <div className="releases-page stack">
-      <header className="row panel">
-        <h1 className="t-title grow">Releases</h1>
-      </header>
       {!read.data ? (
-        read.state === "error" ? <Failed error={read.error} /> : <Reading what="releases" />
+        <>
+          <header className="panel"><h1 className="t-title">Releases</h1></header>
+          {read.state === "error" ? <Failed error={read.error} /> : <Reading what="releases" />}
+        </>
       ) : (
         <>
           <Stale read={read} />
-          <ReleasesBody view={read.data} />
+          <ReleasesBody view={read.data} projects={portfolio.data?.projects} />
         </>
       )}
       <SiteCounting />
@@ -42,103 +48,146 @@ export function ReleasesPage() {
   );
 }
 
-export function ReleasesBody({ view }: { view: ReleasesView }) {
+type Product = ReleasesView["weeks"][number]["products"][number];
+type Projects = Pick<ProjectSummary, "slug" | "title" | "brand">[];
+
+export function ReleasesBody({ view, projects = [] }: { view: ReleasesView; projects?: Projects }) {
+  const named = ({ slug, title }: { slug: string; title: string }) => projects.find((project) => project.slug === slug) ?? { slug, title, brand: null };
+  const [now, ...before] = view.weeks;
+  const unread = unreadWords(view);
+  const pages = view.customerPages?.flatMap((product) => product.pages) ?? [];
+  const broken = pages.filter((page) => page.last?.problem).length;
   return (
     <>
-      <p className="panel t-small releases-sum">{releasesSentence(view)}</p>
-      {view.unread.map((product) => (
-        <p key={product.slug} className="panel t-small muted">
-          {product.title} may be missing some: {product.channels.map(channelWords).join(", ")} wasn't read last time.
-        </p>
-      ))}
-      {view.weeks.map((week, i) => (
-        <section key={week.from} className="panel stack releases-week" aria-labelledby={`releases-week-${i}`}>
-          <h2 id={`releases-week-${i}`} className="t-heading">
-            {weekName(week, i)}
-          </h2>
-          <p className="t-small">{countWords(week.count)}.</p>
-          {week.products.some((product) => product.releases.length > 0 || (product.unknown?.length ?? 0) > 0) && (
-            <ul className="stack releases-products">
-              {week.products.filter((product) => product.releases.length > 0 || (product.unknown?.length ?? 0) > 0).map((product) => (
-                <li key={product.slug}>
-                  <h3 className="t-label">{product.title}</h3>
-                  <ul className="stack">
-                    {product.releases.map((release) => (
-                      <li key={`${release.channel} ${release.version}`} className="t-small">
-                        {release.version} on {channelWords(release.channel)}, usable {momentWords(release.firstUsableAt, view.timeZone)}
-                        {release.changes ? `: ${release.changes.split("\n")[0].slice(0, 140)}` : ""}
-                        {release.addedLater ? " (added later)" : ""} · <ExtLink url={release.link} />
-                        {release.health ? (
-                          <div style={{ overflowWrap: "anywhere" }}>
-                            <p>{release.health.failures.length ? "Release check found a problem" : "Release check passed"} · {momentWords(release.health.at, view.timeZone)}</p>
-                            {release.health.failures.length > 0 && <ul>{release.health.failures.map(({ label, reason }) => (
-                              <li key={label}>{label} · {reason}</li>
-                            ))}</ul>}
-                          </div>
-                        ) : <p className="muted">No release check recorded.</p>}
+      <header className="panel stack releases-head">
+        <h1 className="t-title">Releases</h1>
+        <p>{releasesSentence(view)}</p>
+        {unread && <p className="t-small muted">{unread}</p>}
+      </header>
+      {now && shipped(now.products).length > 0 && (
+        <Group title={weekName(now, 0)}>
+          <ul className="tap-list">
+            {shipped(now.products).map((product) => {
+              const problem = product.releases.some((release) => release.health?.failures.length);
+              return (
+                <Scope key={product.slug} as="li" kind="project" brand={named(product).brand}>
+                  <TapFold starts={problem} title={<><ProjectName project={named(product)} /><span className="t-small muted">{problem ? "needs a look" : product.releases.length || "not counted"}</span></>}>
+                    <ProductReleases product={product} timeZone={view.timeZone} />
+                  </TapFold>
+                </Scope>
+              );
+            })}
+          </ul>
+        </Group>
+      )}
+      <Group title="Finished, not yet with customers">
+        {view.waiting.length === 0 ? (
+          <p>Nothing finished is waiting.</p>
+        ) : (
+          <ul className="tap-list">
+            {waitingGroups(view.waiting).map((group) => (
+              <li key={group.waitsOn}>
+                <TapFold title={<><span className="grow">{WAITS_ON_WORDS[group.waitsOn]}</span>{" "}<span className="t-small muted">{group.items.length}</span></>}>
+                  <ul className="tap-list">
+                    {group.items.map((item) => (
+                      <li key={`${item.step} ${item.title}`}>
+                        <TapRow to={href({ name: "board", step: item.step })}>
+                          <span>{plainTitle(item.title)}</span>{" "}
+                          <span className="t-small muted">{item.product} · {item.since ? `since ${momentWords(item.since, view.timeZone)}` : "no record of since when"}. {item.why}</span>
+                        </TapRow>
+                        {item.link && <p className="t-small releases-link"><ExtLink url={item.link} /></p>}
                       </li>
                     ))}
                   </ul>
-                  {(product.unknown?.length ?? 0) > 0 && (
-                    <p className="t-small muted">
-                      {unknownWords(product.unknown!.length)}
-                    </p>
+                </TapFold>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Group>
+      {before.length > 0 && (
+        <Group title="Earlier weeks">
+          <ul className="tap-list">
+            {before.map((week, i) => {
+              const title = <><span className="grow">{weekName(week, i + 1)}</span>{" "}<span className="t-small muted">{week.count || "none"}</span></>;
+              return (
+                <li key={week.from}>
+                  {shipped(week.products).length === 0 ? <p className="tap-row releases-none">{title}</p> : (
+                    <TapFold title={title}>
+                      {shipped(week.products).map((product) => (
+                        <div key={product.slug} className="stack">
+                          <ProjectName project={named(product)} />
+                          <ProductReleases product={product} timeZone={view.timeZone} />
+                        </div>
+                      ))}
+                    </TapFold>
                   )}
                 </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      ))}
-      {view.notTracked.length > 0 && (
-        <p className="panel t-small muted">
-          Not tracked, so not counted: {view.notTracked.map((product) => product.title).join(", ")}.
-        </p>
+              );
+            })}
+          </ul>
+        </Group>
       )}
-      {view.customerPages && <details className="panel">
-        <summary className="t-heading">Customer pages</summary>
-        {view.customerPages.length ? <ul className="stack" style={{ overflowWrap: "anywhere" }}>
-          {view.customerPages.map(({ slug, title, pages }) => <li key={slug}>
-            <h3 className="t-label">{title}</h3>
-            <ul className="stack">{pages.map(({ label, url, text, link, last }) => <li key={url} className="t-small">
-              {label} · <ExtLink url={url} />
-              {text && <p>Expected text “{text}”</p>}
-              {link && <p>Expected link <ExtLink url={link} /></p>}
-              <p>{last ? `${last.problem ?? "Passed"} · ${momentWords(last.at, view.timeZone)}` : "Waiting for the first check."}</p>
-            </li>)}</ul>
-          </li>)}
-        </ul> : <p className="t-small">No customer pages are configured on this host.</p>}
-      </details>}
-      <section className="panel stack releases-waiting" aria-labelledby="releases-waiting">
-        <h2 id="releases-waiting" className="t-heading">
-          Finished, not yet with customers
-        </h2>
-        {view.waiting.length === 0 ? (
-          <p className="t-small">Nothing finished is waiting.</p>
-        ) : (
-          waitingGroups(view.waiting).map((group) => (
-            <div key={group.waitsOn} className="stack">
-              <h3 className="t-label">Waits on: {WAITS_ON_WORDS[group.waitsOn]}</h3>
-              <ul className="stack">
-                {group.items.map((item) => (
-                  <li key={`${item.step} ${item.title}`} className="t-small">
-                    <a href={href({ name: "board", step: item.step })}>
-                      {item.product}: {item.title}
-                    </a>
-                    . {item.why} {waitWords(item, view.timeZone)}
-                    {item.link && (
-                      <>
-                        {" "}
-                        <ExtLink url={item.link} />
-                      </>
-                    )}
+      {view.customerPages && (
+        <div className="panel tap-rows">
+          <TapFold title={<><span className="grow">Customer pages</span>{broken > 0 && <span className="t-small muted">{broken} of {pages.length} need a look</span>}</>}>
+            {view.customerPages.length ? view.customerPages.map(({ slug, title, pages }) => (
+              <div key={slug} className="stack">
+                <ProjectName project={named({ slug, title })} />
+                <ul className="releases-list">{pages.map(({ label, url, text, link, last }) => (
+                  <li key={url}>
+                    <p>{label} · <ExtLink url={url} /></p>
+                    <p className="t-small muted">{last ? `${last.problem ?? "Passed"} · ${momentWords(last.at, view.timeZone)}` : "Waiting for the first check."}</p>
+                    {/* What the page should hold matters once it doesn't. */}
+                    {last?.problem && text && <p className="t-small">Expected text “{text}”</p>}
+                    {last?.problem && link && <p className="t-small">Expected link <ExtLink url={link} /></p>}
                   </li>
-                ))}
-              </ul>
-            </div>
-          ))
-        )}
-      </section>
+                ))}</ul>
+              </div>
+            )) : <p>No customer pages are configured on this host.</p>}
+          </TapFold>
+        </div>
+      )}
+      {view.notTracked.length > 0 && (
+        <p className="panel t-small muted">Not tracked, so not counted: {view.notTracked.map((product) => product.title).join(", ")}.</p>
+      )}
+    </>
+  );
+}
+
+const shipped = (products: Product[]) => products.filter((product) => product.releases.length > 0 || (product.unknown?.length ?? 0) > 0);
+
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  const id = useId();
+  return (
+    <section className="panel stack releases-group" aria-labelledby={id}>
+      <h2 className="t-heading" id={id}>{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+/** One product's releases in a week: where to find them once, then what each brought. */
+function ProductReleases({ product, timeZone }: { product: Product; timeZone: string }) {
+  const links = new Map(product.releases.map((release) => [release.link, channelWords(release.channel)]));
+  return (
+    <>
+      {[...links].map(([link, where]) => <p key={link} className="t-small">{where === "App Store" ? "App Store · " : ""}<ExtLink url={link} /></p>)}
+      <ul className="releases-list">
+        {product.releases.map((release) => (
+          <li key={`${release.channel} ${release.version}`}>
+            <p>{releaseName(release)}</p>
+            <p className="t-small muted">{releaseFacts(release, timeZone)}</p>
+            {!!release.health?.failures.length && (
+              <div className="t-small">
+                <p>Release check found a problem</p>
+                <ul>{release.health.failures.map(({ label, reason }) => <li key={label}>{label} · {reason}</li>)}</ul>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+      {(product.unknown?.length ?? 0) > 0 && <p className="t-small muted">{unknownWords(product.unknown!.length)}</p>}
     </>
   );
 }

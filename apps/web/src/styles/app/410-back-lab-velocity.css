@@ -253,6 +253,8 @@
 }
 .velocity-chart svg {
   display: block;
+  /* The top number stands a little above the tallest bar. */
+  overflow: visible;
   width: 100%;
   height: auto;
 }
@@ -367,9 +369,7 @@
 }
 .velocity-name {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .velocity-num {
   min-width: 2.2ch;
@@ -456,3 +456,51 @@
 .project-site summary { min-height: var(--size-target-min); display: flex; align-items: center; cursor: pointer; }
 .site-changes ul { margin: 0; padding-inline-start: var(--space-gap-group); overflow-wrap: anywhere; }
 .site-now .lab-error { overflow-wrap: anywhere; }
+
+/* Releases (views/Releases.tsx): what reached customers, each product and week a row that opens. */
+.releases-page {
+  width: 100%;
+  max-width: var(--size-column-list);
+  margin-inline: auto;
+}
+.releases-page > .panel {
+  padding: var(--space-gap-group);
+}
+.releases-page > .tap-rows {
+  padding-block: var(--space-gap-related);
+}
+.releases-head,
+.releases-group {
+  gap: var(--space-gap-related);
+}
+.releases-page :is(h1, h2, h3, p) {
+  margin: 0;
+}
+.releases-page .tap-fold .project-name {
+  flex: 1;
+}
+.releases-none {
+  cursor: default;
+}
+.releases-link {
+  padding-block-end: var(--space-gap-related);
+}
+.releases-list {
+  display: grid;
+  gap: var(--space-inset-control);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.releases-page .usage-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* A product's name reads as a name, not as a stencil. */
+.releases-page .usage-line > .t-label {
+  font: var(--type-heading-weight) var(--type-heading-size) / var(--type-heading-line-height) var(--type-heading-family);
+  letter-spacing: normal;
+  text-transform: none;
+}

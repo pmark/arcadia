@@ -497,8 +497,8 @@ function Coverage({ view }: { view: SessionsView }) {
   return (
     <details className="panel activity-earlier">
       <summary className="activity-item-line activity-fold">
-        <span className="chevron" aria-hidden="true" />
         <span>{view.counting ? `Counting tokens for ${count(view.counting, "more session")}. ` : ""}What this leaves out</span>
+        <span className="chevron" aria-hidden="true" />
       </summary>
       <ul className="activity-gaps t-small">
         {view.gaps.map((gap) => <li key={gap}>{gap}</li>)}
