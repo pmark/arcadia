@@ -227,6 +227,8 @@ export interface CompanionAsk {
   about?: About;
   /** Its chip's words, e.g. "Card: Pick the icon". */
   label?: string;
+  /** Set by the companion when a sheet has the floor and nothing opened. */
+  blocked?: boolean;
 }
 
 /** How many companions are drawn: none on the remote or the diary (App.tsx). */
@@ -244,13 +246,15 @@ export function companionDrawn(): () => void {
  * fold. Voice and the conversation use this. While a room or thread is on
  * screen the companion doesn't open: the chat's own composer takes focus
  * (client/composer.ts). Says which happened: "composer", "companion", or
- * "none" where neither is drawn (the remote, the diary), so no caller
+ * "none" where neither is drawn (the remote, the diary) or a sheet has the floor, so no caller
  * claims a panel opened that isn't there.
  */
 export function openCompanion(detail: CompanionAsk = { open: true }): "composer" | "companion" | "none" {
   if (detail.open !== false && focusComposer({ slug: detail.slug, about: detail.about, label: detail.label })) return "composer";
   if (companions === 0) return "none";
   // The companion cancels the event when the chat's composer took the ask.
-  const opened = window.dispatchEvent(new CustomEvent("arcadia:companion", { detail, cancelable: true }));
+  const asked = { ...detail };
+  const opened = window.dispatchEvent(new CustomEvent("arcadia:companion", { detail: asked, cancelable: true }));
+  if (asked.blocked) return "none";
   return opened ? "companion" : "composer";
 }

@@ -224,14 +224,24 @@ export function Companion({ portfolio, button = true }: { portfolio: Portfolio |
   /** What had the focus when it opened. */
   const opener = useRef<Element | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  /** The page behind left its Project while this was open. */
+  const leftOpen = useRef(false);
 
   // Where the operator is, the companion talks to that Project.
   useEffect(() => {
     if (here) {
       setTarget(here);
       setAuto(false);
-    } else if (!open) setAuto(true); // Open, it keeps the Project its words are for.
+      leftOpen.current = false;
+    } else if (open) leftOpen.current = true;
+    else setAuto(true);
   }, [here]);
+  // Left open, it keeps the Project its words are for until it closes.
+  useEffect(() => {
+    if (open || !leftOpen.current) return;
+    leftOpen.current = false;
+    setAuto(true);
+  }, [open]);
   const slug = target && slugs.includes(target) ? target : (here ?? slugs[0] ?? null);
   useEffect(() => {
     if (!slug) return;
@@ -364,9 +374,10 @@ export function Companion({ portfolio, button = true }: { portfolio: Portfolio |
         e.preventDefault();
         setPeek(null);
         setTalk(false);
-      } else if ([...document.querySelectorAll('[aria-modal="true"]')].some((m) => !m.contains(panel.current))) {
+      } else if ([...document.querySelectorAll('[aria-modal="true"]:not(.zen-composer)')].some((m) => !m.contains(panel.current))) {
         // A sheet has the floor, and the conversation would open unseen behind it: nothing opens.
-        e.preventDefault();
+        // The box's own full screen is no sheet: it gives way to the conversation.
+        d.blocked = true;
       } else {
         show(true, d?.slug);
         setAbout(d?.about ? { about: d.about, label: d.label ?? "this" } : null);

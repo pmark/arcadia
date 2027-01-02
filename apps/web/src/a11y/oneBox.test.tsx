@@ -266,6 +266,36 @@ describe("one box, on the home screen and in the conversation", () => {
       expect(dock().querySelectorAll(".ask-pic")).toHaveLength(1);
     });
 
+    it("sends a message still being worked out once, and keeps its picture out of the next, when the item comes off", async () => {
+      await slash();
+      await type("Make copying easier.");
+      await attach();
+      await send();
+      await tap("Close the conversation");
+      await tap("Remove context: The booking form");
+      expect(dock().textContent).toContain("Working out which Project");
+      await act(async () => { dock().querySelector<HTMLButtonElement>('button[type="submit"]')?.click(); await settle(); });
+      await answer({ kind: "sure", slug: "ppn", why: "" });
+      expect(state.sent).toEqual(["ppn: Make copying easier. [pic-1]"]);
+      expect(dock().querySelectorAll(".ask-pic")).toHaveLength(0);
+      await inDock("A different message");
+      await act(async () => { dock().querySelector<HTMLButtonElement>('button[type="submit"]')!.click(); await settle(); });
+      await tap("Send to Private Practice Now");
+      expect(state.sent.at(-1)).toBe("ppn: A different message");
+    });
+
+    it("says it failed, with the words back, when the item came off meanwhile", async () => {
+      await slash();
+      await type("Make copying easier.");
+      await send();
+      await tap("Close the conversation");
+      await tap("Remove context: The booking form");
+      state.fails = true;
+      await answer({ kind: "sure", slug: "ppn", why: "" });
+      expect(dock().textContent).toContain("Not sent. Your words are back in the box");
+      expect(dock().querySelector("textarea")!.value).toBe("Make copying easier.");
+    });
+
     it("says in the conversation that the item's message wasn't sent", async () => {
       state.fails = true;
       await inDock("About the form");
@@ -281,10 +311,20 @@ describe("one box, on the home screen and in the conversation", () => {
     });
   });
 
+  it("gives way from full screen to the conversation once the message goes", async () => {
+    await type("Say it big");
+    await tap("Write full screen");
+    await act(async () => { document.querySelector<HTMLButtonElement>('.zen-composer button[type="submit"], .zen-composer .btn-primary')!.click(); await settle(); });
+    await answer({ kind: "sure", slug: "ppn", why: "" });
+    expect(state.sent).toEqual(["ppn: Say it big"]);
+    expect(open()).toBe(true);
+    expect(document.querySelector(".zen-composer")).toBeNull();
+  });
+
   it("stays closed while a sheet has the floor", async () => {
     const sheet = document.body.appendChild(Object.assign(document.createElement("div"), { role: "dialog" }));
     sheet.setAttribute("aria-modal", "true");
-    await act(async () => { openCompanion(); await settle(); });
+    await act(async () => { expect(openCompanion()).toBe("none"); await settle(); });
     expect(open()).toBe(false);
     expect(sheet.closest("[inert]")).toBeNull();
     sheet.remove();

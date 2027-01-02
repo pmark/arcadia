@@ -22,7 +22,7 @@ import { MAX_PICTURES, namedProjects, type AskChoice } from "../contract/ask.ts"
 import { holdPicture, picturesIn, pictureProblem, routeAsk } from "../client/ask.ts";
 import { useTalk } from "../client/talk.tsx";
 import { TALK_DRAFT, useBox, type Box } from "../client/boxState.ts";
-import { RECOVERED_WORDS, useKeptText } from "../client/keptWords.ts";
+import { handWords, keptDraft, RECOVERED_WORDS, useKeptText } from "../client/keptWords.ts";
 import { hostReachable } from "../client/network.ts";
 import { queueMessage } from "../client/outbox.ts";
 import { OutboxList } from "./Outbox.tsx";
@@ -93,6 +93,8 @@ export interface AskBoxProps {
 /** What "Return to …" calls the place it goes back to. */
 export const returnWord = (about: About): string => (about.kind === "topic" ? "thread" : about.kind);
 
+const notSentAbout = (label: string) => `Your message about “${label}” wasn't sent. Its words are kept in the home screen's box.`;
+
 export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, onSending, name, projectTitle, titleOf, placeholder, label, field, id, rows = 2, back = null, draftKey, onWriting, onWent, mustPick = false, projectChoices, shared = false }: AskBoxProps) {
   const { send, busy, pending, boxes } = useTalk();
   const source = useSource();
@@ -118,6 +120,12 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, onSe
     if (projectChoices) setAsking(null);
     setText(next);
   };
+  /** No longer on screen; a send begun here can still be going. */
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => void (gone.current = true);
+  }, []);
   const [dragging, setDragging] = useState(false);
   const own = useRef<HTMLTextAreaElement>(null);
   const area = field ?? own;
@@ -220,12 +228,15 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, onSe
     }
     if (!sent) {
       // Anything typed while it was sending stays, after the message.
-      setText((t) => (t.trim() ? `${keep}\n\n${t}` : keep));
+      const back = (t: string) => (t.trim() ? `${keep}\n\n${t}` : keep);
+      // This composer has gone and its item came off meanwhile: the words go where its box went.
+      if (gone.current && box.key && box.key !== draftKey) handWords(box.key, back(keptDraft(box.key)));
+      else setText(back);
       kept.done();
       setProblem("Not sent. Your words are back in the box; send them again when you're connected.");
       // A box about one item that is off screen now, behind the conversation: said there too, with where the words are.
       const general = boxes.of(TALK_DRAFT);
-      if (shared && aboutLabel && box !== general && !area.current?.isConnected) general.set("problem", `Your message about “${aboutLabel}” wasn't sent. Its words are kept in the home screen's box.`);
+      if (shared && aboutLabel && box.key !== TALK_DRAFT && gone.current) general.set("problem", notSentAbout(aboutLabel));
       return;
     }
     kept.done();
@@ -247,12 +258,18 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, onSe
     if (!(said.trim() || ready.length > 0)) return "There's nothing to send yet.";
     if (busy || box.now.routing || box.inFlight) return "Wait for the last message to finish, then send.";
     if (uploading) return "Wait for the pictures to finish, then send.";
-    box.inFlight = true;
+    if (ready.length > MAX_PICTURES) {
+      // Two messages' pictures can meet in one box; the host takes only so many.
+      const why = `Up to ${MAX_PICTURES} pictures per message. Remove ${ready.length - MAX_PICTURES}, then send.`;
+      setProblem(why);
+      return why;
+    }
+    box.begin();
     try {
       await submitNow(said);
       return box.now.problem;
     } finally {
-      box.inFlight = false;
+      box.end();
     }
   };
   /** The projects' names, read ahead so a message never waits for them. Until they are in, only the project on screen and the shared screens are known. */
@@ -284,6 +301,8 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, onSe
     const before = text;
     const restore = () => setText((t) => (t === before ? said : t.startsWith(before) ? `${said}${t.slice(before.length)}` : t));
     setProblem(null);
+    // Sent again from its own box: the conversation no longer says it wasn't.
+    if (shared && aboutLabel && boxes.of(TALK_DRAFT).now.problem === notSentAbout(aboutLabel)) boxes.of(TALK_DRAFT).set("problem", null);
     setWent(null);
     setSaved(null);
     const screen = asksFor(said);
@@ -323,16 +342,16 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, onSe
   };
 
   const pick = (c: AskChoice) => {
-    if (box.inFlight || uploading || !hasSomething) return;
+    if (box.inFlight || uploading || !hasSomething || ready.length > MAX_PICTURES) return;
     if (projectChoices && !projectChoices.some(({ slug }) => slug === c.slug)) {
       setAsking(null);
       setProblem("That project is no longer here. Try sending again to choose another.");
       return;
     }
-    box.inFlight = true;
+    box.begin();
     setSaved(null);
     void deliver(c.slug, c.about).finally(() => {
-      box.inFlight = false;
+      box.end();
     });
   };
 
