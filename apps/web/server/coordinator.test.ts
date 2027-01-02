@@ -79,22 +79,32 @@ describe("live coordinator stream", () => {
     });
   });
 
-  it("refuses a second turn while one is running, and cross-site writes", async () => {
+  it("answers a second message sent during a reply after it, on the same session, and refuses cross-site writes", async () => {
     let release = () => {};
     const gate = new Promise<void>((r) => (release = r));
+    const seen: { text: string; resume?: string }[] = [];
     const slow: CoordinatorRuntime = {
-      async *turn() {
-        yield { kind: "delta", text: "thinking " };
-        await gate;
-        yield { kind: "done", text: "thinking done" };
+      async *turn(input) {
+        seen.push({ text: input.text, resume: input.resume });
+        yield { kind: "session", id: "s-1" };
+        yield { kind: "delta", text: `re ${input.text}` };
+        if (input.text === "one") await gate;
+        yield { kind: "done", text: `re ${input.text}` };
       }
     };
-    await withServer(slow, async (port) => {
+    await withServer(slow, async (port, { source }) => {
       const first = turn(port, "one");
       await new Promise((r) => setTimeout(r, 50));
-      expect((await turn(port, "two")).status).toBe(409);
+      const second = turn(port, "two");
+      await new Promise((r) => setTimeout(r, 50));
+      // The second waits: only the first has reached the session.
+      expect(seen.map((t) => t.text)).toEqual(["one"]);
       release();
       expect((await first).status).toBe(200);
+      expect((await second).status).toBe(200);
+      expect(seen).toEqual([{ text: "one", resume: undefined }, { text: "two", resume: "s-1" }]);
+      const words = (await source.conversation(SLUG)).slice(-4).map((m) => m.parts.find((p) => p.kind === "text")?.text);
+      expect(words).toEqual(["one", "re one", "two", "re two"]);
       expect((await turn(port, "three", { "content-type": "text/plain" })).status).toBe(403);
     });
   });
@@ -157,7 +167,7 @@ describe("Agent SDK runtime", () => {
     expect(calls[0].prompt).toContain('Plan "Ship intake v2" (approved)');
     expect(calls[1].options.resume).toBe("sess-1");
     expect(calls[1].prompt).toBe("And tests?");
-    expect(JSON.parse(readFileSync(join(dir, "coordinator-sessions.json"), "utf8"))[SLUG]).toMatchObject({ session: "sess-1", seen: expect.stringMatching(/^coord-/), memory: expect.stringMatching(/^[0-9a-f]{16}$/) });
+    expect(JSON.parse(readFileSync(join(dir, "coordinator-sessions.json"), "utf8"))[`${SLUG}|topic:general`]).toMatchObject({ session: "sess-1", project: SLUG, thread: "topic:general", seen: expect.stringMatching(/^coord-/), memory: expect.stringMatching(/^[0-9a-f]{16}$/) });
   });
 
   it("tells a resumed session what was added to the thread since its last reply", async () => {

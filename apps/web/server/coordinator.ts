@@ -11,7 +11,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { OperatorError, type About, type ConversationMessage, type DecisionCard, type MessagePart, type OperatorSource, type PersonaId } from "../src/contract/operator.ts";
+import { OperatorError, type About, type ConversationMessage, type DecisionCard, type LoopProject, type MessagePart, type OperatorSource, type PersonaId } from "../src/contract/operator.ts";
 import type { CoordinatorEvent, CoordinatorStatus } from "../src/contract/coordinator.ts";
 import type { ActionsFactory, CoordinatorAction } from "./coordinatorActions.ts";
 import { isRecapAsk, isTldrAsk, portfolioRecapSnapshot, recapScope, recapSince, tldrSince, tldrSnapshot } from "./tldr.ts";
@@ -90,6 +90,8 @@ export type RuntimeEvent =
   | { kind: "delta"; text: string }
   | { kind: "tool"; name: string }
   | { kind: "done"; text: string }
+  /** How much input the turn's last request carried, fresh and cached: how full its session is. */
+  | { kind: "usage"; inputTokens: number }
   /** `unavailable`: the agent can't answer for a reason another agent may not share (coordinatorAgents.ts). */
   | { kind: "error"; message: string; unavailable?: Unavailable };
 
@@ -122,8 +124,10 @@ export interface CoordinatorChatOptions {
   runtimeName?: string;
   /** Who speaks for the coordinator in the room. */
   persona?: PersonaId;
-  /** How many earlier messages a fresh session sees. */
+  /** How many earlier messages of its topic a fresh session sees. */
   historyLimit?: number;
+  /** A topic's session whose last turn carried at least this much input is full: its next turn starts fresh from the topic's record. Default 150,000. */
+  fullAtTokens?: number;
   /** Operator verbs (ARCADIA_COORDINATOR_ACTIONS=1). Omit for a read-only coordinator. */
   actions?: ActionsFactory;
   now?: () => Date;
@@ -169,7 +173,7 @@ export interface CoordinatorChat {
    * `parts` after it. "busy" means a turn is running; try again later.
    */
   report(slug: string, report: CoordinatorReport): Promise<"reported" | "fallback" | "busy">;
-  /** Turns running now, one per Project at most; a restart waits for them (selfRestart.ts). */
+  /** Turns running or waiting their turn, one running per Project at most; a restart waits for them (selfRestart.ts). */
   turns?(): number;
   /** Message moves wait until a turn has recorded any instructions it sent. */
   answering?(slug: string): boolean;
@@ -263,20 +267,48 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
   /** One session file per agent: one agent's session ids never go to another. */
   const sessionMaps = new Map(agents.map((agent) => [agent.id, new SessionMap(opts.stateDir, agent.sessionName || undefined)]));
   const sessionsOf = (agent: CoordinatorAgent) => sessionMaps.get(agent.id)!;
-  /** The session a failed turn left behind, until the next one takes over. */
+  const fullAt = opts.fullAtTokens ?? 150_000;
+  /** The session a failed or full turn left behind, per topic, until the next one takes over. */
   const dropped = new Map<string, Held>();
-  /** Notes that another session now holds the conversation, so the operator can see it happened (src/loop/sessionHandoffs.ts). */
-  const noteHandoff = (slug: string, held: Held | null, agent: CoordinatorAgent, passedOver: boolean) => {
-    const session = sessionsOf(agent).get(slug);
-    const left = dropped.get(slug);
-    // The session that held the conversation when the turn began; a failed one only where none did, or where it is that one.
+  /** Notes that another session now holds a topic, so the operator can see it happened (src/loop/sessionHandoffs.ts). */
+  const noteHandoff = (slug: string, topic: string, held: Held | null, agent: CoordinatorAgent, passedOver: boolean) => {
+    const session = sessionsOf(agent).get(topic);
+    const left = dropped.get(topic);
+    // The session that held the topic when the turn began; a failed one only where none did, or where it is that one.
     const before = held && left?.session !== held.session ? held : left ?? held;
-    if (session) dropped.delete(slug);
+    if (session) dropped.delete(topic);
     if (!opts.stateDir || !session || !before || before.session === session) return;
     try {
-      appendConversationHandoff(opts.stateDir, { at: now().toISOString(), project: slug, from: { agent: before.agent.label, session: before.session }, to: { agent: agent.label, session }, why: before.agent !== agent && passedOver ? "unavailable" : before.failed ? "failed" : "fresh" });
+      const why = before.agent !== agent && passedOver ? "unavailable" : before.full ? "context" : before.failed ? "failed" : "fresh";
+      appendConversationHandoff(opts.stateDir, { at: now().toISOString(), project: slug, thread: topicThread(topic), from: { agent: before.agent.label, session: before.session }, to: { agent: agent.label, session }, why, ...(before.tokens ? { tokens: before.tokens } : {}) });
     } catch (error) {
       console.warn(`[arcadia] ${slug}: session handoff not noted: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  /**
+   * One Project's turns, one at a time in the order they arrived: a second
+   * message to a topic waits for the first reply, then the same session
+   * answers it. `waiting` counts those queued, so a restart waits for them too.
+   */
+  const lanes = new Map<string, Promise<void>>();
+  let waiting = 0;
+  const inLane = async <T>(slug: string, fn: () => Promise<T>): Promise<T> => {
+    const before = lanes.get(slug) ?? Promise.resolve();
+    let release: () => void = () => undefined;
+    const mine = new Promise<void>((r) => (release = r));
+    const tail = before.then(() => mine);
+    lanes.set(slug, tail);
+    waiting += 1;
+    try {
+      await before;
+    } finally {
+      waiting -= 1;
+    }
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (lanes.get(slug) === tail) lanes.delete(slug);
     }
   };
   const restingUntil = (agent: CoordinatorAgent): Date | null => {
@@ -332,17 +364,32 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
     return { projects, unread, allCards };
   };
 
-  /** What the coordinator hasn't seen yet, and the Project's memory, for one turn. */
-  /** `exclude`: the operator's message this turn, already written when another agent takes the turn over; it goes in as their words, not as history. */
-  const prepare = async (slug: string, project: Awaited<ReturnType<OperatorSource["project"]>>, agent: CoordinatorAgent | undefined, exclude?: string) => {
+  /**
+   * What the topic's session hasn't seen yet, and the Project's memory, for one
+   * turn. A fresh session gets the topic's own record (its messages, decisions
+   * and open work), never the rest of the Project's conversation.
+   * `exclude`: the operator's message this turn, already written when another agent takes the turn over; it goes in as their words, not as history.
+   * `fresh`: start a new session even if one is held (the held one is gone or full).
+   */
+  const prepare = async (slug: string, project: Awaited<ReturnType<OperatorSource["project"]>>, agent: CoordinatorAgent | undefined, about: About, exclude?: string, fresh_?: boolean) => {
     const limit = opts.historyLimit ?? 30;
     const sessions = agent ? sessionsOf(agent) : null;
+    const topic = topicKey(slug, about);
     const [thread, cards] = await Promise.all([opts.source.conversation(slug), opts.source.cards({ project: slug })]);
-    const resume = sessions?.get(slug);
-    const seenId = resume ? sessions?.seen(slug) : undefined;
+    let resume = fresh_ ? undefined : sessions?.get(topic);
+    // A session that has used its room starts over from the topic's record before it runs out mid-reply.
+    const tokens = resume ? sessions?.tokens(topic) : undefined;
+    if (resume && agent && tokens && tokens >= fullAt) {
+      dropped.set(topic, { agent, session: resume, full: true, tokens });
+      sessions?.delete(topic);
+      resume = undefined;
+    }
+    const seenId = resume ? sessions?.seen(topic) : undefined;
+    const key = threadKey(about);
+    const inTopic = thread.filter((m) => keyOf(m) === key);
     // On resume, its own replies are already in its session (only the agent that answered last keeps one).
-    const fresh = unseen(thread.filter((m) => m.id !== exclude), seenId, limit).filter((m) => !(seenId && m.from.kind === "persona" && m.id.startsWith("coord-")));
-    const context = fresh.flatMap((m) => describe(m, cards));
+    const fresh = unseen(inTopic.filter((m) => m.id !== exclude), seenId, limit).filter((m) => !(seenId && m.from.kind === "persona" && m.id.startsWith("coord-")));
+    const context = [...(resume ? [] : topicLines(project, about, inTopic, cards)), ...fresh.flatMap((m) => describe(m, cards))];
     // A card raised before the last reply but answered after it is news too.
     const seenAt = seenId ? thread.find((m) => m.id === seenId)?.at : undefined;
     if (seenAt) {
@@ -366,11 +413,11 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         learned = [];
       }
     }
-    const memory = memoryForTurn({ project, docs, cards, resumed: !!resume, seenHash: resume ? sessions?.memory(slug) : undefined, preferences, learned, plugins: opts.pluginLines?.(slug) });
+    const memory = memoryForTurn({ project, docs, cards, resumed: !!resume, seenHash: resume ? sessions?.memory(topic) : undefined, preferences, learned, plugins: opts.pluginLines?.(slug) });
     // Plan approval cards on Focus: Rowan can say why one is there and whether it can be pressed.
     const approvals = readApprovals(project);
     for (const line of [...approvals.needs, ...approvals.stuck]) context.push(line);
-    return { thread, cards, resume, context, memory };
+    return { thread, inTopic, cards, resume, context, memory };
   };
 
   /**
@@ -384,47 +431,66 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
    */
   const run = async (
     slug: string,
+    about: About,
     plan: ReturnType<typeof candidates>,
     first: { input: CoordinatorTurnInput; hash?: string },
-    retarget: (agent: CoordinatorAgent) => Promise<{ input: CoordinatorTurnInput; hash?: string }>,
+    retarget: (agent: CoordinatorAgent, fresh?: boolean) => Promise<{ input: CoordinatorTurnInput; hash?: string }>,
     onEvent: (ev: RuntimeEvent) => void = () => undefined
   ): Promise<{ final: string; failed: string | null; agent: CoordinatorAgent | null; hash?: string }> => {
     // The operator's own time, as everywhere in the room: Pacific unless the Project says otherwise.
     const zone = await opts.source.project(slug).then((p) => p.settings.timeZone ?? "America/Los_Angeles", () => "America/Los_Angeles");
-    const held = agents.flatMap((agent) => { const session = sessionsOf(agent).get(slug); return session ? [{ agent, session }] : []; })[0] ?? dropped.get(slug) ?? null;
+    const topic = topicKey(slug, about);
+    const held = agents.flatMap((agent) => { const session = sessionsOf(agent).get(topic); return session ? [{ agent, session }] : []; })[0] ?? dropped.get(topic) ?? null;
     if (!plan.tryOrder.length) return { final: "", failed: `none of the coding agents the operator allows can run ${coordinatorName()}`, agent: null };
     const skipped: (Skipped & { id: string })[] = [];
     for (const [i, agent] of plan.tryOrder.entries()) {
-      const target = i === 0 ? first : await retarget(agent);
-      const input = target.input;
+      let target = i === 0 ? first : await retarget(agent);
       const sessions = sessionsOf(agent);
-      let final = "";
-      let failed: string | null = null;
+      let final: string;
+      let failed: string | null;
       let unavailable: Unavailable | undefined;
-      let acted = false;
-      for await (const ev of agent.runtime.turn(input)) {
-        if (input.signal.aborted) break;
-        if (ev.kind === "session") sessions.set(slug, ev.id);
-        else if (ev.kind === "delta") {
-          final += ev.text;
-          acted = true;
-        } else if (ev.kind === "tool") acted = true;
-        else if (ev.kind === "done") final = ev.text || final;
-        else if (ev.kind === "error") {
-          failed = ev.message;
-          unavailable = ev.unavailable;
+      let acted: boolean;
+      let tokens: number;
+      for (let attempt = 0; ; attempt += 1) {
+        const input = target.input;
+        final = "";
+        failed = null;
+        unavailable = undefined;
+        acted = false;
+        tokens = 0;
+        for await (const ev of agent.runtime.turn(input)) {
+          if (input.signal.aborted) break;
+          if (ev.kind === "session") sessions.set(topic, ev.id);
+          else if (ev.kind === "delta") {
+            final += ev.text;
+            acted = true;
+          } else if (ev.kind === "tool") acted = true;
+          else if (ev.kind === "done") final = ev.text || final;
+          else if (ev.kind === "usage") tokens = ev.inputTokens;
+          else if (ev.kind === "error") {
+            failed = ev.message;
+            unavailable = ev.unavailable;
+            continue;
+          }
+          if (ev.kind !== "usage") onEvent(ev);
+        }
+        if (failed) {
+          const session = sessions.get(topic);
+          // One that began this very turn and never answered held nothing.
+          if (session && (acted || held?.session === session)) dropped.set(topic, { agent, session, failed: true });
+          sessions.delete(topic);
+        }
+        // A resumed session that is gone or out of room, and has said and done nothing: a fresh one on the same agent takes the turn from the topic's record.
+        if (failed && !unavailable && !acted && input.resume && attempt === 0 && !input.signal.aborted) {
+          dropped.set(topic, { agent, session: input.resume, failed: true, ...(FULL.test(failed) ? { full: true } : {}) });
+          console.warn(`[arcadia] ${slug}: ${agent.label} couldn't resume its session for ${threadKey(about)} (${failed}); starting a fresh one from the topic's record.`);
+          target = await retarget(agent, true);
           continue;
         }
-        onEvent(ev);
+        break;
       }
-      if (failed) {
-        const session = sessions.get(slug);
-        // One that began this very turn and never answered held nothing.
-        if (session && (acted || held?.session === session)) dropped.set(slug, { agent, session, failed: true });
-        sessions.delete(slug);
-      }
-      if (input.signal.aborted) return { final, failed, agent, hash: target.hash };
-      if (failed && unavailable && !acted && !input.signal.aborted) {
+      if (target.input.signal.aborted) return { final, failed, agent, hash: target.hash };
+      if (failed && unavailable && !acted) {
         const until = unavailable === "usage" ? restUntil(failed, now()) : null;
         if (until) {
           try {
@@ -440,12 +506,13 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         return { final: "", failed: skipped.length > 1 ? noneLine(skipped, now(), zone) : failed, agent: null };
       }
       if (failed) return { final, failed, agent, hash: target.hash };
-      // Only the agent that answered keeps a session: another agent's next turn starts fresh with the conversation so far.
-      for (const other of agents) if (other !== agent) sessionsOf(other).delete(slug);
+      if (tokens) sessions.setTokens(topic, tokens);
+      // Only the agent that answered keeps the topic's session: another agent's next turn starts fresh from the topic's record.
+      for (const other of agents) if (other !== agent) sessionsOf(other).delete(topic);
       // Agents set aside for usage that come before this one in the operator's order were passed over too.
       const passed = plan.listed.slice(0, plan.listed.indexOf(agent)).filter((a) => !skipped.some((s) => s.id === a.id) && restingUntil(a)).map((a) => ({ id: a.id, label: a.label, why: "usage" as const, message: "", until: restingUntil(a)! }));
       const over = [...passed, ...skipped];
-      noteHandoff(slug, held, agent, over.length > 0);
+      noteHandoff(slug, topic, held, agent, over.length > 0);
       if (over.length && final.trim()) {
         const line = `\n\n${switchLine(agent.label, over, now(), zone)}`;
         final = `${final.trimEnd()}${line}`;
@@ -583,16 +650,16 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
   };
 
   const startingIdeas = new Map<string, { messageId: string; result: ReturnType<typeof startIdea> }>();
-  const chat: CoordinatorChat = {
+  const chat: CoordinatorChat & { streamTurn(slug: string, input: TurnInput | string, res: ServerResponse): Promise<void>; reportTurn(slug: string, report: CoordinatorReport): Promise<"reported" | "fallback" | "busy"> } = {
     status: () => ({ live: true, persona, ...(opts.actions ? { actions: true } : {}) }),
-    turns: () => busy.size,
+    turns: () => busy.size + waiting,
     answering: (slug) => busy.has(slug),
     async startIdea(slug, messageId) {
       const existing = startingIdeas.get(slug);
       if (existing?.messageId === messageId) return existing.result;
       if (busy.has(slug)) throw new OperatorError("conflict", "Wait for the coordinator’s reply, then start the idea.");
       busy.add(slug);
-      const result = startIdea(slug, messageId);
+      const result = inLane(slug, () => startIdea(slug, messageId));
       startingIdeas.set(slug, { messageId, result });
       try {
         return await result;
@@ -602,12 +669,25 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
       }
     },
 
-    async stream(slug, input, req, res) {
+    async stream(slug, input, _req, res) {
+      // A second message waits its turn rather than being refused; one whose sender left while it waited is never sent.
+      let left = false;
+      const early = () => {
+        if (!res.writableFinished) left = true;
+      };
+      res.on("close", early);
+      try {
+        await inLane(slug, () => (left ? Promise.resolve() : chat.streamTurn(slug, input, res)));
+      } finally {
+        res.off("close", early);
+      }
+    },
+
+    /** One operator turn, run when its Project's lane reaches it (inLane). */
+    async streamTurn(slug: string, input: TurnInput | string, res: ServerResponse): Promise<void> {
       const { text, about, pictures: keys = [] } = typeof input === "string" ? ({ text: input } as TurnInput) : input;
       // Validate before the stream opens, so a bad request is a plain JSON error.
       const project = await opts.source.project(slug);
-      if (busy.has(slug)) throw new OperatorError("conflict", "The coordinator is still answering. Wait for that reply first.");
-      // Taken before anything is awaited, so a double send can't start two turns on one session.
       busy.add(slug);
       let aboutRead: ReturnType<typeof readAbout> | undefined;
       try {
@@ -628,7 +708,8 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
       res.on("close", onClose);
       try {
         const plan = candidates();
-        const { thread, cards, resume, context, memory } = await prepare(slug, project, plan.tryOrder[0]);
+        // The whole conversation, for where a message goes; the turn itself sees only its topic's record (prepare, below).
+        const [thread, cards] = await Promise.all([opts.source.conversation(slug), opts.source.cards({ project: slug })]);
         const visionBrief = opts.source.prepareVisionBrief?.(slug);
         /** Lines for this turn beyond what prepare reads; another agent taking the turn over gets them too. */
         const extras = visionBrief?.lines.length ? [`Vision follow-ups for ${coordinatorName()}. Keep mechanical follow-ups in existing work. Bring portfolio judgment to the normal briefing.`, ...visionBrief.lines] : [];
@@ -709,6 +790,8 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         /** The tasks verbs started this turn, in order: one takes the turn over; several each get a thread of their own under the reply. */
         const began: string[] = [];
         for (const p of pictures) parts.push({ kind: "picture", project: slug, key: p.key, type: p.type, alt: `Picture the operator added (${p.ref})` });
+        // Read before the operator's words are written, so they go in as their words, not as history.
+        const { resume, context, memory } = await prepare(slug, project, plan.tryOrder[0], turnThread);
         const said: ConversationMessage = { id: id(), project: slug, at: now().toISOString(), from: { kind: "operator" }, parts, about: turnThread, ...(routed ? { route: routed.route } : {}) };
         await opts.log.append(said);
 
@@ -794,11 +877,11 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           unsaved = `the schedule wasn't saved (${error instanceof Error ? error.message : String(error)})`;
         }
         if (scheduled) emit(res, { kind: "delta", text: scheduled });
-        const retarget = async (agent: CoordinatorAgent) => {
-          const again = await prepare(slug, project, agent, said.id);
+        const retarget = async (agent: CoordinatorAgent, fresh?: boolean) => {
+          const again = await prepare(slug, project, agent, turnThread, said.id, fresh);
           return { input: { ...turn, resume: again.resume, context: [...again.context, ...extras], memory: again.memory.lines.length ? again.memory.lines : undefined }, hash: again.memory.hash };
         };
-        const { final, failed, agent: answeredBy, hash } = scheduled || unsaved ? { final: scheduled ?? "", failed: unsaved, agent: null, hash: undefined } : await run(slug, plan, { input: turn, hash: memory.hash }, retarget, (ev) => {
+        const { final, failed, agent: answeredBy, hash } = scheduled || unsaved ? { final: scheduled ?? "", failed: unsaved, agent: null, hash: undefined } : await run(slug, turnThread, plan, { input: turn, hash: memory.hash }, retarget, (ev) => {
           if (ev.kind === "delta") emit(res, { kind: "delta", text: ev.text });
           else if (ev.kind === "tool") emit(res, { kind: "tool", name: ev.name });
         });
@@ -858,7 +941,10 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
         if (modelAnswered && visionBrief && !abort.signal.aborted) opts.source.acknowledgeVisionBrief?.(visionBrief.occurrences);
         recordOutputs(reply);
         // The coordinator has seen up to the operator's words; anything added during its turn is news next time.
-        if (modelAnswered && !scheduled && answeredBy && sessionsOf(answeredBy).get(slug)) sessionsOf(answeredBy).markSeen(slug, said.id, hash);
+        const topic = topicKey(slug, turnThread);
+        if (modelAnswered && !scheduled && answeredBy && sessionsOf(answeredBy).get(topic)) sessionsOf(answeredBy).markSeen(topic, said.id, hash);
+        // Work this turn started took the turn into its own thread: the session that started it follows, so a follow-up there reaches the session that knows the work.
+        if (answeredBy && threadKey(turnAbout) !== threadKey(turnThread)) sessionsOf(answeredBy).move(topic, topicKey(slug, turnAbout));
         if (!res.writableEnded) {
           emit(res, answered ? { kind: "reply", message: reply } : { kind: "error", message: failed ?? "no reply", reply });
           res.end();
@@ -870,7 +956,7 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
     },
 
     async ask(slug, text) {
-      if (busy.has(slug)) return { busy: true };
+      // A message from a chat app waits its turn like one from the app.
       const sink = new EventSink();
       const openCards = async () => new Set((await opts.source.cards({ project: slug, open: true }).catch(() => [])).map((card) => card.id));
       const cardsBefore = await openCards();
@@ -896,24 +982,31 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
     },
 
     async report(slug, report) {
-      if (busy.has(slug)) return "busy";
+      // A report never holds up the operator: with a turn running or waiting, the host tries again later.
+      if (busy.has(slug) || lanes.has(slug)) return "busy";
+      return inLane(slug, () => chat.reportTurn(slug, report));
+    },
+
+    /** A report turn, in its Project's lane. */
+    async reportTurn(slug: string, report: CoordinatorReport): Promise<"reported" | "fallback" | "busy"> {
       busy.add(slug);
       const abort = new AbortController();
       const timer = setTimeout(() => abort.abort(), opts.reportTimeoutMs ?? 120_000);
       try {
         const project = await opts.source.project(slug);
         const plan = candidates();
-        const { thread, resume, context, memory } = await prepare(slug, project, plan.tryOrder[0]);
+        const topicAbout = report.about ?? { kind: "topic" as const, id: GENERAL_TOPIC };
+        const { thread, inTopic, resume, context, memory } = await prepare(slug, project, plan.tryOrder[0], topicAbout);
         // Only the verbs that need no operator words (raise_card): a report has no operator message to quote.
         const verbs = opts.actions?.({ slug, operatorWords: "", about: report.about }).filter((verb) => report.verbs?.includes(verb.name));
         let outcome: { final: string; failed: string | null; agent: CoordinatorAgent | null; hash?: string };
         const base: CoordinatorTurnInput = { slug, projectTitle: project.title, cwd: project.repoPath, text: report.text, context, resume, signal: abort.signal, actions: verbs?.length ? verbs : undefined, memory: memory.lines.length ? memory.lines : undefined, awayMinutes: awayMinutes(thread, now()) };
-        const retarget = async (agent: CoordinatorAgent) => {
-          const again = await prepare(slug, project, agent);
+        const retarget = async (agent: CoordinatorAgent, fresh?: boolean) => {
+          const again = await prepare(slug, project, agent, topicAbout, undefined, fresh);
           return { input: { ...base, resume: again.resume, context: again.context, memory: again.memory.lines.length ? again.memory.lines : undefined }, hash: again.memory.hash };
         };
         try {
-          outcome = await run(slug, plan, { input: base, hash: memory.hash }, retarget);
+          outcome = await run(slug, topicAbout, plan, { input: base, hash: memory.hash }, retarget);
         } catch (error) {
           outcome = { final: "", failed: error instanceof Error ? error.message : String(error), agent: null };
         }
@@ -926,13 +1019,14 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
           at: now().toISOString(),
           from: answered ? { kind: "persona", persona } : { kind: "system" },
           parts: reportParts(answered ? ownOutputs(slug, said.text) : [], [{ kind: "text", text: nameIds(said.text, await readNames(opts.source, slug)) }, ...(said.marks.length ? [{ kind: "learned" as const, marks: said.marks }] : []), ...(report.parts ?? [])]),
-          about: report.about ?? { kind: "topic", id: GENERAL_TOPIC }
+          about: topicAbout
         };
         await opts.log.append(message);
         recordOutputs(message);
         // It has seen everything up to the report; its own reply is in its session.
-        const last = thread.at(-1);
-        if (answered && last && outcome.agent && sessionsOf(outcome.agent).get(slug)) sessionsOf(outcome.agent).markSeen(slug, last.id, outcome.hash);
+        const last = inTopic.at(-1);
+        const topic = topicKey(slug, topicAbout);
+        if (answered && last && outcome.agent && sessionsOf(outcome.agent).get(topic)) sessionsOf(outcome.agent).markSeen(topic, last.id, outcome.hash);
         return answered ? "reported" : "fallback";
       } finally {
         clearTimeout(timer);
@@ -996,16 +1090,58 @@ function answeredLine(card: DecisionCard): string {
   return `Operator answered the card "${card.title}": ${label}${card.answer?.note ? ` (note: ${card.answer.note})` : ""}.`;
 }
 
-/** A session that held a Project's conversation. */
-interface Held { agent: CoordinatorAgent; session: string; failed?: true }
+/** A session that held a topic; `full` when it ran out of room, with the input its last turn carried. */
+interface Held { agent: CoordinatorAgent; session: string; failed?: true; full?: true; tokens?: number }
+
+/** An agent's words for a session that has no room left for the turn. */
+const FULL = /prompt is too long|context[ _](?:window|length)|maximum context|too many tokens|exceeds? the (?:model'?s )?context/i;
+
+/** One topic of one Project's conversation: `<slug>|<thread key>`. Each has its own session. */
+export function topicKey(slug: string, about: About): string {
+  return `${slug}|${threadKey(about)}`;
+}
+const topicThread = (topic: string) => topic.slice(topic.indexOf("|") + 1);
+
+/** The thread a message is drawn in. */
+const keyOf = (m: ConversationMessage): string => m.thread?.key ?? (m.about ? threadKey(m.about) : GENERAL_KEY);
 
 /**
- * Per Project: the runtime's session id, so the conversation resumes across
- * turns and restarts, and the last message it saw, so a resumed turn is told
- * what was added since.
+ * What a fresh session is told of its topic before the topic's messages: that
+ * it holds this one topic, the work started in it and the decisions raised
+ * for that work. Nothing from the Project's other topics.
+ */
+export function topicLines(project: Pick<LoopProject, "title" | "tasks">, about: About, messages: ConversationMessage[], cards: DecisionCard[]): string[] {
+  const key = threadKey(about);
+  const title = messages.find((m) => m.thread?.key === key)?.thread?.title ?? (key === GENERAL_KEY ? "General" : key);
+  const lines = [`This session holds one topic of the ${project.title} conversation, “${title}”. What follows is that topic's own record; other topics have sessions of their own.`];
+  const taskIds = new Set<string>(about.kind === "task" ? [about.id] : []);
+  const shown = new Set<string>();
+  for (const m of messages) {
+    for (const part of m.parts) {
+      if (part.kind === "started") for (const t of part.tasks) taskIds.add(t);
+      else if (part.kind === "ref" && part.ref.kind === "task") taskIds.add(part.ref.id);
+      else if (part.kind === "card") shown.add(part.cardId);
+    }
+  }
+  for (const task of project.tasks.filter((t) => taskIds.has(t.id))) lines.push(`Work in this topic: “${task.title}” (task ${task.id}), ${task.status}.`);
+  for (const card of cards.filter((c) => !shown.has(c.id) && ((about.kind === "card" && c.id === about.id) || (c.taskId !== null && taskIds.has(c.taskId))))) {
+    const answer = card.answer ? `answered: ${card.options.find((o) => o.id === card.answer!.optionId)?.label ?? "acknowledged"}${card.answer.note ? ` (note: ${card.answer.note})` : ""}` : card.options.length ? "still open" : "for information";
+    lines.push(`Decision in this topic: "${card.title}" (card id ${card.id}); ${answer}.`);
+  }
+  return lines;
+}
+
+interface HeldSession { session: string; project: string; thread: string; seen?: string; memory?: string; tokens?: number }
+
+/**
+ * Per topic of a Project: the runtime's session id, so the topic resumes
+ * across turns and restarts, the last message it saw, so a resumed turn is
+ * told what was added since, and how much input its last turn carried, so a
+ * full one is replaced before it runs out. A file written before topics had
+ * sessions holds one per Project; each becomes that Project's General topic.
  */
 class SessionMap {
-  private readonly map = new Map<string, { session: string; seen?: string; memory?: string }>();
+  private readonly map = new Map<string, HeldSession>();
   private readonly file: string | null;
 
   constructor(dir?: string, runtime?: string) {
@@ -1013,47 +1149,70 @@ class SessionMap {
     if (this.file && existsSync(this.file)) {
       try {
         for (const [k, v] of Object.entries(JSON.parse(readFileSync(this.file, "utf8")) as Record<string, unknown>)) {
-          if (typeof v === "string") this.map.set(k, { session: v });
+          const topic = k.includes("|") ? k : `${k}|${GENERAL_KEY}`;
+          const project = topic.slice(0, topic.indexOf("|"));
+          const thread = topicThread(topic);
+          if (typeof v === "string") this.map.set(topic, { session: v, project, thread });
           else if (v && typeof (v as { session?: unknown }).session === "string") {
-            const { seen, memory } = v as { seen?: unknown; memory?: unknown };
-            this.map.set(k, {
+            const { seen, memory, tokens } = v as { seen?: unknown; memory?: unknown; tokens?: unknown };
+            this.map.set(topic, {
               session: (v as { session: string }).session,
+              project,
+              thread,
               seen: typeof seen === "string" ? seen : undefined,
-              memory: typeof memory === "string" ? memory : undefined
+              memory: typeof memory === "string" ? memory : undefined,
+              tokens: typeof tokens === "number" && Number.isFinite(tokens) ? tokens : undefined
             });
           }
         }
       } catch {
-        // A damaged file only costs resumption; conversations start fresh.
+        // A damaged file only costs resumption; topics start fresh from their records.
       }
     }
   }
 
-  get(slug: string): string | undefined {
-    return this.map.get(slug)?.session;
+  get(topic: string): string | undefined {
+    return this.map.get(topic)?.session;
   }
-  seen(slug: string): string | undefined {
-    return this.map.get(slug)?.seen;
+  seen(topic: string): string | undefined {
+    return this.map.get(topic)?.seen;
   }
-  set(slug: string, session: string): void {
-    const cur = this.map.get(slug);
+  set(topic: string, session: string): void {
+    const cur = this.map.get(topic);
     if (cur?.session === session) return;
     // A new session hasn't seen anything yet; markSeen follows its first reply.
-    this.map.set(slug, { session });
+    this.map.set(topic, { session, project: topic.slice(0, topic.indexOf("|")), thread: topicThread(topic) });
     this.save();
   }
   /** The hash of the docs index the session last saw (memory.ts). */
-  memory(slug: string): string | undefined {
-    return this.map.get(slug)?.memory;
+  memory(topic: string): string | undefined {
+    return this.map.get(topic)?.memory;
   }
-  markSeen(slug: string, id: string, memory?: string): void {
-    const cur = this.map.get(slug);
-    if (!cur) return;
-    this.map.set(slug, { ...cur, seen: id, ...(memory ? { memory } : {}) });
+  tokens(topic: string): number | undefined {
+    return this.map.get(topic)?.tokens;
+  }
+  setTokens(topic: string, tokens: number): void {
+    const cur = this.map.get(topic);
+    if (!cur || cur.tokens === tokens) return;
+    this.map.set(topic, { ...cur, tokens });
     this.save();
   }
-  delete(slug: string): void {
-    if (this.map.delete(slug)) this.save();
+  markSeen(topic: string, id: string, memory?: string): void {
+    const cur = this.map.get(topic);
+    if (!cur) return;
+    this.map.set(topic, { ...cur, seen: id, ...(memory ? { memory } : {}) });
+    this.save();
+  }
+  /** The topic's session now holds another thread (the task its turn started); one already there is kept. */
+  move(from: string, to: string): void {
+    const cur = this.map.get(from);
+    if (!cur || this.map.has(to)) return;
+    this.map.delete(from);
+    this.map.set(to, { ...cur, project: to.slice(0, to.indexOf("|")), thread: topicThread(to) });
+    this.save();
+  }
+  delete(topic: string): void {
+    if (this.map.delete(topic)) this.save();
   }
   private save(): void {
     if (!this.file) return;

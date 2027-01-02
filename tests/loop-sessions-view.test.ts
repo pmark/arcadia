@@ -140,6 +140,13 @@ it("lists each Project's conversation, with only what it used in the chosen time
   expect(r.read(24).gaps[0]).toContain("1 conversation has no log here");
 });
 
+it("lists a session per topic from a file keyed by Project and topic", () => {
+  project([]);
+  transcript(uuid(5), [said("new", ago(1), { input_tokens: 7, output_tokens: 2 })]);
+  json(path.join(state, "web/coordinator-sessions.agent-sdk.json"), { "a|topic:reader-photos": { session: uuid(5), project: "a", thread: "topic:reader-photos" } });
+  expect(reader().read(24).sessions).toMatchObject([{ kind: "conversation", project: "a", state: "open" }]);
+});
+
 it("says a conversation is being answered while its log is being written", () => {
   project([]);
   transcript(uuid(5), [said("new", ago(1 / 60), { input_tokens: 7, output_tokens: 2 })]);

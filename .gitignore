@@ -117,3 +117,4 @@ test-results/
 # name so a successful diagnostic never dirties the checkout or blocks settlement.
 /.arcadia/worker-claude-usage.request
 /.arcadia/worker-claude-usage.request.completed-*
+apps/web/server/.coordinator-before.tmp.ts

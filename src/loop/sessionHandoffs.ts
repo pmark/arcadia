@@ -1,5 +1,5 @@
 /**
- * One append-only record of a Project's conversation passing from one agent
+ * One append-only record of a topic of a Project's conversation passing from one agent
  * session to another, `<web state>/session-handoffs.jsonl`. The operator never
  * manages sessions, so nothing asks them; this is how they can still see it.
  * A record only: it starts nothing and grants nothing.
@@ -18,9 +18,13 @@ export type ConversationHandoffWhy = typeof CONVERSATION_HANDOFFS[number];
 export interface ConversationHandoff {
   at: string;
   project: string;
+  /** The topic of the conversation the session held (a thread key, e.g. topic:general); absent on records from before each topic had its own session. */
+  thread?: string;
   from: { agent: string; session: string };
   to: { agent: string; session: string };
   why: ConversationHandoffWhy;
+  /** For "context": the input the old session's last turn carried. */
+  tokens?: number;
 }
 
 const fileOf = (webDir: string) => path.join(webDir, "session-handoffs.jsonl");

@@ -12,7 +12,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoopApi } from "../../../src/loop/api.ts";
-import type { ConversationMessage } from "../src/contract/operator.ts";
+import type { About, ConversationMessage } from "../src/contract/operator.ts";
+import { parseThreadKey } from "../src/contract/threads.ts";
 import { coordinatorStreamPath, readCoordinatorEvents } from "../src/contract/coordinator.ts";
 import { createAskRouter, latestExchange } from "./askRoute.ts";
 import { createCoordinatorChat, type CoordinatorTurnInput } from "./coordinator.ts";
@@ -246,8 +247,8 @@ describe("a Project's words stay in it", () => {
     const server = createServer(operatorAppHandler({ source: h.source, coordinator, askRouter: createAskRouter({ source: h.source, held: () => null, now: h.now }), distDir: "/nonexistent-dist" }));
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`;
-    const say = async (slug: string, text: string) => {
-      const res = await fetch(`${base}${coordinatorStreamPath(slug)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
+    const say = async (slug: string, text: string, about?: About) => {
+      const res = await fetch(`${base}${coordinatorStreamPath(slug)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, ...(about ? { about } : {}) }) });
       for await (const event of readCoordinatorEvents(res.body!)) if (event.kind === "reply") return event.message;
       throw new Error("no reply");
     };
@@ -263,7 +264,9 @@ describe("a Project's words stay in it", () => {
 
       // The operator's Move is what needs the words in Meadow: now Meadow's coordinator sees them, and Orchard keeps none.
       await h.source.moveMessage!("orchard", secret.id, { to: "meadow" });
-      await say("meadow", "Use that in the newsletter");
+      // Each topic has its own session: the follow-up is in the topic the words were moved into.
+      const moved = (await h.source.conversation("meadow")).find((m) => m.id === secret.id)!;
+      await say("meadow", "Use that in the newsletter", parseThreadKey(moved.thread!.key)!);
       expect(seen(turns.at(-1)!)).toContain("4,180");
       await say("orchard", "What is next?");
       expect(seen(turns.at(-1)!)).not.toContain("4,180");

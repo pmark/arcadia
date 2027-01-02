@@ -63,3 +63,34 @@ The `v2-talk`, `v2-idea`, `v2-unclear` and `v2-stuck` pictures show the required
 `node apps/web/scripts/check-one-conversation.mjs` checks the panel at 390 and 1440 px on sample data and times it opening. Medians of 9 opens on sample data: before 128–168 ms, after 103–167 ms, within run-to-run noise.
 
 To check default routing and Undo, run `pnpm exec vitest run apps/web/server/oneConversation.test.ts` from the repository root. The tests send “make it bigger” through the host's routing endpoint and check that the Project question comes back with the latest Project first, with no message, task or coordinator turn created. They also check that Undo takes the original reply back when unrelated messages land between the moved message and reply in the destination timeline.
+
+## Built: a session per topic
+
+`server/coordinator.ts` keeps one coordinator session per topic (`<project>|<thread key>`) instead of one per Project, in the same `coordinator-sessions.<agent>.json` files, so a topic keeps its session across restarts. A file from before keys sessions by Project alone; each of those becomes that Project's General topic.
+
+- **New concern, follow-up.** A message filed in a new topic starts a fresh session. A follow-up filed in an existing topic resumes that topic's session. When a turn starts one piece of work and moves into its task's thread, the session moves with it, so a follow-up there reaches the session that knows the work.
+- **Gone, full or out of usage.** A resumed session that fails before saying or doing anything is replaced by a fresh one on the same agent, in the same turn. This covers a session that no longer exists and an agent that says the prompt is too long. A session is also full, and replaced before its turn, once its last turn carried 150,000 input tokens (`fullAtTokens`). The Claude runtime reports this with a `usage` event. A session on an agent out of usage goes to the next allowed agent, as before. The operator sees one reply in the same thread and is asked nothing. Each takeover is noted in `session-handoffs.jsonl` with its topic (`thread`), its reason (`failed`, `context` or `unavailable`) and, for a full session, its tokens.
+- **What a fresh session gets.** That topic's messages (the last 30), one line saying it holds this one topic, the work started in it and the decisions raised for that work. It still gets the Project's memory and its short "where the work stands" summary. It never gets the other topics' messages.
+- **Order.** A Project's turns run one at a time in the order they arrived. A second message sent during a reply is no longer refused: it waits, then the same session answers it. A message whose sender left while it waited is never sent. A report from a finished task still gets "busy" while a turn is running or waiting, and the host tries it again later.
+
+Proof: `pnpm exec vitest run apps/web/server/topicSessions.test.ts`. It covers a new topic and a follow-up, a restart, a session that is gone, full by count or by the agent's words, or on an agent out of usage, two messages at once, and a restart in the middle of a reply.
+
+### Input per reply, before and after
+
+`pnpm exec tsx apps/web/scripts/topic-session-tokens.ts` runs the same ten invented exchanges over four topics, on sample data, through the previous commit's `coordinator.ts` and the current one. No model runs. A stand-in runtime counts what each reply would send. **Fresh session** counts the turn's prompt alone. **Kept session** adds everything already in the session it resumes. Tokens are characters / 4. The system prompt and tools are the same on both sides and are left out.
+
+| # | Topic | Fresh session, before | Fresh session, after | Kept session, before | Kept session, after |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | reader-photos | 1115 | 461 | 1115 | 461 |
+| 2 | invoice-emails | 1195 | 462 | 1211 | 462 |
+| 3 | reader-photos | 1274 | 538 | 1305 | 555 |
+| 4 | weekly-note | 1354 | 461 | 1400 | 461 |
+| 5 | invoice-emails | 1433 | 540 | 1495 | 557 |
+| 6 | intake-ship | 1510 | 458 | 1588 | 458 |
+| 7 | reader-photos | 1589 | 617 | 1682 | 650 |
+| 8 | weekly-note | 1664 | 534 | 1772 | 551 |
+| 9 | invoice-emails | 1694 | 617 | 1865 | 650 |
+| 10 | intake-ship | 1707 | 532 | 1955 | 549 |
+| | **Total** | **14535** | **5220** | **15388** | **5354** |
+
+Base `ee5757637`. Before, every reply carried the Project's last 30 messages, whatever they were about, and one session grew across all topics. After, a reply carries its topic only. The sample conversation is small. On a real Project with months of history the "before" column is capped by the 30-message window and the session's growth, and the "after" column by the topic's own length.
