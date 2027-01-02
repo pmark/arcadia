@@ -122,3 +122,7 @@
     display: none;
   }
 }
+/* The step and the rows under it take about a screen: hold that room while they are read, so nothing below jumps under a thumb. */
+.project > .compass[aria-busy="true"] {
+  margin-block-end: 70svh;
+}

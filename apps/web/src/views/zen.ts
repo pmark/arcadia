@@ -202,7 +202,7 @@ export function zenAskView(card: DecisionCard, projects: readonly Pick<ProjectSu
   const plain = card.plain?.request ? card.plain : undefined;
   const permit = card.questionKey.startsWith("permit:");
   const exact = plain?.request ?? (permit ? card.body.trim() || null : null);
-  const choice = (o: CardOption, suggested: boolean): ZenChoice => ({ optionId: o.id, label: o.label, consequence: o.consequence, suggested });
+  const choice = (o: CardOption, suggested: boolean): ZenChoice => ({ optionId: o.id, label: o.label, consequence: agentWords(o.consequence), suggested });
   const details = plain
     ? [
         { term: "Happens", value: plain.happens },
@@ -267,6 +267,12 @@ function startFallback(card: Pick<DecisionCard, "project">, projects: readonly P
   const name = project ? zenWords(project.title, projects) : null;
   return name ? `Start the plan you asked for in ${name}?` : "Start the plan you asked for?";
 }
+
+/** What an answer brings about, with the loop's "worker" called an agent, as everywhere in Operator: else the guard above would drop the whole sentence. */
+export const agentWords = (text: string): string => text.replace(/\ba worker\b/g, "an agent").replace(/\bworker(s?)\b/g, "agent$1");
+
+/** What a request's body says after its first line: why it is asked, in the words it came with. */
+export const bodyRest = (body: string): string => body.trim().split(/\n/).slice(1).join("\n").trim();
 
 /** The body's first line, when it is short enough to stand under the sentence; else "". */
 function firstLine(body: string): string {

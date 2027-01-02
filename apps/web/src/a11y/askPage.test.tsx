@@ -84,3 +84,18 @@ it("keeps the result after the answer went, then leads on", async () => {
   expect(main().querySelector("h1")?.textContent).not.toBe("That request is no longer open.");
   expect([...main().querySelectorAll("a")].some((a) => a.textContent === "What's next")).toBe(true);
 }, 15_000);
+
+it("says what the suggested answer does and why the work stopped, without leaving the page", async () => {
+  const source = createFixtureSource();
+  const base = (await source.cards({ open: true })).find(({ id }) => id === "card-ppn-icons")!;
+  const stuck = { ...base, id: "stuck", kind: "failed", questionKey: "blocked:x", title: "Blocked: Check the gains", body: "Work is on hold. Escalate the problem.\nNo samples were recorded.", recommended: "escalate", options: [
+    { id: "escalate", label: "Escalate the blocker", consequence: "Arcadia puts a fresh worker on the blocker itself." },
+    { id: "unblocked", label: "Try again", consequence: "The task goes back in the queue." }
+  ] } as typeof base;
+  await draw({ ...source, cards: async () => [stuck] }, askHref("stuck"));
+  expect(main().querySelector(".zen-line")?.textContent).toBe("Arcadia puts a fresh agent on the blocker itself.");
+  expect(main().querySelector(".zen-does")).toBeNull(); // said once, not under the button too
+  const details = main().querySelector<HTMLDetailsElement>("details.zen-rest")!;
+  expect(details.open).toBe(false);
+  expect(details.textContent).toContain("No samples were recorded.");
+});
