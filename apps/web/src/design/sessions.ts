@@ -127,10 +127,29 @@ const WHY: Record<HandoffWhy, string> = {
 };
 
 /** What carried on and why: "Codex took over from Claude Code. The one before ran out of usage." */
-export function handoffWords(h: Pick<SessionHandoff, "fresh" | "why" | "agents">): string {
+export function handoffWords(h: Pick<SessionHandoff, "fresh" | "why" | "agents"> & { to?: string | null }): string {
   const [before, after] = h.agents;
-  const what = !h.fresh ? "The same session carried on." : before && after && before !== after ? `${after} took over from ${before}.` : "A fresh session took over.";
+  const what = h.to === null ? "No new session started." : !h.fresh ? "The same session carried on." : before && after && before !== after ? `${after} took over from ${before}.` : "A fresh session took over.";
   return h.why === "resumed" || (h.why === "fresh" && h.fresh) ? what : `${what} ${WHY[h.why]}`;
+}
+
+/** How a handoff went, as a status and its word. */
+export function handoffStatus(h: Pick<SessionHandoff, "outcome" | "retried">): { status: Status; word: string } {
+  if (h.outcome === "pending") return { status: "working", word: h.retried ? "Trying again" : "Handing over" };
+  if (h.outcome === "failed") return { status: "failed", word: h.retried ? "Failed after a retry" : "Failed" };
+  return { status: "done", word: h.retried ? "Worked after a retry" : "Worked" };
+}
+
+/** What the save and the restart used: "Saving its place used 12K tokens. The new session's first request read 48K." */
+export function handoffTokenWords(h: Pick<SessionHandoff, "saveStep" | "tokens" | "to" | "outcome">): string {
+  const save = !h.saveStep ? "Nothing was saved first."
+    : h.tokens?.save !== undefined ? `Saving its place used ${tokenWords(h.tokens.save)} tokens.`
+    : "What saving its place used isn't in its log.";
+  const restart = h.to === null ? ""
+    : h.tokens?.restart !== undefined ? ` The new session's first request read ${tokenWords(h.tokens.restart)} tokens.`
+    : h.outcome === "pending" ? " The new session hasn't made its first request yet."
+    : " What the new session's start used isn't in its log.";
+  return `${save}${restart}`;
 }
 
 /** Patterns big enough to act on; most days there are none. */

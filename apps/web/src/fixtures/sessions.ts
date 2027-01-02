@@ -22,8 +22,9 @@ export function fixtureSessions(hours: SessionsHours): SessionsView {
     tracked: ["ppn"], sessions,
     stuck: [{ key: "worker:b1", project: "numbertrek", title: "Send the update to the App Store", since: ago(8.5), why: "The upload was refused: the build number was already used.", taskId: "t9" }],
     handoffs: [
-      { key: "worker:a3", at: ago(0.7), project: "ppn", title: "Build the booking page", why: "usage", from: "worker:a2", to: "worker:a3", agents: ["Claude Code", "Codex"], fresh: true, taskId: "t1" },
-      { key: "conversation:c1", at: ago(12), project: "arcadia", title: "Conversation in Arcadia", why: "context", from: "conversation:c0", to: "conversation:c1", agents: ["Claude Code", "Claude Code"], fresh: true }
+      { key: "worker:a3", at: ago(0.7), project: "ppn", title: "Build the booking page", why: "usage", from: "worker:a2", to: "worker:a3", agents: ["Claude Code", "Codex"], fresh: true, taskId: "t1", outcome: "worked", retried: false, saveStep: false, tokens: { restart: 31_000 } },
+      { key: "context:a0", at: ago(3), project: "ppn", title: "Build the booking page", why: "context", from: "worker:a0", to: "worker:a1", agents: ["Claude Code", "Claude Code"], fresh: true, taskId: "t1", outcome: "worked", retried: true, saveStep: true, tokens: { save: 14_000, restart: 52_000 } },
+      { key: "conversation:c1", at: ago(12), project: "arcadia", title: "Conversation in Arcadia", why: "context", from: "conversation:c0", to: "conversation:c1", agents: ["Claude Code", "Claude Code"], fresh: true, outcome: "worked", retried: false, saveStep: false, tokens: { restart: 40_000 } }
     ],
     releases: [{ project: "ppn", product: "Private Practice Now", at: ago(5), link: "https://ppn.example.com/" }],
     finishedPrs: [{ pr: "demo/ppn#41", project: "ppn", title: reviewed.title, at: ago(4) }],
