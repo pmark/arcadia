@@ -31,13 +31,14 @@ import { resolveChoice, type ResolvedChoice } from "./harness/models.js";
 import { cleanAllowTools } from "./harness/policy.js";
 import type { HarnessAdapter } from "./harness/types.js";
 import type { AgentRouter } from "./agents.js";
-import { CLAUDE_FIXED_SHELL_DIRECTORY, notesDirOf } from "./notes.js";
+import { CLAUDE_FIXED_SHELL_DIRECTORY, listNotes, notesDirOf } from "./notes.js";
 import { launchFallback, type BriefFallback } from "./briefScope.js";
 import { activePlugins, connectionsFor, type PluginHost, WORKER_RUN_ENV } from "./plugins.js";
 import { asksDirOf, readAsks, workerAutoMode } from "./permit.js";
 import { processAlive } from "./store.js";
 import { freshBase } from "./syncMain.js";
 import { launchStartup, permissionPins, type DispatchStamp } from "./startupTelemetry.js";
+import { HANDOFF_INSTRUCTIONS, permitEffects, saveWorkerHandoff, type WorkerHandoffInput } from "./workerHandoff.js";
 import type { AttemptRanOn, AttemptUsage, WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
 
 export { cleanAllowTools, DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY } from "./harness/policy.js";
@@ -141,10 +142,37 @@ export class CliWorkerLauncher implements WorkerLauncher {
       if (!/^[A-Za-z0-9_-]+$/.test(id)) return null;
       const dir = path.join(this.options.runsDir, id, "worktree");
       if (existsSync(dir)) return dir;
-      const resumes: unknown = readMeta(path.join(this.options.runsDir, id))?.resumes;
-      id = typeof resumes === "string" ? resumes : null;
+      const previous: unknown = readMeta(path.join(this.options.runsDir, id))?.resumes;
+      id = typeof previous === "string" ? previous : null;
     }
     return null;
+  }
+
+  saveHandoff(input: WorkerHandoffInput): NonNullable<WorkerStartRequest["handoff"]> | null {
+    if (this.options.worktree === false || !input.attempt.workerId) return null;
+    const workerId = input.attempt.workerId;
+    const cwd = this.worktreeOf(workerId);
+    if (!cwd) throw new Error(`The working copy for ${workerId} is missing.`);
+    const handle = { id: workerId };
+    const dir = path.join(this.options.runsDir, workerId);
+    const session = this.sessionOf(handle);
+    const harness = this.harnessOf(dir);
+    const transcript = session ? harness.transcriptOf?.(session, this.options.env ?? process.env) : null;
+    let messages: string[] = [];
+    if (transcript && harness.session) {
+      try {
+        messages = harness.session.entries(readFileSync(transcript, "utf8")).flatMap((entry) =>
+          entry.kind === "text" && entry.at && Date.parse(entry.at) >= Date.parse(input.attempt.startedAt) ? [entry.text] : []);
+      } catch {
+        // The saved record names the missing supplement and starts with reconciliation.
+      }
+    }
+    const operatorNotes = input.task.attempts.flatMap((attempt) => {
+      if (!attempt.workerId || !/^[A-Za-z0-9_-]+$/.test(attempt.workerId)) return [];
+      return listNotes(notesDirOf(path.join(this.options.runsDir, attempt.workerId))).map((note) => ({ ...note, attemptId: attempt.id }));
+    }).sort((a, b) => a.id.localeCompare(b.id));
+    const brief = saveWorkerHandoff(path.join(path.dirname(cwd), "handoff.json"), cwd, { ...input, operatorNotes }, messages, permitEffects(readAsks(asksDirOf(dir))));
+    return { workerId, brief };
   }
 
   isolatedBrowser(workerId: string): boolean {
@@ -219,7 +247,12 @@ export class CliWorkerLauncher implements WorkerLauncher {
     }
     // Resuming runs where the session ran: harnesses keep sessions per working folder.
     let resumeCwd: string | null = null;
-    if (resume && this.options.worktree !== false) {
+    if (request.handoff) {
+      resumeCwd = this.worktreeOf(request.handoff.workerId);
+      if (!resumeCwd) throw new Error("The stopped worker's working copy is gone.");
+      const pid = readPid(path.join(this.options.runsDir, request.handoff.workerId));
+      if (pid !== null && (isAlive(pid) || groupAlive(pid))) throw new Error("The predecessor has not stopped.");
+    } else if (resume && this.options.worktree !== false) {
       resumeCwd = resume.workerId ? this.worktreeOf(resume.workerId) : null;
       if (!resumeCwd) throw new Error("The earlier worker's folder is gone, so its session can't be resumed.");
     }
@@ -231,13 +264,17 @@ export class CliWorkerLauncher implements WorkerLauncher {
     writeFileSync(path.join(dir, "brief.md"), request.brief, "utf8");
     writeFileSync(
       path.join(dir, "meta.json"),
-      JSON.stringify({ project: request.project.slug, task: request.task.id, attempt: request.attemptId, sessionId, startedAt: new Date().toISOString(), ...(this.options.command ? {} : { harness: harness.id, asked: choice }), ...(resume ? { resumes: resume.workerId } : {}) }, null, 2),
+      JSON.stringify({ project: request.project.slug, task: request.task.id, attempt: request.attemptId, sessionId, startedAt: new Date().toISOString(), ...(this.options.command ? {} : { harness: harness.id, asked: choice }), ...(request.handoff && resumeCwd ? { resumes: path.basename(path.dirname(resumeCwd)) } : resume ? { resumes: resume.workerId } : {}) }, null, 2),
       "utf8"
     );
 
     let cwd = request.project.repoPath;
     if (resumeCwd) {
       cwd = resumeCwd;
+      if (request.handoff) {
+        const fellBack = launchFallback(request, harness.id, !!this.options.command, cwd);
+        if (fellBack) useFallback(dir, request, fellBack);
+      }
     } else if (this.options.worktree !== false) {
       cwd = path.join(dir, "worktree");
       const branch = `loop/${request.task.id}-${request.attemptId}`;
@@ -255,6 +292,12 @@ export class CliWorkerLauncher implements WorkerLauncher {
       const fellBack = launchFallback(request, harness.id, !!this.options.command, cwd);
       if (fellBack) useFallback(dir, request, fellBack);
     }
+
+    if (request.handoff) {
+      const file = path.join(dir, "brief.md");
+      writeFileSync(file, `${request.handoff.brief}\n\n${readFileSync(file, "utf8")}`, "utf8");
+    }
+    if (this.options.worktree !== false && !this.options.command) appendFileSync(path.join(dir, "brief.md"), `\n\n${HANDOFF_INSTRUCTIONS}\n`, "utf8");
 
     // With pictures on, the worker gets a folder of its own to save them in (artifacts.ts), made before the harness sandboxes it.
     const pictures: Record<string, string> = {};

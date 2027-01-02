@@ -1,12 +1,15 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { LoopApi } from "../src/loop/api.js";
 import { LoopStore, withFileLock } from "../src/loop/store.js";
 import { STALL_RESUME_NOTE } from "../src/loop/tick.js";
 import { CliWorkerLauncher, continuationNote, priorWork } from "../src/loop/workers.js";
+import { neededWorktrees } from "../src/loop/keepWorktrees.js";
+import { notesDirOf, writeNote } from "../src/loop/notes.js";
+import { permitEffects, saveWorkerHandoff } from "../src/loop/workerHandoff.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
 
 const temporary: string[] = [];
@@ -286,6 +289,119 @@ describe("worker launcher", () => {
     if (result.status !== 0) throw new Error(result.stderr);
     return result.stdout.trim();
   }
+
+  it("stops a real worker and finishes in the same worktree with tracked and untracked edits intact", async () => {
+    const state = tempDir();
+    const repo = tempDir();
+    git(repo, "init", "-qb", "main");
+    writeFileSync(path.join(repo, "tracked.txt"), "original");
+    git(repo, "add", "tracked.txt");
+    git(repo, "commit", "-qm", "base");
+    let now = new Date();
+    const api = new LoopApi(state, {}, () => now);
+    api.registerProject({ slug: "handoff", title: "Handoff", repoPath: repo, settings: { stallMinutes: 1 } });
+    const { task } = api.addQuickTask("handoff", "Finish the two files -- Both files are present");
+    const runsDir = path.join(state, "runs");
+    const delivered = path.join(state, "preview-receipts.txt");
+    const launcher = new CliWorkerLauncher({ runsDir, env: { ...process.env, TEST_PREVIEW_RECEIPTS: delivered }, command: ["sh", "-c", `
+      if test -f untracked.txt; then
+        brief=$(cat)
+        case "$brief" in
+          *'Before changing anything, reconcile each uncertain effect'*'"status": "uncertain"'*) ;;
+          *) exit 12 ;;
+        esac
+        grep -qx 'preview: candidate' "$TEST_PREVIEW_RECEIPTS" || exit 14
+        test "$(cat tracked.txt)" = changed || exit 13
+        printf '\n%s\n' '{"kind":"done","summary":"Preserved both files."}'
+      else
+        printf changed > tracked.txt
+        printf 'preview: candidate\n' >> "$TEST_PREVIEW_RECEIPTS"
+        printf saved > untracked.txt
+        sleep 60
+      fi
+    `] });
+    const deps = { launcher, provider: "claude", spendCheck: clear };
+    const current = () => api.getProject("handoff").tasks[0];
+    await api.pollWorkers(deps);
+    await api.launchTask("handoff", task.id, deps);
+    const before = current().attempts[0];
+    const cwd = launcher.worktreeOf(before.workerId!)!;
+    try {
+      await vi.waitFor(() => expect(readFileSync(path.join(cwd, "untracked.txt"), "utf8")).toBe("saved"));
+      const notes = notesDirOf(path.join(runsDir, before.workerId!));
+      mkdirSync(notes);
+      writeNote(notes, "Keep the existing intake labels.", now);
+      const asks = path.join(runsDir, before.workerId!, "asks");
+      mkdirSync(asks);
+      writeFileSync(path.join(asks, "preview.json"), JSON.stringify({ tool: "Bash", input: { command: "wrangler deploy --env preview" } }));
+      writeFileSync(path.join(asks, "preview.answer.json"), JSON.stringify({ behavior: "allow", by: "operator" }));
+      for (let minute = 0; minute < 3; minute += 1) {
+        now = new Date(now.getTime() + 60_000);
+        await api.pollWorkers(deps);
+      }
+      const after = current().attempts[1];
+      expect(after).toMatchObject({ continuedFrom: before.id });
+      expect(after.workerId).not.toBe(before.workerId);
+      expect(launcher.worktreeOf(after.workerId!)).toBe(cwd);
+      expect(neededWorktrees(state).has(realpathSync(cwd))).toBe(true);
+      const file = path.join(runsDir, before.workerId!, "handoff.json");
+      expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({
+        checks: [{ criterion: "Both files are present", proof: null }],
+        operatorNotes: [{ text: "Keep the existing intake labels.", attemptId: before.id }],
+        worktree: { branch: git(cwd, "branch", "--show-current"), commit: git(cwd, "rev-parse", "HEAD"), hasUncommittedChanges: true },
+        effects: [{ kind: "deploy", status: "uncertain" }],
+        gaps: expect.arrayContaining(["The stopped session has no readable progress note."])
+      });
+      await vi.waitFor(async () => {
+        await api.pollWorkers(deps);
+        expect(current().status).toBe("done");
+      });
+      expect(readFileSync(path.join(cwd, "untracked.txt"), "utf8")).toBe("saved");
+      expect(readFileSync(delivered, "utf8")).toBe("preview: candidate\n");
+      expect(git(cwd, "status", "--short")).toContain("M tracked.txt");
+    } finally {
+      for (const attempt of current().attempts) if (attempt.workerId) await launcher.stop({ id: attempt.workerId });
+    }
+  }, 12_000);
+
+  it("combines task evidence and receipts with a worker note, and keeps uncertainty across a broken note", async () => {
+    const loop = setup();
+    await loop.launch();
+    const original = loop.api.getProject("ppn");
+    const repo = tempDir();
+    const run = tempDir();
+    const cwd = path.join(run, "worktree");
+    git(repo, "init", "-qb", "main");
+    git(repo, "commit", "-qm", "base", "--allow-empty");
+    git(repo, "worktree", "add", "-qb", "candidate", cwd);
+    const file = path.join(run, "handoff.json");
+    const task = { ...original.tasks[0], ask: "Keep the form and verify it works." };
+    const input = {
+      project: { ...original, tasks: [task] }, plan: original.plans[0], task, attempt: task.attempts[0], stateDir: loop.state, reason: "Forced stop",
+      cards: [{ id: "card-7", project: original.slug, taskId: task.id, kind: "needs-you" as const, questionKey: "allow-one", title: "Allow deploy", body: "", links: [], options: [], recommended: null, createdAt: "2026-12-11", batchId: null,
+        answer: { by: "operator" as const, optionId: "allow", note: "Preview only", answeredAt: "2026-12-11" } }]
+    };
+    const note = { finished: ["Form written"], unproven: ["Phone layout"], next: "Check the preview", effects: [
+      { kind: "push", target: "origin/candidate", status: "uncertain", evidence: "Read the remote ref and compare it with HEAD." },
+      { kind: "merge", target: "PR #8", status: "done", evidence: "GitHub recorded a merge commit." },
+      { kind: "message", target: "channel/message-9", status: "not done", evidence: "Sending was refused." }
+    ] };
+    const deploy = { tool: "Bash", input: { command: "wrangler deploy" }, at: "2026-12-11" };
+    const permit = permitEffects([
+      { ...deploy, id: "ask-1", cardId: "card-7", answer: { behavior: "allow", by: "operator" } },
+      { ...deploy, id: "ask-2", cardId: "card-7", answer: { behavior: "deny", by: "operator" } }
+    ]);
+    expect(permit.map(({ status }) => status)).toEqual(["uncertain", "not done"]);
+    const brief = saveWorkerHandoff(file, cwd, input, [`ARCADIA_HANDOFF ${JSON.stringify(note)}`], permit);
+    expect(brief).toMatch(/Before changing anything, reconcile each uncertain effect.*Skip confirmed effects/);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ operatorWords: task.ask, checks: [{ criterion: "Page loads", proof: null }], decisions: [{ receipt: "card-7", answer: { note: "Preview only" } }],
+      limits: { maxStartsPerDay: 10 }, finished: { note: note.finished }, unproven: { note: note.unproven }, next: note.next, effects: [...permit, ...note.effects] });
+    saveWorkerHandoff(file, cwd, input, [`ARCADIA_HANDOFF ${JSON.stringify(note)}`, "ARCADIA_HANDOFF {broken"]);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ gaps: [expect.stringContaining("incomplete or unreadable")], finished: { note: [] }, effects: [...permit, ...note.effects] });
+    writeFileSync(file, '{"version":1}');
+    expect(() => saveWorkerHandoff(file, cwd, input, [])).toThrow(/handoff\.json is incomplete or unreadable/);
+    expect(readFileSync(file, "utf8")).toBe('{"version":1}');
+  });
 
   async function finishedRun(branch: string, output: string, delivery: "matching" | "stale" | "none", prNumber = 3656, code = 0) {
     const loop = setup();
