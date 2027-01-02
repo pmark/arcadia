@@ -297,7 +297,7 @@ export function Companion({ portfolio, button = true }: { portfolio: Portfolio |
       setAbout(null);
     }
     setPeek(null);
-    opener.current = document.activeElement;
+    if (!panel.current) opener.current = document.activeElement;
     setTalk(on);
   }, [button]);
   const fold = useCallback(() => {

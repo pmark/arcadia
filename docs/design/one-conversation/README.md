@@ -35,7 +35,7 @@ Open **Find in the conversation** or say “find the reader photos.” Search ac
 
 | Existing component | How it carries the design |
 | --- | --- |
-| `views/SayBar.tsx`, `components/Companion.tsx`, `views/ZenTalk.tsx` | The current Home and Talk entry points open one conversation. Reuse the current one-visible-composer behavior when a room or thread is open. |
+| `views/SayBar.tsx`, `components/Companion.tsx`, `components/TalkDoor.tsx` | The current Home and Talk entry points open one conversation. Reuse the current one-visible-composer behavior when a room or thread is open. |
 | `components/AskBox.tsx` and `ZenComposer.tsx` | Keep the same draft, send, dictation, and route question in the existing input. The question and selected destination are available to voice and assistive technology. |
 | `views/Conversation.tsx`, `components/ThreadMark.tsx` | Keep the bubbles, time and thread arc. Add the project name and let both titles wrap. The reader hears the project and topic together. |
 | `views/RoutedPair.tsx`, `components/StartIdea.tsx` | Reuse the Move/Undo and Start interaction patterns. Cross-project corrections and unfiled messages need their own backing records and checks. |

@@ -18,9 +18,14 @@ export const PORTFOLIO: Place = { name: "portfolio" };
 /** A hash in one spelling (`#/p/x/map` and `#/p/x` are the same place). */
 export const normal = (hash: string): string => href(parse(hash));
 
+/** "Talk with Arcadia" opens the conversation over another page and hands over to it at once (components/Companion.tsx). */
+const TALK = href({ name: "zen-talk" });
+
 /** The trail after arriving at `hash`. Pure, for tests. */
-export function arrive(trail: readonly string[], hash: string): string[] {
+export function arrive(been: readonly string[], hash: string): string[] {
   const at = normal(hash);
+  // Talk is never a place to go back to: Back would only open it again.
+  const trail = been.filter((place) => place !== TALK);
   const n = trail.length;
   if (n > 0 && trail[n - 1] === at) return [...trail];
   if (n > 1 && trail[n - 2] === at) return trail.slice(0, -1);
