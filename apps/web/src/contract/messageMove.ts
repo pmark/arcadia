@@ -139,11 +139,12 @@ export function messageMover(deps: {
     const about = parseThreadKey(key)!;
     const from = { project: slug, key: said.thread?.key ?? key };
     // The words go as they were; what pointed into the old Project (its item, its routing question) does not.
-    const moved = pair.map(({ route: _route, thread: _thread, ...m }): ConversationMessage => ({
+    const moved = pair.map(({ route: _route, thread: _thread, projectMove: _projectMove, ...m }): ConversationMessage => ({
       ...m,
       project: input.to,
       about,
-      ...(m.id === messageId ? { projectMove: { from, ids } } : {}),
+      // Back where it began, it is an ordinary exchange again: a reply that comes later belongs to it.
+      ...(m.id === messageId && (!undo || previous.onward) ? { projectMove: { from, ids, ...(previous && !undo ? { onward: true as const } : {}) } } : {}),
       parts: m.parts.filter((p) => p.kind !== "about")
     }));
     deps.transfer(slug, input.to, moved);
