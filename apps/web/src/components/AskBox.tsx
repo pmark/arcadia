@@ -21,7 +21,7 @@ import { reachOf, recipientWords, storedOnlyWords } from "../design/delivery.ts"
 import { MAX_PICTURES, namedProjects, type AskChoice } from "../contract/ask.ts";
 import { holdPicture, picturesIn, pictureProblem, routeAsk } from "../client/ask.ts";
 import { useTalk } from "../client/talk.tsx";
-import { useBox, type Box } from "../client/boxState.ts";
+import { TALK_DRAFT, useBox, type Box } from "../client/boxState.ts";
 import { RECOVERED_WORDS, useKeptText } from "../client/keptWords.ts";
 import { hostReachable } from "../client/network.ts";
 import { queueMessage } from "../client/outbox.ts";
@@ -94,7 +94,7 @@ export interface AskBoxProps {
 export const returnWord = (about: About): string => (about.kind === "topic" ? "thread" : about.kind);
 
 export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, onSending, name, projectTitle, titleOf, placeholder, label, field, id, rows = 2, back = null, draftKey, onWriting, onWent, mustPick = false, projectChoices, shared = false }: AskBoxProps) {
-  const { send, busy, pending, box: one } = useTalk();
+  const { send, busy, pending, boxes } = useTalk();
   const source = useSource();
   /** The Zen composer: this box's words on a full screen (components/ZenComposer.tsx). */
   const [zen, setZen] = useState(false);
@@ -106,7 +106,7 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, onSe
   const canPicture = !!status.live && !!status.pictures;
   const kept = useKeptText(draftKey);
   const { text, setText } = kept;
-  const [box, { tray, asking, routing, problem, went, saved, announce }] = useBox(shared ? one : null);
+  const [box, { tray, asking, routing, problem, went, saved, announce }] = useBox(shared && draftKey ? boxes.of(draftKey) : null);
   const setTray = (next: Parameters<typeof box.set<"tray">>[1]) => box.set("tray", next);
   const setAnnounce = (words: string) => box.set("announce", words);
   const setAsking = (next: Box["now"]["asking"]) => box.set("asking", next);
@@ -207,6 +207,8 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, onSe
     setText((t) => (t === said || t === was ? "" : t.startsWith(was) ? t.slice(was.length).trimStart() : t));
     setAsking(null);
     box.set("sentTo", to);
+    // The conversation shows why a reply failed, whichever box the message was written in.
+    if (shared) boxes.of(TALK_DRAFT).set("sentTo", to);
     onSending?.(to);
     const sent = await send(to, words, { about: what ?? undefined, pictures: ready }).catch(() => false as const);
     if (!sent && !hostReachable() && ready.length === 0 && queueMessage({ slug: to, words, ...(what ? { about: what } : {}), from: slug ?? "*" })) {
@@ -221,6 +223,9 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, onSe
       setText((t) => (t.trim() ? `${keep}\n\n${t}` : keep));
       kept.done();
       setProblem("Not sent. Your words are back in the box; send them again when you're connected.");
+      // A box about one item that is off screen now, behind the conversation: said there too, with where the words are.
+      const general = boxes.of(TALK_DRAFT);
+      if (shared && aboutLabel && box !== general && !area.current?.isConnected) general.set("problem", `Your message about “${aboutLabel}” wasn't sent. Its words are kept in the home screen's box.`);
       return;
     }
     kept.done();

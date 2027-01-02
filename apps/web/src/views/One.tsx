@@ -208,6 +208,8 @@ export function One({ start = null, onWorld, recap }: { start?: string | null; o
   const [refused, setRefused] = useState<{ card: DecisionCard; choice: ZenChoice } | null>(null);
   const [about, setAboutNow] = useState<Subject | null>(startingSubject);
   const box = useRef<HTMLTextAreaElement>(null);
+  const { boxes } = useTalk();
+  const talking = useUi().talk;
   const aboutNow = useRef(about);
   aboutNow.current = about;
   /** A new subject for the box: its words go along (carryWords), then the box reads them under the new key. */
@@ -216,7 +218,11 @@ export function One({ start = null, onWorld, recap }: { start?: string | null; o
     const to = typeof next === "function" ? next(was) : next;
     if (to === was) return;
     // The box may not be drawn yet: its words are still where they were kept.
-    carryWords(was, to, box.current?.value ?? keptDraft(draftKeyOf(was)));
+    // Words being written in the open conversation stay there.
+    if (was || !talking) {
+      carryWords(was, to, box.current?.value ?? keptDraft(draftKeyOf(was)));
+      boxes.move(draftKeyOf(was), draftKeyOf(to));
+    }
     aboutNow.current = to;
     saveSubject(to);
     setAboutNow(to);

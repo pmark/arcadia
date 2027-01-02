@@ -4,6 +4,8 @@
  * went wrong. The home screen's message box and the one conversation are one
  * box in two places, so they share one of these (client/talk.tsx): a send
  * begun in one is finished, asked about or reported in whichever is on screen.
+ * Words about one item are kept under that item's key, and so is their box: a
+ * question or picture never ends up beside another message's words.
  */
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { AskRoute, HeldPicture } from "../contract/ask.ts";
@@ -43,6 +45,9 @@ export class Box {
     this.now = { ...this.now, [key]: value };
     this.listeners.forEach((tell) => tell());
   }
+  get onScreen(): boolean {
+    return this.listeners.size > 0;
+  }
   get = () => this.now;
   watch = (tell: () => void) => {
     this.listeners.add(tell);
@@ -52,6 +57,40 @@ export class Box {
   drop(gone: Tray[]): void {
     gone.forEach((p) => URL.revokeObjectURL(p.url));
     this.set("tray", (t) => t.filter((p) => !gone.some((g) => g.key === p.key)));
+  }
+}
+
+/** The key of the general message: the home box about nothing in particular, and the conversation. */
+export const TALK_DRAFT = "one";
+
+/** The shared boxes, each under the key its words are kept under. */
+export class Boxes {
+  private all = new Map<string, Box>();
+  of(key: string): Box {
+    const box = this.all.get(key) ?? new Box();
+    this.all.set(key, box);
+    return box;
+  }
+  /**
+   * The words under `from` moved to `to`. The box itself goes along, so a send
+   * begun in it still reports where its words are; pictures already at `to` stay.
+   */
+  move(from: string, to: string): void {
+    if (from === to) return;
+    const box = this.of(from);
+    const there = this.of(to);
+    if (there.onScreen) {
+      // The conversation is open on these: it keeps its box and takes the pictures, unless a send still has them.
+      if (box.inFlight) return;
+      there.set("tray", (t) => [...t, ...box.now.tray]);
+      box.set("tray", []);
+      return;
+    }
+    box.set("tray", (t) => [...there.now.tray, ...t]);
+    // It asked where to send the words; they have a new subject now.
+    box.set("asking", null);
+    this.all.set(to, box);
+    this.all.set(from, new Box());
   }
 }
 

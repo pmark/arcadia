@@ -117,6 +117,20 @@ describe("kept words", () => {
     expect(kept!.recovered).toBe(false);
   });
 
+  it("never lets a late success clear words typed since in the same place", () => {
+    for (const [since, left] of [["newer words", "newer words"], ["the plan", ""]]) {
+      mount("zen:start");
+      act(() => kept!.setText("the plan"));
+      const first = kept!;
+      unmount();
+      mount("zen:start");
+      act(() => kept!.setText(since));
+      act(() => first.setText(""));
+      expect(kept!.text).toBe(left);
+      unmount();
+    }
+  });
+
   it("drops the in-flight copy once the send is done", () => {
     keepSending("k", "words");
     sendDone("k");

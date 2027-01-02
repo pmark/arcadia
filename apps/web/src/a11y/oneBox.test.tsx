@@ -31,6 +31,8 @@ vi.mock("../client/ask.ts", async (real) => ({
 vi.mock("../world/scene.ts", () => ({ RoverScene: class { constructor() { throw new Error("No WebGL"); } } }));
 
 const { App } = await import("../App.tsx");
+const { openCompanion } = await import("../client/talk.tsx");
+const { setUi } = await import("../client/ui.ts");
 const { SourceProvider } = await import("../client/data.tsx");
 const { createFixtureSource } = await import("../fixtures/source.ts");
 
@@ -221,5 +223,81 @@ describe("one box, on the home screen and in the conversation", () => {
     expect(box().value).toBe("Cut off\n\nFrom Talk\n\nAbout the icons");
     expect(where().textContent).toContain("This may not have been sent");
     expect(localStorage.getItem("arcadia:kept:companion:automation")).toBe("For Automation alone");
+  });
+
+  describe("with the home box about one item", () => {
+    const dock = () => document.querySelector(".one-dock")!;
+    const inDock = (words: string) => act(async () => {
+      const field = dock().querySelector("textarea")!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, words);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const slash = () => act(async () => { (document.activeElement as HTMLElement | null)?.blur(); document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true })); await settle(); });
+    beforeEach(async () => {
+      sessionStorage.setItem("arcadia.one.about", JSON.stringify({ slug: "ppn", about: { kind: "topic", id: "own-1" }, label: "The booking form" }));
+      await act(async () => { document.querySelector<HTMLButtonElement>("main .world-requests .tap-row")!.click(); await settle(); await settle(); });
+      expect(dock().textContent).toContain("The booking form");
+    });
+
+    it("never shows the conversation's question or pictures beside the item's words", async () => {
+      await inDock("About the form");
+      await slash();
+      expect(box().value).toBe("");
+      await attach();
+      await type("Something else");
+      await send();
+      await answer({ kind: "ask", question: "Which one?", choices: [{ slug: "arcadia", label: "Arcadia" }] });
+      await tap("Close the conversation");
+      expect(dock().querySelector("textarea")!.value).toBe("About the form");
+      expect(dock().textContent).not.toContain("Which one?");
+      expect(dock().querySelectorAll(".ask-pic")).toHaveLength(0);
+      await slash();
+      expect(where().textContent).toContain("Which one?");
+      expect(where().querySelectorAll(".ask-pic")).toHaveLength(1);
+    });
+
+    it("takes a picture along when the item comes off", async () => {
+      await inDock("About the form");
+      const file = dock().querySelector<HTMLInputElement>('input[type="file"]')!;
+      Object.defineProperty(file, "files", { configurable: true, value: [new File(["x"], "shot.png", { type: "image/png" })] });
+      await act(async () => { file.dispatchEvent(new Event("change", { bubbles: true })); await settle(); });
+      await tap("Remove context: The booking form");
+      expect(dock().querySelector("textarea")!.value).toBe("About the form");
+      expect(dock().querySelectorAll(".ask-pic")).toHaveLength(1);
+    });
+
+    it("says in the conversation that the item's message wasn't sent", async () => {
+      state.fails = true;
+      await inDock("About the form");
+      await act(async () => {
+        dock().querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true }));
+        await settle();
+      });
+      expect(open()).toBe(true);
+      expect(where().textContent).toContain("Your message about “The booking form” wasn't sent");
+      await tap("Close the conversation");
+      expect(dock().querySelector("textarea")!.value).toBe("About the form");
+    });
+  });
+
+  it("stays closed while a sheet has the floor", async () => {
+    const sheet = document.body.appendChild(Object.assign(document.createElement("div"), { role: "dialog" }));
+    sheet.setAttribute("aria-modal", "true");
+    await act(async () => { openCompanion(); await settle(); });
+    expect(open()).toBe(false);
+    expect(sheet.closest("[inert]")).toBeNull();
+    sheet.remove();
+    await act(async () => { openCompanion(); await settle(); });
+    expect(open()).toBe(true);
+  });
+
+  it("keeps a Project's words on screen when the page behind moves on", async () => {
+    await go("#/p/ppn");
+    await act(async () => { setUi({ talk: true }); await settle(); });
+    await type("Keep this draft");
+    await go("#/projects");
+    expect(open()).toBe(true);
+    expect(box().value).toBe("Keep this draft");
   });
 });
