@@ -20,7 +20,8 @@ import {
   COMMAND_CLASSIFICATION,
   evaluateCommandGuard,
   GUARDED_OPERATIONS,
-  listActionCommands
+  listActionCommands,
+  recordsActivity
 } from "../src/workspace/experimentGuard.js";
 import { getWorkspacePaths } from "../src/workspace/paths.js";
 import { initWorkspace } from "../src/workspace/initWorkspace.js";
@@ -248,6 +249,11 @@ describe("command classification", () => {
     const program = buildProgram();
     program.command("brand-new").action(() => undefined);
     expect(listActionCommands(program).filter((key) => !(key in COMMAND_CLASSIFICATION))).toEqual(["brand-new"]);
+  });
+
+  it("allows the week-of-use report in experiments without recording activity", () => {
+    expect(evaluateCommandGuard("loop week-of-use", { workspace: experiment })).toBeNull();
+    expect(recordsActivity("loop week-of-use")).toBe(false);
   });
 
   it("refuses every guarded command in an experiment workspace with a named reason and alternative, and none in an ordinary one", () => {
