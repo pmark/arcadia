@@ -3,6 +3,7 @@
 .thread-mark {
   position: relative;
   align-self: flex-start;
+  max-width: 100%;
   display: inline-flex;
   align-items: flex-start;
   gap: var(--space-gap-tight);
@@ -45,9 +46,9 @@
 }
 .thread-mark-name {
   max-width: calc(var(--space-measure) * 0.75);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  line-height: var(--type-small-line-height);
+  overflow-wrap: anywhere;
 }
 .thread-mark-ask {
   color: var(--color-status-attention);
