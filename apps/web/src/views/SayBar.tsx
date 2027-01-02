@@ -80,7 +80,7 @@ export function SayBar({ projects, onUse }: { projects: ProjectSummary[]; /** Wh
           <path d="M2.5 3.5 h11 v7.5 h-6 l-3 2.5 v-2.5 h-2 Z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
         </svg>
       </button>
-      <AskBox slug={null} name="Arcadia" label="Message Arcadia" field={field} titleOf={(to) => projects.find(({ slug }) => slug === to)?.title ?? to} rows={1} placeholder="Say anything" draftKey={TALK_DRAFT} onSending={() => openCompanion()} onSent={settle} projectChoices={coordinator.route ? undefined : projects} />
+      <AskBox slug={null} name="Arcadia" label="Message Arcadia" field={field} titleOf={(to) => projects.find(({ slug }) => slug === to)?.title ?? to} rows={1} placeholder="Say anything" draftKey={TALK_DRAFT} shared onSending={() => bar.current && openCompanion()} onSent={settle} projectChoices={coordinator.route ? undefined : projects} />
     </div>
   );
 }

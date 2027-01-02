@@ -220,6 +220,8 @@ export function Companion({ portfolio, button = true }: { portfolio: Portfolio |
   const [seen, setSeen] = useState<Seen>(loadSeen);
   const fab = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  /** What had the focus when it opened. */
+  const opener = useRef<Element | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
 
   // Where the operator is, the companion talks to that Project.
@@ -227,7 +229,7 @@ export function Companion({ portfolio, button = true }: { portfolio: Portfolio |
     if (here) {
       setTarget(here);
       setAuto(false);
-    }
+    } else setAuto(true);
   }, [here]);
   const slug = target && slugs.includes(target) ? target : (here ?? slugs[0] ?? null);
   useEffect(() => {
@@ -268,14 +270,17 @@ export function Companion({ portfolio, button = true }: { portfolio: Portfolio |
   const [peek, setPeek] = useState<{ slug: string; message: ConversationMessage } | null>(null);
   const lastNewest = useRef<string | null>(null);
   const newest = unread.at(-1) ?? null;
-  const loaded = !!data && slugs.length > 0;
+  const loaded = !idle && !!data && Object.keys(data).length > 0;
   useEffect(() => {
-    if (!loaded) return;
+    if (!loaded) {
+      if (idle) lastNewest.current = null;
+      return;
+    }
     const id = newest?.message.id ?? "";
     // What was already waiting when the page opened shows as the badge, not a peek.
     if (lastNewest.current !== null && id && id !== lastNewest.current && !open) setPeek(newest);
     lastNewest.current = id;
-  }, [loaded, newest, open]);
+  }, [loaded, idle, newest, open]);
   useEffect(() => {
     if (!peek) return;
     const t = window.setTimeout(() => setPeek(null), PEEK_MS);
@@ -286,15 +291,28 @@ export function Companion({ portfolio, button = true }: { portfolio: Portfolio |
     if (to) {
       setTarget(to);
       setAuto(false);
+    } else if (!button) {
+      // From the home box it is the same box: its words go to any Project, whatever was chosen before.
+      setAuto(true);
+      setAbout(null);
     }
     setPeek(null);
+    opener.current = document.activeElement;
     setTalk(on);
-  }, []);
+  }, [button]);
   const fold = useCallback(() => {
     const inside = panel.current?.contains(document.activeElement);
     setTalk(false);
     // Unless it opened again meanwhile (a quick `/`), focus goes back to what opens it.
-    if (inside) window.setTimeout(() => !panel.current && (fab.current ?? document.querySelector<HTMLElement>("[data-talk-door]"))?.focus({ preventScroll: true }), 0);
+    if (inside) window.setTimeout(() => {
+      if (panel.current) return;
+      const from = opener.current;
+      const main = document.querySelector("main");
+      const back = fab.current ?? document.querySelector<HTMLElement>("[data-talk-door]") ?? (from instanceof HTMLElement && from !== document.body && from.isConnected ? from : main);
+      // Where nothing on the page opens it, the page itself: focus is never nowhere.
+      if (back === main) main?.setAttribute("tabindex", "-1");
+      back?.focus({ preventScroll: true });
+    }, 0);
   }, []);
 
   // Gone with its place (the remote, the diary): closed, so nothing else makes room for it.
@@ -336,8 +354,8 @@ export function Companion({ portfolio, button = true }: { portfolio: Portfolio |
         setPeek(null);
         setTalk(false);
       } else {
-        setAbout(d?.about ? { about: d.about, label: d.label ?? "this" } : null);
         show(true, d?.slug);
+        setAbout(d?.about ? { about: d.about, label: d.label ?? "this" } : null);
       }
     };
     window.addEventListener("arcadia:companion", on);
@@ -611,9 +629,10 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, can
         field={field}
         id="companion-say"
         rows={1}
+        shared={auto}
         draftKey={auto ? TALK_DRAFT : `companion:${slug}`}
       />
-      {error?.slug === slug && <Failed error={error.error} />}
+      {error && (auto || error.slug === slug) && <Failed error={error.error} />}
     </div>
   );
 }

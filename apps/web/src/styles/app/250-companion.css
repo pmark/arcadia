@@ -137,6 +137,10 @@ html:has(.companion-panel) .companion-fab {
   html:has(.companion-panel) {
     overflow: hidden;
   }
+  /* Out of reach behind it, so not drawn over it. */
+  html:has(.companion-panel) .catchup {
+    display: none;
+  }
 }
 @media (min-width: 1200px) {
   :root:has(.companion-panel) {
@@ -156,7 +160,11 @@ html:has(.companion-panel) .companion-fab {
   .shell:has(.companion-panel) :is(.world-scene, .world-hint) {
     inset-inline-end: var(--talk-room);
   }
-  .shell:has(.companion-panel) :is(.caption-dock, .jump-end-page) {
+  .shell:has(.companion-panel) .caption-dock {
+    right: calc(var(--talk-room) + var(--space-gap-related));
+    max-width: calc(100% - var(--talk-room) - var(--space-gap-group));
+  }
+  .shell:has(.companion-panel) .jump-end-page {
     left: calc((100% - var(--talk-room)) / 2);
     max-width: calc(100% - var(--talk-room) - var(--space-gap-group));
   }

@@ -18,6 +18,8 @@ const PREFIX = "arcadia:kept:";
 const SENDING = "arcadia:kept-sending:";
 /** Where AskBox kept drafts before (this tab only); read once, then moved. */
 const OLD_SESSION = "arcadia:composer-draft:";
+/** Keys whose words moved to another key. */
+const MOVED: Record<string, string> = { one: "companion:auto" };
 
 function store(): Storage | null {
   try {
@@ -51,10 +53,13 @@ function oldDraft(key: string): string {
     const s = window.sessionStorage;
     const v = s.getItem(OLD_SESSION + key) ?? "";
     if (v) s.removeItem(OLD_SESSION + key);
-    return v;
+    if (v || !MOVED[key]) return v;
   } catch {
-    return "";
+    if (!MOVED[key]) return "";
   }
+  const moved = get(PREFIX + MOVED[key]);
+  if (moved) put(PREFIX + MOVED[key], "");
+  return moved;
 }
 
 /** This page's id: a send kept by another open tab is never taken over while that tab still beats. */

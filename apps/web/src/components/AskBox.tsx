@@ -12,15 +12,16 @@
  * button each; what happens (picture added, couldn't be added, which Project
  * it went to) is announced politely; the question takes focus.
  */
-import { useCallback, useEffect, useId, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import type { About, ConversationMessage, ProjectSummary } from "../contract/operator.ts";
 import { GENERAL_KEY, threadKey } from "../contract/threads.ts";
 import { href, parse } from "../client/router.ts";
 import { openScreen, screenAsked, type Screen } from "../contract/screens.ts";
 import { reachOf, recipientWords, storedOnlyWords } from "../design/delivery.ts";
-import { MAX_PICTURES, namedProjects, type AskChoice, type AskRoute, type HeldPicture } from "../contract/ask.ts";
+import { MAX_PICTURES, namedProjects, type AskChoice } from "../contract/ask.ts";
 import { holdPicture, picturesIn, pictureProblem, routeAsk } from "../client/ask.ts";
 import { useTalk } from "../client/talk.tsx";
+import { useBox, type Box } from "../client/boxState.ts";
 import { RECOVERED_WORDS, useKeptText } from "../client/keptWords.ts";
 import { hostReachable } from "../client/network.ts";
 import { queueMessage } from "../client/outbox.ts";
@@ -34,14 +35,6 @@ import { earcon } from "../voice/speech.ts";
 import { MicGlyph } from "./VoiceDock.tsx";
 import { useAgentMentions } from "./AgentMentions.tsx";
 
-interface Tray {
-  key: string;
-  name: string;
-  url: string;
-  held: HeldPicture | null;
-  problem: string | null;
-}
-
 export interface AskBoxProps {
   /** The Project to send to, or null to let the host work it out. */
   slug: string | null;
@@ -54,6 +47,8 @@ export interface AskBoxProps {
   to?: string;
   /** Sent, to this Project (the routed one when slug was null). */
   onSent?: (slug: string) => void;
+  /** The box is the one conversation's, wherever it is drawn: its pictures, question and problems go along with its words. */
+  shared?: boolean;
   /** On its way to this Project: the conversation can open to show it. */
   onSending?: (slug: string) => void;
   /** The words opened a screen instead of being sent, so a panel over the page can fold away. */
@@ -105,8 +100,8 @@ export interface AskBoxProps {
 /** What "Return to …" calls the place it goes back to. */
 export const returnWord = (about: About): string => (about.kind === "topic" ? "thread" : about.kind);
 
-export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, onSending, name, projectTitle, titleOf, placeholder, label, field, id, rows = 2, back = null, draftKey, onWriting, onWent, mustPick = false, projectChoices, zenPage }: AskBoxProps) {
-  const { send, busy, pending } = useTalk();
+export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, onSending, name, projectTitle, titleOf, placeholder, label, field, id, rows = 2, back = null, draftKey, onWriting, onWent, mustPick = false, projectChoices, zenPage, shared = false }: AskBoxProps) {
+  const { send, busy, pending, box: one } = useTalk();
   const source = useSource();
   /** The Zen composer: this box's words on a full screen (components/ZenComposer.tsx). */
   const [fullScreen, setZen] = useState(false);
@@ -126,32 +121,19 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, onSe
   const canPicture = !!status.live && !!status.pictures;
   const kept = useKeptText(draftKey);
   const { text, setText } = kept;
-  const [tray, setTray] = useState<Tray[]>([]);
-  const trayNow = useRef<Tray[]>([]);
-  trayNow.current = tray;
-  const [announce, setAnnounce] = useState("");
-  const [asking, setAsking] = useState<Extract<AskRoute, { kind: "ask" }> | null>(null);
+  const [box, { tray, asking, routing, problem, went, saved, announce }] = useBox(shared ? one : null);
+  const setTray = (next: Parameters<typeof box.set<"tray">>[1]) => box.set("tray", next);
+  const setAnnounce = (words: string) => box.set("announce", words);
+  const setAsking = (next: Box["now"]["asking"]) => box.set("asking", next);
+  const setRouting = (on: boolean) => box.set("routing", on);
+  const setProblem = (why: string | null) => box.set("problem", why);
+  const setWent = (words: string | null) => box.set("went", words);
+  const setSaved = (next: Box["now"]["saved"]) => box.set("saved", next);
   const editText: typeof setText = (next) => {
     if (projectChoices || contextualZen) setAsking(null);
     setText(next);
   };
-  const askingNow = useRef(asking);
-  askingNow.current = asking;
-  const [routing, setRouting] = useState(false);
-  const [problem, showProblem] = useState<string | null>(null);
-  /** The problem as of now, not the last render: Zen asks it right after a send. */
-  const problemNow = useRef<string | null>(null);
-  const setProblem = useCallback((p: string | null) => {
-    problemNow.current = p;
-    showProblem(p);
-  }, []);
   const [dragging, setDragging] = useState(false);
-  /** Where the last worked-out message went, said on screen. */
-  const [went, setWent] = useState<string | null>(null);
-  /** The last message was only stored (no live coordinator): what to say, and its thread. */
-  const [saved, setSaved] = useState<{ words: string; href: string } | null>(null);
-  /** A send in flight: a second Enter or tap before the page redraws sends nothing. */
-  const inFlight = useRef(false);
   const own = useRef<HTMLTextAreaElement>(null);
   const area = field ?? own;
   const mentions = useAgentMentions(area, text, editText);
@@ -171,12 +153,6 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, onSe
     : recipientWords({ kind: "coordinator", name, project: slug ? (projectTitle ?? slug) : null, reach });
   const questionId = `${uid}-q`;
 
-  // Object URLs are released when a picture leaves the tray or the box goes.
-  const urls = useRef(new Set<string>());
-  useEffect(() => {
-    const all = urls.current;
-    return () => all.forEach((u) => URL.revokeObjectURL(u));
-  }, []);
   useEffect(() => {
     if (!asking) return;
     // The Zen landing page keeps the project choice with the message.
@@ -186,17 +162,17 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, onSe
   // Back from Zen with a question waiting: its first choice gets the focus. Opening Zen
   // while a question waits is the operator's choice and stays open.
   useEffect(() => {
-    if (!zen && askingNow.current) firstChoice.current?.focus();
-  }, [zen]);
+    if (!zen && box.now.asking) firstChoice.current?.focus();
+  }, [zen, box]);
   // "Sent to …" belongs to a worked-out message; it goes once the box is scoped again.
   useEffect(() => {
-    if (slug || about) setWent(null);
-  }, [slug, about]);
+    if (slug || about) box.set("went", null);
+  }, [slug, about, box]);
 
   const add = (files: File[]) => {
     if (!canPicture || files.length === 0) return;
-    // Failed pictures don't take a place; a second paste before the next render sees the first (trayNow).
-    const room = MAX_PICTURES - trayNow.current.filter((p) => !p.problem).length;
+    // Failed pictures don't take a place; a second paste before the next render sees the first.
+    const room = MAX_PICTURES - box.now.tray.filter((p) => !p.problem).length;
     if (room <= 0) {
       setAnnounce(`Up to ${MAX_PICTURES} pictures per message.`);
       return;
@@ -204,11 +180,9 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, onSe
     for (const f of files.slice(0, room)) {
       const key = `${f.name}-${f.size}-${Math.random().toString(36).slice(2, 8)}`;
       const url = URL.createObjectURL(f);
-      urls.current.add(url);
       const early = pictureProblem(f);
       const label = f.name && f.name !== "image.png" ? f.name : "Pasted picture";
       const entry = { key, name: label, url, held: null, problem: early };
-      trayNow.current = [...trayNow.current, entry];
       setTray((t) => [...t, entry]);
       if (early) {
         setAnnounce(`${label} couldn't be added: ${early}`);
@@ -228,22 +202,18 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, onSe
     }
     if (files.length > room) setAnnounce(`Only ${room} more picture${room === 1 ? "" : "s"} fit in one message.`);
   };
-  const remove = (key: string) =>
-    setTray((t) => {
-      const gone = t.find((p) => p.key === key);
-      if (gone) {
-        URL.revokeObjectURL(gone.url);
-        urls.current.delete(gone.url);
-        setAnnounce(`${gone.name} removed.`);
-      }
-      return t.filter((p) => p.key !== key);
-    });
+  const remove = (key: string) => {
+    const gone = box.now.tray.find((p) => p.key === key);
+    if (!gone) return;
+    box.drop([gone]);
+    setAnnounce(`${gone.name} removed.`);
+  };
 
   const uploading = tray.some((p) => !p.held && !p.problem);
   const ready = tray.filter((p) => p.held).map((p) => p.held!.id);
   const hasSomething = !!text.trim() || ready.length > 0;
 
-  const deliver = async (to: string, what: About | undefined, said = text) => {
+  const deliver = async (to: string, what: About | undefined, said = text, was = said) => {
     if (contextualZen) {
       setZenTurn({ slug: to, after: pending[to]?.sent ?? 0, about: what });
       setZenReceipt("");
@@ -253,7 +223,8 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, onSe
     // The words stay on this device until the host has them, even if the page closes now.
     kept.sending(keep);
     kept.clearRecovered();
-    setText("");
+    // Words added while the Project was worked out aren't in the message: they stay for the next one.
+    setText((t) => (t === said || t === was ? "" : t.startsWith(was) ? t.slice(was.length).trimStart() : t));
     setAsking(null);
     onSending?.(to);
     const sent = await send(to, words, { about: what ?? undefined, pictures: ready }).catch(() => false as const);
@@ -273,8 +244,7 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, onSe
       return;
     }
     kept.done();
-    tray.forEach((p) => URL.revokeObjectURL(p.url));
-    setTray([]);
+    box.drop(tray);
     if (sent.storedOnly) {
       const words = storedOnlyWords(name, titleOf?.(to) ?? (to === slug ? projectTitle : undefined) ?? to);
       setSaved({ words, href: threadHref(to, sent.said, what) });
@@ -293,14 +263,14 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, onSe
    */
   const submit = async (said = text): Promise<string | null> => {
     if (!(said.trim() || ready.length > 0)) return "There's nothing to send yet.";
-    if (busy || routing || inFlight.current) return "Wait for the last message to finish, then send.";
+    if (busy || box.now.routing || box.inFlight) return "Wait for the last message to finish, then send.";
     if (uploading) return "Wait for the pictures to finish, then send.";
-    inFlight.current = true;
+    box.inFlight = true;
     try {
       await submitNow(said);
-      return problemNow.current;
+      return box.now.problem;
     } finally {
-      inFlight.current = false;
+      box.inFlight = false;
     }
   };
   /** The projects' names, read ahead so a message never waits for them. Until they are in, only the project on screen and the shared screens are known. */
@@ -337,10 +307,10 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, onSe
     setSaved(null);
     const screen = asksFor(said);
     if (screen) return openAsked(screen);
-    if (slug) return deliver(slug, about ?? undefined, said);
+    if (slug) return deliver(slug, about ?? undefined, said, before);
     if (projectChoices) {
       const named = namedProjects(said, projectChoices);
-      if (named.length === 1) return deliver(named[0].slug, undefined, said);
+      if (named.length === 1) return deliver(named[0].slug, undefined, said, before);
       setText(said);
       setAsking({ kind: "ask", question: "Which project should get this message?", choices: projectChoices.map(({ slug, title }) => ({ slug, label: title })) });
       return;
@@ -356,10 +326,10 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, onSe
       const route = await routeAsk(said, ready);
       if (route.kind === "sure") {
         setAnnounce(`Sending to ${route.slug}. ${route.why}`);
-        await deliver(route.slug, route.about, said);
+        await deliver(route.slug, route.about, said, before);
       } else {
-        // The question's choices send what is in the field, so the spoken words wait there.
-        setText(said);
+        // The question's choices send what is in the field, so the spoken words wait there, with anything typed since.
+        restore();
         setAsking(route);
       }
     } catch (error) {
@@ -372,16 +342,16 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, onSe
   };
 
   const pick = (c: AskChoice) => {
-    if (inFlight.current || uploading || !hasSomething) return;
+    if (box.inFlight || uploading || !hasSomething) return;
     if (projectChoices && !projectChoices.some(({ slug }) => slug === c.slug)) {
       setAsking(null);
       setProblem("That project is no longer here. Try sending again to choose another.");
       return;
     }
-    inFlight.current = true;
+    box.inFlight = true;
     setSaved(null);
     void deliver(c.slug, c.about).finally(() => {
-      inFlight.current = false;
+      box.inFlight = false;
     });
   };
 
