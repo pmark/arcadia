@@ -16,8 +16,10 @@ const HOLD_LABEL = new RegExp([
 
 /** The words of the hold the operator chose on this card, or null when their answer asks for something. */
 export function holdChoice(card: Pick<DecisionCard, "kind" | "options" | "answer">): string | null {
-  if (card.kind !== "needs-you" || card.answer?.by === "arcadia") return null;
+  if (card.answer?.by === "arcadia") return null;
   const option = card.options.find((item) => item.id === card.answer?.optionId);
+  // A failed card's choices are Arcadia's own, so only one marked as a hold is one.
+  if (card.kind !== "needs-you") return card.kind === "failed" && option?.hold ? option.label.trim() : null;
   return option && (option.hold || HOLD_LABEL.test(option.label.trim())) ? option.label.trim() : null;
 }
 

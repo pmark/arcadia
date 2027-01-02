@@ -154,6 +154,8 @@ export interface CoordinatorReport {
   text: string;
   /** Said as a system note when the coordinator can't answer. */
   fallback: string;
+  /** Say `fallback` word for word, with no coordinator turn. */
+  exact?: true;
   parts?: MessagePart[];
   verbs?: string[];
   /** The thread the reply belongs to (e.g. the task that ended). Absent: General. */
@@ -993,9 +995,13 @@ export function createCoordinatorChat(opts: CoordinatorChatOptions): Coordinator
       const abort = new AbortController();
       const timer = setTimeout(() => abort.abort(), opts.reportTimeoutMs ?? 120_000);
       try {
+        const topicAbout = report.about ?? { kind: "topic" as const, id: GENERAL_TOPIC };
+        if (report.exact) {
+          await opts.log.append({ id: id(), project: slug, at: now().toISOString(), from: { kind: "system" }, parts: [{ kind: "text", text: report.fallback }, ...(report.parts ?? [])], about: topicAbout });
+          return "reported";
+        }
         const project = await opts.source.project(slug);
         const plan = candidates();
-        const topicAbout = report.about ?? { kind: "topic" as const, id: GENERAL_TOPIC };
         const { thread, inTopic, resume, context, memory } = await prepare(slug, project, plan.tryOrder[0], topicAbout);
         // Only the verbs that need no operator words (raise_card): a report has no operator message to quote.
         const verbs = opts.actions?.({ slug, operatorWords: "", about: report.about }).filter((verb) => report.verbs?.includes(verb.name));

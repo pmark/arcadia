@@ -437,7 +437,11 @@ describe("worker launcher", () => {
       { ...deploy, id: "ask-2", cardId: "card-7", answer: { behavior: "deny", by: "operator" } }
     ]);
     expect(permit.map(({ status }) => status)).toEqual(["uncertain", "not done"]);
-    const { brief } = saveWorkerHandoff(file, cwd, input, [`ARCADIA_HANDOFF ${JSON.stringify(note)}`], permit);
+    const { brief, stopped } = saveWorkerHandoff(file, cwd, input, [`ARCADIA_HANDOFF ${JSON.stringify(note)}`], permit);
+    expect(stopped).toEqual({
+      saved: ["The working copy, with everything committed", "Form written"],
+      uncertain: ["Whether this deploy happened: wrangler deploy", "Whether this push happened: origin/candidate", "Phone layout"]
+    });
     expect(brief).toMatch(/Before changing anything, reconcile each uncertain effect.*Skip confirmed effects/);
     expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ operatorWords: task.ask, checks: [{ criterion: "Page loads", proof: null }], decisions: [{ receipt: "card-7", answer: { note: "Preview only" } }],
       limits: { maxStartsPerDay: 10 }, finished: { note: note.finished }, unproven: { note: note.unproven }, next: note.next, effects: [...permit, ...note.effects] });

@@ -6,7 +6,7 @@ import { readOriginalAsk } from "./briefScope.js";
 import type { NoteView } from "./notes.js";
 import { describeAsk, type PermitAsk } from "./permit.js";
 import { writeJsonAtomic } from "./store.js";
-import type { DecisionCard, LoopPlan, LoopProject, LoopTask, TaskAttempt } from "./types.js";
+import type { DecisionCard, LoopPlan, LoopProject, LoopTask, StoppedHandoff, TaskAttempt } from "./types.js";
 
 export interface WorkerHandoffInput {
   project: LoopProject;
@@ -84,8 +84,29 @@ export function permitEffects(asks: PermitAsk[]): Effect[] {
   });
 }
 
+const EFFECT_WORDS: Record<EffectKind, string> = { push: "push", merge: "merge", deploy: "deploy", message: "message" };
+const short = (value: string, max = 160) => {
+  const line = value.replace(/\s+/g, " ").trim();
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+};
+
+/** The same record in the operator's words: what is safe, and what nobody can yet say happened. */
+function stoppedWords(finished: string[], unproven: string[], effects: Effect[], changed: boolean, unread: boolean): StoppedHandoff {
+  const named = (items: string[], most = 4) => [...items.slice(0, most).map((item) => short(item)), ...(items.length > most ? [`${items.length - most} more in the saved record`] : [])];
+  // A permission's target starts with its receipt, and its command sits in a code fence.
+  const target = (item: Effect) => short(item.target.replace(/^Permission \S+ \(request \S+\)\n/, "").split("\n").find((line) => line.trim() && !/^\s*(?:`{3,}|~{3,})/.test(line)) ?? item.target);
+  return {
+    saved: [changed ? "The working copy, with its changes not yet committed" : "The working copy, with everything committed", ...named(finished)],
+    uncertain: [
+      ...named(effects.filter((item) => item.status === "uncertain").map((item) => `Whether this ${EFFECT_WORDS[item.kind]} happened: ${target(item)}`)),
+      ...named(unproven),
+      ...(unread ? ["What the worker did last: it left no readable progress note"] : [])
+    ]
+  };
+}
+
 /** Refresh the one record beside the original run, outside Git. Never replace unreadable history. */
-export function saveWorkerHandoff(file: string, cwd: string, input: WorkerHandoffInput, messages: string[], observed: Effect[] = []): { brief: string; finished: string[] } {
+export function saveWorkerHandoff(file: string, cwd: string, input: WorkerHandoffInput, messages: string[], observed: Effect[] = []): { brief: string; finished: string[]; stopped: StoppedHandoff } {
   const { project, plan, task, attempt, cards, stateDir, reason } = input;
   let previous: Effect[] = [];
   try {
@@ -136,5 +157,5 @@ export function saveWorkerHandoff(file: string, cwd: string, input: WorkerHandof
   };
   writeJsonAtomic(file, record, 0o600);
   const brief = `Saved work from the stopped session (${file}).\nBefore changing anything, reconcile each uncertain effect with its destination using read-only evidence. If the record names a gap, check the prior activity and destination before any possibly repeated effect. Skip confirmed effects. Leave an unresolved effect alone and report the uncertainty. An approval receipt is history and cannot be reused to authorize an operation. Read the operator's follow-ups in order, including corrections and notes the stopped worker missed. Continue in the recorded working copy and branch, and inspect its existing changes before editing.\n${JSON.stringify(record, null, 2)}`;
-  return { brief, finished: record.finished.note };
+  return { brief, finished: record.finished.note, stopped: stoppedWords(record.finished.note, record.unproven.note, recordedEffects, status.length > 0, note === null) };
 }

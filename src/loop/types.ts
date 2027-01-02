@@ -111,6 +111,8 @@ export interface TaskAttempt {
   handoffRequired?: true;
   /** Outgoing context transfer, persisted before stopping or starting a replacement. */
   contextHandoff?: { reason: string; finished?: string[]; streak?: number };
+  /** The transfer ended without a new session: what is safe and what isn't known, as the operator's one message says it. */
+  handoffFailed?: StoppedHandoff;
   /** Incoming transfer. Both attempts in a transfer refer to the same stopped worker. */
   contextFrom?: string;
   /** How many failures this transfer has already spent. */
@@ -897,8 +899,14 @@ export type WorkerOutcome = (
   /** Host observed the predecessor end after it was asked to leave at the line. */
   handoffStopped?: true;
   /** The bounded transfer ended and needs one failure card, even for scheduled work. */
-  handoffFailed?: true;
+  handoffFailed?: StoppedHandoff;
 };
+
+/** Work that stopped because no fresh session could take it over. */
+export interface StoppedHandoff {
+  saved: string[];
+  uncertain: string[];
+}
 
 export interface WorkerHandle {
   /** Opaque id the launcher uses to poll. */
@@ -916,7 +924,7 @@ export interface WorkerStartRequest {
   attemptId: string;
   brief: string;
   /** A fresh session inheriting a stopped worker's verified working copy. */
-  handoff?: { brief: string; workerId: string; finished?: string[]; context?: true; deadline?: number };
+  handoff?: { brief: string; workerId: string; finished?: string[]; stopped?: StoppedHandoff; context?: true; deadline?: number };
   /**
    * Continue an earlier attempt's session instead of starting a fresh one:
    * the brief is then the operator's message, and the worker runs in that

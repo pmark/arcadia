@@ -61,7 +61,8 @@ export const recoveryOn = (env: NodeJS.ProcessEnv = process.env): boolean => env
 
 /** Which known situation a failed attempt is, or null when it isn't one a fresh worker can help with. */
 export function situationOf(task: LoopTask, attempt: TaskAttempt): Situation | null {
-  if (attempt.outcome !== "failed" || attempt.usageLimited || attempt.hostDeploy) return null;
+  // A stopped handoff had its own retry, and its one message is already with the operator.
+  if (attempt.outcome !== "failed" || attempt.usageLimited || attempt.hostDeploy || attempt.handoffFailed) return null;
   const summary = attempt.summary ?? "";
   if (attempt.workerId === null || /\bnever started its process\b/.test(summary)) return "no-start";
   if (NO_OUTCOME.test(summary)) return "no-outcome";

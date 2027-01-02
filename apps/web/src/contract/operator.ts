@@ -457,6 +457,10 @@ export interface TaskAttempt {
   report?: WorkReport;
   /** Where a failed attempt's problem lives, in the worker's judgement. */
   cause?: FailureCause;
+  /** The stopped attempt this one took over from, when a full session was replaced (src/loop/types.ts). */
+  contextFrom?: string;
+  /** No fresh session could take the work over: what is safe and what isn't known. */
+  handoffFailed?: { saved: string[]; uncertain: string[] };
 }
 
 /** One entry of a worker's session (copies src/loop/session.ts). */

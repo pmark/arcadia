@@ -22,5 +22,6 @@ describe("an answer that means leave it for now", () => {
     const closed = card("Not yet");
     expect(holdChoice({ ...closed, answer: { ...closed.answer!, by: "arcadia" } })).toBeNull();
     expect(holdChoice({ ...closed, kind: "failed" })).toBeNull();
+    expect(holdChoice({ ...card("Leave it for now", { hold: true }), kind: "failed" })).toBe("Leave it for now");
   });
 });
