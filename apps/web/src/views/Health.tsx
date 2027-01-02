@@ -56,7 +56,7 @@ export function HealthPage() {
 
 function CheckGroup({ title, checks }: { title: string; checks: HealthCheck[] }) {
   return <section className="panel stack"><h2 className="t-heading">{title}</h2>
-    <ul className="stack">{checks.map((check) => <li key={check.name}>
+    <ul className="stack health-checks" role="list">{checks.map((check) => <li key={check.name}>
       <strong>{check.name} · {check.level === "good" ? "OK" : check.level === "warning" ? "Needs attention" : "Unverified"}</strong>
       <div>{check.message}</div>
     </li>)}</ul>

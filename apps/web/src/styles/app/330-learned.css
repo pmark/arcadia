@@ -146,7 +146,7 @@ span.learned-mark {
   align-items: center;
   gap: var(--space-gap-related);
   min-height: var(--size-target-min);
-  padding: 0 var(--space-gap-tight);
+  padding: var(--space-gap-related) var(--space-gap-tight);
   border: 0;
   border-bottom: 1px solid var(--color-line-subtle);
   background: none;
@@ -162,9 +162,7 @@ span.learned-mark {
 .learned-text {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .learned-count {
   display: inline-flex;

@@ -49,6 +49,33 @@ const inPane = (tab: Tab) => tab === "docs" || tab === "crew" || tab === "learne
 /** Where the room and a view show one at a time (app.css hides .pane-talk below this width). */
 export const NARROW = "(max-width: 56.25em)"; // app.css writes it in px: 56.25 × 16
 
+/** What is above a view arrives in parts; on a slow phone the last one can take this long. */
+const SETTLE_MS = 10_000;
+
+/**
+ * Keep a view that starts low on the page at the top of the screen while what
+ * is above it arrives. Any touch, key or wheel ends it, so it never fights the reader.
+ */
+function holdAtTop(el: HTMLElement | null): (() => void) | undefined {
+  const page = el?.parentElement;
+  if (!el || !page || typeof ResizeObserver === "undefined") return;
+  const place = () => {
+    if (el.getBoundingClientRect().top + window.scrollY > window.innerHeight / 2) el.scrollIntoView({ block: "start", behavior: "instant" });
+  };
+  const seen = new ResizeObserver(place);
+  const touches = ["pointerdown", "wheel", "touchstart", "keydown"] as const;
+  const stop = () => {
+    seen.disconnect();
+    clearTimeout(timer);
+    for (const t of touches) window.removeEventListener(t, stop);
+  };
+  const timer = setTimeout(stop, SETTLE_MS);
+  for (const t of touches) window.addEventListener(t, stop, { passive: true });
+  seen.observe(page); // its parts come and go as they are read, and each one changes its height
+  place();
+  return stop;
+}
+
 /** A thread renders in the room, so where the room hides behind a view (a phone) an open thread shows the room. */
 export const threadShowsRoom = (sheet: Sheet, narrow: boolean): boolean => narrow && isThreadSheet(sheet);
 
@@ -72,6 +99,13 @@ export function Project({ slug, tab, sheet, row = null, field = null, experiment
   useEffect(() => {
     if (inPane(tab)) setPane("map");
   }, [tab]);
+  // The views sit below the project's next step and active work, so a link that opens one brings it to the top of the screen.
+  const view = useRef<HTMLElement>(null);
+  const ready = project.data !== undefined;
+  useEffect(() => {
+    if (!ready || !inPane(tab) || pane !== "map") return;
+    return holdAtTop(view.current);
+  }, [ready, tab, pane]);
   // A thread opened from a view (History's thread mark, or by voice) must not open behind it on a phone.
   const threadOpen = isThreadSheet(sheet);
   useEffect(() => {
@@ -159,7 +193,7 @@ export function Project({ slug, tab, sheet, row = null, field = null, experiment
       </section>
 
       {pane === "map" && (
-        <aside className="panel side stack pane-map" aria-label="Project views">
+        <aside ref={view} className="panel side stack pane-map" aria-label="Project views">
           <div className="row pane-map-head">
             <ViewTabs slug={slug} tab={tab} />
             <button type="button" className="btn btn-quiet" onClick={() => {

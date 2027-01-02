@@ -1,5 +1,5 @@
 import { withoutCode } from "../design/titles.ts";
-import { Fragment, useRef, useState } from "react";
+import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { LearnedMarks } from "./Learned.tsx";
 import { OutputsPart } from "../components/Outputs.tsx";
 import type { ConversationMessage, DecisionCard, MessagePart, Persona, PersonaId, RecordRef } from "../contract/operator.ts";
@@ -42,7 +42,10 @@ export function History({ project, people }: { project: FullProject; people: Per
   return <HistoryView project={project} people={people} messages={messages.data} cards={cards.data ?? []} threads={threads.data ?? []} />;
 }
 
-/** History drawn from what was read: every message, a day divider where the day changes, a thread mark at the head of each run. */
+/** How many messages History draws at first, and how many more each press of "Show earlier" brings. A long project holds thousands. */
+export const HISTORY_PAGE = 30;
+
+/** History drawn from what was read: the newest messages with earlier ones a press away (Find looks through all of them), a day divider where the day changes, a thread mark at the head of each run. */
 export function HistoryView({
   project,
   people,
@@ -58,11 +61,32 @@ export function HistoryView({
 }) {
   const slug = project.slug;
   const [query, setQuery] = useState("");
+  const [room, setRoom] = useState(HISTORY_PAGE);
+  const list = useRef<HTMLOListElement>(null);
+  // Earlier messages arrive above the one being read: keep that one where it was on the screen, and move focus to it.
+  const held = useRef<{ id: string; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const was = held.current;
+    held.current = null;
+    const el = was && [...(list.current?.children ?? [])].find((li): li is HTMLElement => li.id === `msg-${was.id}`);
+    if (!was || !el) return;
+    window.scrollBy({ top: el.getBoundingClientRect().top - was.top, behavior: "instant" });
+    el.tabIndex = -1;
+    el.focus({ preventScroll: true });
+  }, [room]);
   const end = useRef<HTMLDivElement>(null);
   const findId = `history-find-${slug}`;
   const byId = new Map(cards.map((c) => [c.id, c]));
   const found = findMessages(messages, query, (id) => byId.get(id)?.title);
-  const newDay = (i: number) => dayOf(found[i].at) !== (i > 0 ? dayOf(found[i - 1].at) : null);
+  const hidden = Math.max(0, found.length - room);
+  const shown = hidden > 0 ? found.slice(hidden) : found;
+  const newDay = (i: number) => dayOf(shown[i].at) !== (i > 0 ? dayOf(shown[i - 1].at) : null);
+  const showEarlier = () => {
+    const first = shown[0];
+    const el = [...(list.current?.children ?? [])].find((li) => li.id === `msg-${first.id}`);
+    held.current = el ? { id: first.id, top: el.getBoundingClientRect().top } : null;
+    setRoom((n) => n + HISTORY_PAGE);
+  };
   const summaries = new Map(threads.map((t) => [t.key, t]));
   const status = useCoordinatorStatus(useOverHttp());
   const coordinator: PersonaId = status.persona ?? "rowan";
@@ -76,7 +100,10 @@ export function HistoryView({
           Find in the conversation
         </label>
         <FindGlyph />
-        <input id={findId} className="field grow" type="search" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <input id={findId} className="field grow" type="search" placeholder="Find in the conversation" value={query} onChange={(e) => {
+          setQuery(e.target.value);
+          setRoom(HISTORY_PAGE);
+        }} />
         {query.trim() && (
           <span className="t-small" role="status">
             {found.length}
@@ -84,15 +111,20 @@ export function HistoryView({
           </span>
         )}
       </div>
-      <ol className="msgs" style={{ listStyle: "none", margin: 0, padding: 0 }} aria-label="Messages">
-        {found.map((m, i) => (
+      {hidden > 0 && (
+        <button type="button" className="btn history-earlier" onClick={showEarlier}>
+          Show earlier messages
+        </button>
+      )}
+      <ol ref={list} className="msgs" style={{ listStyle: "none", margin: 0, padding: 0 }} aria-label="Messages">
+        {shown.map((m, i) => (
           <Fragment key={m.id}>
             {newDay(i) && (
               <li className="msgs-day">
                 <span className="t-label on-sky">{dayWords(m.at)}</span>
               </li>
             )}
-            <Message message={m} project={project} people={people} cards={byId} mark={markOf(m, slug, summaries, true)} receipt={receipts.get(m.id)} coordinator={coordinator} />
+            <Message message={m} project={project} people={people} cards={byId} mark={markOf(m, slug, summaries, false)} receipt={receipts.get(m.id)} coordinator={coordinator} />
           </Fragment>
         ))}
       </ol>

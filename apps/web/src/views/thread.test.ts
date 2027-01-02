@@ -297,7 +297,7 @@ describe("6. History and the room label each message's thread", () => {
     const messages = await s.source.conversation(SLUG);
     const threads = (await s.source.threads!(SLUG, { all: true, limit: 100 })).threads;
     const html = wrap(s.source, createElement(HistoryView, { project: s.project, people: s.people, messages, cards: s.cards, threads }));
-    const marks = [...html.matchAll(/<a class="thread-mark" href="([^"]*)" data-sky="" aria-label="in thread ([^"]*)">/g)];
+    const marks = [...html.matchAll(/<a class="thread-mark" href="([^"]*)" aria-label="in thread ([^"]*)">/g)]; // on the view's card, never the sky's white ink
     expect(marks).toHaveLength(messages.length);
     for (const [i, [, to, name]] of marks.entries()) {
       const place = parse(entities(to));
