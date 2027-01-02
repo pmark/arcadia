@@ -163,6 +163,7 @@ function invocations(): Record<string, string[][]> {
     "session title": [["session", "title", "--relation", "helper", "--kind", "build", "--state", "working", "--workstream", "Production", "--detail", "implementer"], ["session", "title", "--kind", "nope"]],
     "agent-ask contract": [["agent-ask", "contract"]],
     "agent-ask vision": [["agent-ask", "vision"], ["agent-ask", "vision", "--workspace", path.join(root, "missing-workspace")]],
+    "loop week-of-use": [["loop", "week-of-use", "--state", path.join(live, "loop"), "--proof-passed", "2020-01-01T00:00:00Z"]],
     "production runtime-check": [["production", "runtime-check", "--repository", repo]],
     "pr code-review": [["pr", "code-review", "0", "--repo", repo]],
     "tidy list": [["tidy", "--repo", repo, "list"]],
