@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createFilingTest, FILING_TEST_LIMIT, type ReplayRun } from "./filingTest.ts";
 import { filingModel } from "./host.ts";
+import { leaveBillingOut } from "./routeReplay.ts";
 
 let dir: string;
 beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), "filing-test-"))));
@@ -48,6 +49,24 @@ describe("the filing test", () => {
     finish({ out: "not json" });
     await settle();
     expect(test.view()).toMatchObject({ state: "failed" });
+  });
+
+  it("still shows a result it couldn't save", async () => {
+    const { test, file, finish } = make();
+    test.start();
+    await settle();
+    rmSync(join(dir, "web"), { recursive: true });
+    writeFileSync(join(dir, "web"), "in the way");
+    finish({ out: totals });
+    await settle();
+    expect(() => readFileSync(file)).toThrow();
+    expect(test.view()).toMatchObject({ state: "done", messages: 10 });
+  });
+
+  it("leaves billing names out of what the model calls inherit", () => {
+    const env: NodeJS.ProcessEnv = { ANTHROPIC_API_KEY: "invented", HOME: "/home/x" };
+    leaveBillingOut(env);
+    expect(env).toEqual({ HOME: "/home/x" });
   });
 
   it("says so when the app restarted while it ran", () => {

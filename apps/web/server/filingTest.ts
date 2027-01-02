@@ -27,7 +27,7 @@ export function runReplay(stateDir: string, model: string, last: number): Promis
     execFile(process.execPath, ["--import", loader, script, stateDir, "--model", model, "--last", String(last)], { timeout: LONGEST_MS, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
       if (!error) return resolve({ out: stdout });
       const refused = stderr.split("\n").find((line) => line.startsWith(NOT_RUN));
-      resolve({ problem: refused ? `Nothing was sent. ${refused.slice(NOT_RUN.length).trim()}` : error.killed ? "It took too long, so Arcadia stopped it." : "It stopped before it finished. Arcadia kept no score." });
+      resolve({ problem: refused ? `Nothing was sent. ${refused.slice(NOT_RUN.length).trim()}` : error.killed || error.code === 143 ? "It took too long, so Arcadia stopped it." : "It stopped before it finished. Arcadia kept no score." });
     });
   });
 }
@@ -36,8 +36,11 @@ export function createFilingTest(opts: { stateDir: string; file: string; model: 
   const now = opts.now ?? (() => new Date());
   const run = opts.run ?? runReplay;
   let running = false;
+  // The last end this app saw, so a result that couldn't be saved is still shown.
+  let ended: Kept | null = null;
 
   const read = (): Kept => {
+    if (!running && ended) return ended;
     if (!existsSync(opts.file)) return { state: "never" };
     try {
       const kept = JSON.parse(readFileSync(opts.file, "utf8")) as Kept;
@@ -67,7 +70,7 @@ export function createFilingTest(opts: { stateDir: string; file: string; model: 
         .then(() => run(opts.stateDir, opts.model, FILING_TEST_LIMIT))
         .then((result) => ("problem" in result ? { state: "failed" as const, problem: result.problem } : scores(result.out)))
         .catch(() => ({ state: "failed" as const, problem: "It stopped before it finished. Arcadia kept no score." }))
-        .then((end) => write({ ...end, startedAt, finishedAt: now().toISOString() }))
+        .then((end) => write((ended = { ...end, startedAt, finishedAt: now().toISOString() })))
         .catch(() => undefined)
         .finally(() => {
           running = false;

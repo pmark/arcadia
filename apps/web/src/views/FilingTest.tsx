@@ -23,6 +23,9 @@ export function resultLines(test: FilingTest): string[] {
   ];
 }
 
+/** The button that opened the question is gone, so focus moves to the question, which says what is sent. */
+const focusOnce = (el: HTMLDivElement | null) => el?.focus();
+
 export function FilingRow() {
   const read = useRead("filing-test", (s) => (s.filingTest ? s.filingTest() : Promise.reject(new Error("This host can't run the filing test."))));
   const { run, busy, error } = useWrite();
@@ -47,9 +50,9 @@ export function FilingRow() {
           </div>
           {test.state !== "running" &&
             (asking ? (
-              <div className="settings-readback stack" role="group" aria-label="Check the test">
-                <p className="t-small">
-                  This sends up to {test.limit} of your past messages, with project, step and thread names and a few recent words from each thread, to {modelName(test.model)}. It uses your Claude plan, and it stops first if it could cost extra.
+              <div className="settings-readback stack" role="group" aria-label="Check the test" aria-describedby="filing-test-sends" tabIndex={-1} ref={focusOnce}>
+                <p id="filing-test-sends" className="t-small">
+                  This sends up to {test.limit} of your past messages to {modelName(test.model)}. With them go your project, step and thread names, the line you're on in each open step, a few recent words from each thread, and the start of messages you moved. It uses your Claude plan, and it stops first if it could cost extra.
                 </p>
                 <div className="row">
                   <button type="button" className="btn btn-primary" disabled={busy} data-confirm onClick={() => void run((s) => s.startFilingTest!()).then(() => setAsking(false))}>

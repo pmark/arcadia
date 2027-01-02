@@ -315,6 +315,9 @@ describe("links to Settings from other screens", () => {
     press("Run the filing test");
     expect(row("filing").textContent).toContain("up to 100 of your past messages");
     expect(row("filing").textContent).toContain("Claude Haiku");
+    expect(row("filing").textContent).toContain("the line you're on in each open step");
+    expect(row("filing").textContent).toContain("messages you moved");
+    expect(document.activeElement?.getAttribute("aria-describedby")).toBe("filing-test-sends");
     expect(start).not.toHaveBeenCalled();
     press("Not now");
     expect(start).not.toHaveBeenCalled();

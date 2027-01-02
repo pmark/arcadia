@@ -5,6 +5,7 @@ import { dirname, join, relative, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { LoopApi } from "../../../src/loop/index.ts";
 import { createAgentSdkClassifier, createAgentSdkThreadClassifier } from "./agentSdkRuntime.ts";
+import { stripBillingEnv } from "../../../src/spend/spendCheck.ts";
 import { defaultSpendCheck } from "../../../src/loop/rails.ts";
 import { createAskRouter, type RouteClassifier } from "./askRoute.ts";
 import { createLoopSource } from "./loopSource.ts";
@@ -152,6 +153,12 @@ export const NOT_RUN = "Not run:";
 
 const USAGE = "Usage: routeReplay.ts <loop state dir> [--model haiku] [--last 300] [--json out.json]";
 
+/** The check below looks at an environment without billing names, and the model calls inherit this one, so they must match. */
+export function leaveBillingOut(env: NodeJS.ProcessEnv): void {
+  const kept = stripBillingEnv(env);
+  for (const name of Object.keys(env)) if (!(name in kept)) delete env[name];
+}
+
 async function main(args: string[]) {
   const [live, ...flags] = args;
   const flag = (name: string) => flags.includes(name) ? flags[flags.indexOf(name) + 1] : undefined;
@@ -174,6 +181,7 @@ async function main(args: string[]) {
     }
   }
   if (model) {
+    leaveBillingOut(process.env);
     const spend = defaultSpendCheck("claude", model);
     if (!spend.ok) {
       console.error(`${NOT_RUN} ${spend.reason.replace("This loop worker", "The filing test").replace(/\s+/g, " ")}`);
@@ -182,6 +190,11 @@ async function main(args: string[]) {
     }
   }
   const dir = mkdtempSync(join(tmpdir(), "route-replay-"));
+  // Stopped from outside (the app's time limit): `finally` doesn't run, so the copy is removed here.
+  process.once("SIGTERM", () => {
+    rmSync(dir, { recursive: true, force: true });
+    process.exit(143);
+  });
   try {
     for (const name of ["projects", "cards.json", "board.json", "config.json", "conversations"]) {
       const path = join(live, name);
