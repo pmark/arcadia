@@ -18,7 +18,7 @@ import { liveCountingWarnings } from "./liveSiteCounting.ts";
 import type { FetchOptions } from "./publicFetch.ts";
 import type { HostWorkPriority } from "../../../src/loop/workStatus.ts";
 import { activityHistory } from "../src/design/activityHistory.ts";
-import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { projectSizes } from "./projectSize.ts";
@@ -100,6 +100,7 @@ import { REPORT_DOC_PREFIX, ReportError, listReports, openReport, safeReportName
 import { withCards } from "../src/contract/conversation.ts";
 import { checkThreadKey, foldMarks, noMarks, threadVerbs, withThreads } from "../src/contract/threads.ts";
 import { ThreadStore } from "./threads.ts";
+import { messageMover } from "../src/contract/messageMove.ts";
 import { foundLinks } from "./places.ts";
 import type { DevServices } from "./devServices.ts";
 import { newProjectNote } from "../src/contract/newProject.ts";
@@ -699,6 +700,21 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
       now: () => now().toISOString(),
       correctWorker: (slug, { taskId, attemptId, noteId }) => opts.notes?.correct?.(slug, taskId, attemptId, noteId) ?? "This host couldn’t correct the original worker instruction."
     }) : {}),
+    ...(threads ? {
+      moveMessage: messageMover({
+        read: (slug) =>
+          Promise.resolve().then(() => {
+            const p = project(slug);
+            const cards = api.listCards({ project: slug });
+            return { messages: messagesFor(p, cards), tasks: p.tasks, cards, steps: projectSteps(slug) };
+          }),
+        title: (slug) => Promise.resolve().then(() => project(slug).title),
+        events: () => threads.read(),
+        append: (event) => threads.append(event),
+        now: () => now().toISOString(),
+        transfer: (from, to, moved) => conversations.transfer(from, to, moved)
+      })
+    } : {}),
 
     conversation: (slug, o) =>
       Promise.resolve().then(() => {
@@ -1475,6 +1491,33 @@ export class ConversationStore {
           return []; // a torn last line from a crash is skipped, not fatal
         }
       });
+  }
+
+  /**
+   * Moves messages to another Project's file: written there first (skipping
+   * any already there, so a retry after a crash finishes the move), then the
+   * source file is replaced whole without them. A crash between the two
+   * leaves a copy to finish, never a loss. Everything in one process runs
+   * synchronously, so no append lands between the read and the rename.
+   */
+  transfer(from: string, to: string, moved: ConversationMessage[]): void {
+    const source = this.file(from);
+    this.file(to);
+    const ids = new Set(moved.map((m) => m.id));
+    const there = new Set(this.read(to).map((m) => m.id));
+    for (const m of moved) if (!there.has(m.id)) this.append({ ...m, project: to });
+    if (!existsSync(source)) return;
+    const kept = readFileSync(source, "utf8").split("\n").filter((line) => {
+      if (!line) return false;
+      try {
+        return !ids.has((JSON.parse(line) as ConversationMessage).id);
+      } catch {
+        return true; // a torn line is left as it was
+      }
+    });
+    const tmp = `${source}.move-${process.pid}.tmp`;
+    writeFileSync(tmp, kept.length ? `${kept.join("\n")}\n` : "", "utf8");
+    renameSync(tmp, source);
   }
 
   append(message: ConversationMessage): void {

@@ -11,7 +11,10 @@
 import type { About, BoardStep, OperatorSource } from "../src/contract/operator.ts";
 import { namedProjects, STEP_CODE, type AskChoice, type AskRoute } from "../src/contract/ask.ts";
 import type { Picture } from "./pictures.ts";
-import type { RouteMode } from "./threadRoute.ts";
+import { DEFAULT_ROUTE_MODE, pointsBackIn, type RouteMode } from "./threadRoute.ts";
+
+/** How long the latest exchange stays the topic a follow-up ("make it bigger") belongs to. */
+export const LATEST_TOPIC_MS = 30 * 60_000;
 
 export interface AskRouter {
   route(input: { text: string; pictures: string[] }): Promise<AskRoute>;
@@ -34,7 +37,8 @@ export interface RouteGuess {
 
 export type RouteClassifier = (input: { text: string; pictures: Picture[]; candidates: RouteCandidates }) => Promise<RouteGuess | null>;
 
-export function createAskRouter(opts: { source: OperatorSource; held: (id: string) => Picture | null; classify?: RouteClassifier; mode?: RouteMode }): AskRouter {
+export function createAskRouter(opts: { source: OperatorSource; held: (id: string) => Picture | null; classify?: RouteClassifier; mode?: RouteMode; now?: () => Date }): AskRouter {
+  const mode = opts.mode ?? DEFAULT_ROUTE_MODE;
   return {
     async route({ text, pictures }) {
       const portfolio = await opts.source.portfolio();
@@ -45,8 +49,19 @@ export function createAskRouter(opts: { source: OperatorSource; held: (id: strin
       const plain = readPlainly(text, projects, steps);
       if (plain) {
         // A Project mentioned in passing can be unrelated to where the work belongs.
-        if (opts.mode === "ask" && plain.kind === "sure" && !plain.about) return question(projects, steps, [plain.slug]);
+        if (mode === "ask" && plain.kind === "sure" && !plain.about) return question(projects, steps, [plain.slug]);
         return plain;
+      }
+
+      // The latest topic: words that point back at what was just said belong where it was said.
+      // Only the Project's name leaves here; no Project's words reach another.
+      // "This" beside a picture means the picture, which the classifier reads.
+      const back = pictures.length ? null : pointsBackIn(text);
+      const latest = back ? await latestExchange(opts.source, projects.map((p) => p.slug), (opts.now?.() ?? new Date()).getTime()) : null;
+      if (back && latest) {
+        const title = projects.find((p) => p.slug === latest)?.title ?? latest;
+        if (back === "pointer" && mode === "auto") return { kind: "sure", slug: latest, why: `It follows your last message in ${title}.` };
+        return question(projects, steps, [latest], { confirm: true });
       }
 
       const candidates: RouteCandidates = {
@@ -60,13 +75,38 @@ export function createAskRouter(opts: { source: OperatorSource; held: (id: strin
       }
       const step = guess?.code ? steps.find((s) => s.code.toUpperCase() === guess.code!.toUpperCase()) : undefined;
       const slug = step?.project ?? (guess?.slug && slugs.has(guess.slug) ? guess.slug : null);
-      if (guess?.sure && slug && opts.mode !== "ask") {
+      if (guess?.sure && slug && mode === "auto") {
         const title = projects.find((p) => p.slug === slug)?.title ?? slug;
         return { kind: "sure", slug, ...(step ? { about: stepAbout(step) } : {}), why: step ? `It looks like ${step.code}, “${step.title}”.` : `It looks like ${title}.` };
       }
       return question(projects, steps, [...(step ? [step.code] : slug ? [slug] : []), ...(guess?.maybe ?? [])]);
     }
   };
+}
+
+/**
+ * The Project of the newest exchange across every Project: the operator's
+ * message or a coordinator reply with words, within LATEST_TOPIC_MS. Null
+ * when nothing is that recent or a conversation can't be read, so the
+ * message is asked about rather than guessed.
+ */
+export async function latestExchange(source: Pick<OperatorSource, "conversation">, slugs: string[], now: number): Promise<string | null> {
+  let best: { slug: string; at: number } | null = null;
+  for (const slug of slugs) {
+    let messages;
+    try {
+      messages = await source.conversation(slug, { limit: 20 });
+    } catch {
+      return null;
+    }
+    for (const m of messages) {
+      const words = m.parts.some((p) => p.kind === "text" && p.text.trim());
+      const at = Date.parse(m.at);
+      if (m.from.kind === "system" || !words || !Number.isFinite(at) || now - at > LATEST_TOPIC_MS) continue;
+      if (!best || at > best.at) best = { slug, at };
+    }
+  }
+  return best?.slug ?? null;
 }
 
 /** A code or one named Project in the words, or null. */
@@ -95,7 +135,7 @@ function nowLine(step: BoardStep): string | undefined {
 }
 
 /** One short question: the guesses first, then the operator's own open steps, then Projects. */
-function question(projects: RouteCandidates["projects"], steps: BoardStep[], prefer: string[]): AskRoute {
+function question(projects: RouteCandidates["projects"], steps: BoardStep[], prefer: string[], { confirm = false } = {}): AskRoute {
   const choices: AskChoice[] = [];
   const add = (c: AskChoice) => {
     if (choices.length < 4 && !choices.some((x) => x.slug === c.slug && JSON.stringify(x.about) === JSON.stringify(c.about))) choices.push(c);
@@ -111,8 +151,7 @@ function question(projects: RouteCandidates["projects"], steps: BoardStep[], pre
   // Steps the operator is in the middle of (some ticks, not done) are the likeliest.
   for (const s of steps.filter((s) => s.kind === "you" && !s.doneAt && (s.checked?.length ?? 0) > 0)) add({ label: `${s.code}: ${s.title}`, slug: s.project, about: stepAbout(s) });
   for (const p of projects) add({ label: p.title, slug: p.slug });
-  // One candidate is no question.
-  if (choices.length === 1) return { kind: "sure", slug: choices[0].slug, ...(choices[0].about ? { about: choices[0].about } : {}), why: `It can only be ${choices[0].label}.` };
+  if (choices.length === 1 && !confirm) return { kind: "sure", slug: choices[0].slug, ...(choices[0].about ? { about: choices[0].about } : {}), why: `It can only be ${choices[0].label}.` };
   return { kind: "ask", question: choices.some((c) => c.about) ? "Which is this about?" : "Which Project is this about?", choices };
 }
 

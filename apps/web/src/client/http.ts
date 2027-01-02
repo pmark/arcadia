@@ -188,6 +188,7 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
     markThreadSeen: (slug, key, input) => call("markThreadSeen", { slug, key }, {}, input ?? {}),
     unmarkThreadSeen: (slug, key) => call("unmarkThreadSeen", { slug, key }),
     addThread: (slug, input) => call("addThread", { slug }, {}, input),
+    moveMessage: (slug, id, input) => call("moveMessage", { slug, id }, {}, input),
     say: (slug, text) => call("say", { slug }, {}, { text }),
     cards: (opts) => call("cards", {}, { project: opts?.project, open: opts?.open }),
     answerCard: (id, input) => call("answerCard", { id }, {}, input),
