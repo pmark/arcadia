@@ -5,6 +5,7 @@ import { dirname, join, relative, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { LoopApi } from "../../../src/loop/index.ts";
 import { createAgentSdkClassifier, createAgentSdkThreadClassifier } from "./agentSdkRuntime.ts";
+import { defaultSpendCheck } from "../../../src/loop/rails.ts";
 import { createAskRouter, type RouteClassifier } from "./askRoute.ts";
 import { createLoopSource } from "./loopSource.ts";
 import { createThreadRouter, type ThreadClassifier } from "./threadRoute.ts";
@@ -146,6 +147,9 @@ function startedFromRoom(m: ConversationMessage, before: ConversationMessage[]):
   return about?.kind === "task" && !before.some((x) => x.about?.kind === "task" && x.about.id === about.id);
 }
 
+/** Starts the one line that says why nothing was sent. */
+export const NOT_RUN = "Not run:";
+
 const USAGE = "Usage: routeReplay.ts <loop state dir> [--model haiku] [--last 300] [--json out.json]";
 
 async function main(args: string[]) {
@@ -165,6 +169,14 @@ async function main(args: string[]) {
     const fromState = relative(realpathSync(live), realpathSync(dirname(out)));
     if ((fromState !== ".." && !fromState.startsWith(`..${sep}`)) || existsSync(out)) {
       console.error("Choose a new report file outside the Loop state directory.");
+      process.exitCode = 1;
+      return;
+    }
+  }
+  if (model) {
+    const spend = defaultSpendCheck("claude", model);
+    if (!spend.ok) {
+      console.error(`${NOT_RUN} ${spend.reason.replace("This loop worker", "The filing test").replace(/\s+/g, " ")}`);
       process.exitCode = 1;
       return;
     }

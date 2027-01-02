@@ -22,6 +22,7 @@ type Params = Record<string, string>;
 
 const DEV_SERVICES_OFF = "This host can't start development services; update the Arcadia checkout.";
 const SETTINGS_OFF ="This host's loop can't change settings from the app yet; update the Arcadia checkout.";
+const FILING_TEST_OFF = "This host can't run the filing test.";
 const WHOLE_KEYS = new Set(["maxConcurrent", "maxStartsPerDay", "maxAttempts", "stallMinutes", "maxRunMinutes"]);
 
 /** One Settings row's save: known keys only, each of its own type. The loop's own checks (ranges, review skill) still run. */
@@ -843,6 +844,14 @@ export const ROUTES = {
       return s.updatePortfolioSettings(checkPortfolioPatch(b));
     }
   },
+  filingTest: { method: "GET", path: "/filing-test", call: (s) => {
+    if (!s.filingTest) throw new OperatorError("unavailable", FILING_TEST_OFF);
+    return s.filingTest();
+  } },
+  startFilingTest: { method: "POST", path: "/filing-test", call: (s) => {
+    if (!s.startFilingTest) throw new OperatorError("unavailable", FILING_TEST_OFF);
+    return s.startFilingTest();
+  } },
   way: {
     method: "GET",
     path: "/way",

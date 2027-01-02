@@ -3,6 +3,7 @@
  * are lost on reload. It behaves like the loop where the app depends on it
  * (answering a card resolves the task's open card), and no further.
  */
+import type { FilingTest } from "../contract/filingTest.ts";
 import { activeTasks, recentTasks, triesOf } from "../design/activeTasks.ts";
 import { activityHistory } from "../design/activityHistory.ts";
 
@@ -130,6 +131,7 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
   const startedAt = now();
   let visits: VisitMarks = opts.visits ?? { lastSeenAt: startedAt, digestSince: null, ackedThrough: startedAt };
   // The fixtures' shared settings: Discord on, no phone push, the default hour window.
+  let filing: FilingTest = { state: "never", limit: 100, model: "haiku" };
   let shared: PortfolioSettings = {
     digestEveryMinutes: 60,
     quietNights: true,
@@ -893,6 +895,14 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     brief: (opts) => wait(composeBrief([...projects.values()], rankedCards(), briefSince(visits, new Date(now())), new Date(now()), opts?.timeZone)),
     seen: (input) => wait((visits = markSeen(visits, new Date(now()), input?.ack === true, input?.through))),
     portfolioSettings: () => wait(shared),
+    filingTest: () => wait(filing),
+    // The sample finishes on the next read, with invented scores.
+    startFilingTest: () => {
+      const startedAt = new Date(now()).toISOString();
+      const started = { ...filing, state: "running" as const, startedAt };
+      filing = { limit: 100, model: "haiku", state: "done", startedAt, finishedAt: startedAt, messages: 40, projects: { right: 30, wrongButSure: 1, asked: 9 }, threads: { right: 20, wrongButSure: 1, asked: 19 }, threadsConfirmed: 4, unanswered: 0, passes: false };
+      return wait(started);
+    },
     updatePortfolioSettings: (patch) => {
       const next: PortfolioSettings = clone(shared);
       if (patch.digestEveryMinutes !== undefined) {

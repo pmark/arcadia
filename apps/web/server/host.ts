@@ -205,8 +205,13 @@ export function askRouterFromEnv(opts: { source: OperatorSource; pictures?: Pict
   const env = opts.env ?? process.env;
   const mode = (env.ARCADIA_COORDINATOR_CHAT ?? "").trim().toLowerCase();
   if (!mode || mode === "0" || mode === "off" || mode === "false") return undefined;
-  const classify = mode === "echo" ? undefined : createAgentSdkClassifier({ model: routeModel(env) });
+  const classify = !filingModel(env) ? undefined : createAgentSdkClassifier({ model: routeModel(env) });
   return createAskRouter({ source: opts.source, held: (id) => opts.pictures?.held(id) ?? null, classify, mode: routeModeFromEnv(env) });
+}
+
+/** The model that would file messages, or null when this host has no live coordinator to do it. */
+export function filingModel(env: NodeJS.ProcessEnv): string | null {
+  return ["", "0", "off", "false", "echo"].includes((env.ARCADIA_COORDINATOR_CHAT ?? "").trim().toLowerCase()) ? null : routeModel(env);
 }
 
 /**

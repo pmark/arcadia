@@ -37,6 +37,13 @@ installed app's `ARCADIA_ROUTE_MODEL` value (default `haiku`).
 node --import tsx apps/web/server/routeReplay.ts <loop-state-dir> --model haiku
 ```
 
+The operator can run the same replay from the app: Settings › Message filing
+(`#/settings/filing`, `apps/web/server/filingTest.ts`). It says what it sends,
+runs on the press for the last 100 eligible messages, and keeps only totals in
+`<loop-state-dir>/web/filing-test.json`. With `--model`, both routes check for
+extra cost first and send nothing if it isn't a go. No score turns automatic
+filing on.
+
 Omit `--model` to check plain reading. `--last` accepts 1–300 eligible
 messages. `--json <new-file>` writes the same aggregate JSON as stdout to a
 new file outside the Loop state directory.

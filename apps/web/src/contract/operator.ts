@@ -1747,6 +1747,10 @@ export interface OperatorSource {
   /** One portfolio Settings row's save, through the loop's own checks. Absent on hosts whose loop can't. */
   updatePortfolioSettings?(patch: PortfolioSettingsPatch): Promise<PortfolioSettings>;
 
+  /** How well messages would be filed by themselves: the last test, and one press to run it. Absent on hosts that can't. */
+  filingTest?(): Promise<import("./filingTest.ts").FilingTest>;
+  startFilingTest?(): Promise<import("./filingTest.ts").FilingTest>;
+
   /** Every project's Arcadia Way state, the same report `arcadia way` prints. Absent on hosts whose loop can't. */
   way?(): Promise<WayStatus>;
 

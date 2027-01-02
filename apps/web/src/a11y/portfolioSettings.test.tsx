@@ -306,4 +306,23 @@ describe("links to Settings from other screens", () => {
     await settle();
     expect(document.querySelector<HTMLAnchorElement>(".plan-note a.settings-fix")?.getAttribute("href")).toBe("#/p/ppn/settings/caps/starts");
   });
+
+  it("says what the filing test sends before it sends anything, then shows the scores", async () => {
+    const source = createFixtureSource();
+    const start = vi.spyOn(source, "startFilingTest");
+    const press = (text: string) => click([...row("filing").querySelectorAll("button")].find((b) => b.textContent === text)!);
+    await draw(source, portfolioSettingsHref("filing"));
+    press("Run the filing test");
+    expect(row("filing").textContent).toContain("up to 100 of your past messages");
+    expect(row("filing").textContent).toContain("Claude Haiku");
+    expect(start).not.toHaveBeenCalled();
+    press("Not now");
+    expect(start).not.toHaveBeenCalled();
+    press("Run the filing test");
+    press("Send and test");
+    await settle();
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(row("filing").textContent).toContain("Right project: 75% right, 1 wrong while sure, 9 it would ask about.");
+    expect(row("filing").textContent).toContain("you'll still be asked");
+  });
 });

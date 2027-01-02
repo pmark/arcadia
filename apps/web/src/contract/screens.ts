@@ -71,6 +71,7 @@ const PORTFOLIO_NAMES: Record<PortfolioRow, readonly [label: string, ...names: s
   push: ["Push channels", "push", "notification channels", "push notifications"],
   pings: ["What pings me", "pings", "ping", "notifications", "notification", "alerts"],
   digest: ["Ping at most", "ping limit", "ping digest"],
+  filing: ["Message filing", "filing test", "filing"],
   "app-link": ["App address", "app link"]
 };
 const ROOM_NAMES: Record<RoomRow, readonly [label: string, ...names: string[]]> = {

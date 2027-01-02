@@ -253,6 +253,8 @@ export function createHttpSource(base = "", cache: ReadCache = readCache()): Ope
     removeStandingAllow: (id) => call("removeStandingAllow", { id }),
     portfolioSettings: () => call("portfolioSettings"),
     updatePortfolioSettings: (patch) => call("updatePortfolioSettings", {}, {}, patch),
+    filingTest: () => call("filingTest"),
+    startFilingTest: () => call("startFilingTest"),
     way: () => call("way"),
     loopSwitch: () => call("loopSwitch"),
     setLoop: (on) => call("setLoop", {}, {}, { on }),
