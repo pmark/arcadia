@@ -185,6 +185,15 @@ export interface Kept {
 /** Composers on screen now, by key: one that has gone can still hand its words to the one in its place. */
 const live = new Map<string, Set<(text: string) => void>>();
 
+/** Keys whose words may not have been sent: the warning goes along when another composer takes over the same words. */
+const unsure = new Set<string>();
+function openKept(key: string): { text: string; recovered: boolean } {
+  const kept = recoverKept(key);
+  if (kept.recovered) unsure.add(key);
+  if (!kept.text) unsure.delete(key);
+  return { text: kept.text, recovered: unsure.has(key) };
+}
+
 /**
  * A text field's words, kept on this device under `key`. With no key it is a
  * plain useState, for composers that shouldn't keep anything.
@@ -192,7 +201,7 @@ const live = new Map<string, Set<(text: string) => void>>();
 
 export function useKeptText(key: string | undefined): Kept {
   const first = useRef<{ text: string; recovered: boolean } | null>(null);
-  if (first.current === null) first.current = key ? recoverKept(key) : { text: "", recovered: false };
+  if (first.current === null) first.current = key ? openKept(key) : { text: "", recovered: false };
   const [text, draw] = useState(first.current.text);
   // The words as of now: kept at once, never when React next draws, because the composer can be gone by then.
   const words = useRef(text);
@@ -206,7 +215,7 @@ export function useKeptText(key: string | undefined): Kept {
   useEffect(() => {
     if (keyNow.current === key) return;
     keyNow.current = key;
-    const next = key ? recoverKept(key) : { text: "", recovered: false };
+    const next = key ? openKept(key) : { text: "", recovered: false };
     setTextNow(next.text);
     setRecovered(next.recovered);
   }, [key]);
@@ -262,13 +271,16 @@ export function useKeptText(key: string | undefined): Kept {
     if (!wait) return;
     const timer = setTimeout(() => {
       if (keptWait(key) > 0 || beat.current) return;
-      const next = recoverKept(key);
+      const next = openKept(key);
       if (!next.recovered) return;
       setTextNow(next.text);
       setRecovered(true);
     }, wait + 50);
     return () => clearTimeout(timer);
   }, [key]);
-  const clearRecovered = useCallback(() => setRecovered(false), []);
+  const clearRecovered = useCallback(() => {
+    if (keyNow.current) unsure.delete(keyNow.current);
+    setRecovered(false);
+  }, []);
   return { text, setText, recovered, clearRecovered, sending, done };
 }
