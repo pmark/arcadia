@@ -143,8 +143,8 @@ export function messageMover(deps: {
       ...m,
       project: input.to,
       about,
-      // Back where it was, it is an ordinary exchange again: a reply that comes later belongs to it.
-      ...(m.id === messageId && !undo ? { projectMove: { from, ids } } : {}),
+      // Back where it began, it is an ordinary exchange again: a reply that comes later belongs to it.
+      ...(m.id === messageId && (!undo || previous.onward) ? { projectMove: { from, ids, ...(previous && !undo ? { onward: true as const } : {}) } } : {}),
       parts: m.parts.filter((p) => p.kind !== "about")
     }));
     deps.transfer(slug, input.to, moved);

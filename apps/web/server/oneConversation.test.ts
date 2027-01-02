@@ -212,6 +212,19 @@ describe("Move between Projects", () => {
     expect((await h.source.moveMessage!("orchard", said.id, { to: "meadow" })).ids).toEqual([said.id, reply.id, later.id]);
   });
 
+  it("Undo back to a Project it was only passing through keeps the pair together", async () => {
+    const h = host();
+    h.api.registerProject({ slug: "harbor", title: "Harbor", repoPath: h.dir });
+    const at = (offset: number) => new Date(h.clock.at + offset);
+    const said = h.put("orchard", { kind: "operator" }, "Draft an intro", at(0));
+    const reply = h.put("orchard", { kind: "persona", persona: "rowan" }, "Here is a draft.", at(2));
+    h.put("meadow", { kind: "operator" }, "How is the newsletter?", at(1));
+    await h.source.moveMessage!("orchard", said.id, { to: "meadow" });
+    const onward = await h.source.moveMessage!("meadow", said.id, { to: "harbor" });
+    await h.source.moveMessage!("harbor", said.id, { to: "meadow", key: onward.from.key });
+    expect((await h.source.moveMessage!("meadow", said.id, { to: "orchard" })).ids).toEqual([said.id, reply.id]);
+  });
+
   it("a retry after a crash finishes the same move and leaves a newer reply behind", async () => {
     const h = host();
     const said = h.put("orchard", { kind: "operator" }, "Draft an intro");

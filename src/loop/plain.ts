@@ -1617,10 +1617,10 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   // What kind of computer this is, never its name.
   if ((name === "uname" && args.every((arg) => /^-[smrpv]{1,5}$/.test(arg))) || (name === "arch" && args.length === 0)) return { kind: "look", routine: true };
   if ((name === "echo" || name === "basename" || name === "dirname") && args.every((arg) => !/[$`]/.test(arg))) return { kind: "look", routine: true };
-  // "printf 'ready\n'": words of its own. "-v" would set a shell variable instead.
-  if (name === "printf" && args.length > 0 && args[0] !== "-v" && args.every((arg) => !/[$`]/.test(arg))) return { kind: "look", routine: true };
-  // "… | fold -w 200": wraps what comes in, and opens nothing.
-  if (name === "fold" && args.length > 0 && args.every((arg) => /^-[bs]{0,2}(w\d{0,4})?$|^\d{1,4}$/.test(arg))) return { kind: "look", routine: true };
+  // "printf 'ready\n'": one piece of plain text. A flag ("-vPATH") or a "%" ("%n", or "%d" in zsh) can set a shell variable, and PATH decides what runs next.
+  if (name === "printf" && args.length === 1 && /^[^-]/.test(args[0]) && !/[$`%]/.test(args[0])) return { kind: "look", routine: true };
+  // "… | fold -w 200": wraps what comes in, and opens nothing. Any other bare number is a file.
+  if (name === "fold" && args.length > 0 && /^(-[bs]{1,2}( |$))*(-[bs]{0,2}w ?\d{1,4})?$/.test(args.join(" "))) return { kind: "look", routine: true };
   if (name === "type" && args.length > 0 && args.every((arg) => /^-[aftpP]{1,3}$|^[A-Za-z0-9][\w.-]{0,60}$/.test(arg))) return { kind: "look", routine: true };
   // "command -v gh" says where a program is, and runs nothing.
   if (name === "command" && args[0] === "-v" && args.length > 1 && args.slice(1).every((arg) => /^[A-Za-z0-9][\w.-]{0,60}$/.test(arg))) return { kind: "look", routine: true };
