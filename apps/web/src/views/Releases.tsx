@@ -109,7 +109,7 @@ export function ReleasesBody({ view, projects = [] }: { view: ReleasesView; proj
         <Group title="Earlier weeks">
           <ul className="tap-list">
             {before.map((week, i) => {
-              const title = <><span className="grow">{weekName(week, i + 1)}</span>{" "}<span className="t-small muted">{week.count || "none"}</span></>;
+              const title = <><span className="grow">{weekName(week, i + 1)}</span>{" "}<span className="t-small muted">{week.count || (shipped(week.products).length ? "not counted" : "none")}</span></>;
               return (
                 <li key={week.from}>
                   {shipped(week.products).length === 0 ? <p className="tap-row releases-none">{title}</p> : (
