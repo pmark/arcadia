@@ -18,6 +18,8 @@ const PREFIX = "arcadia:kept:";
 const SENDING = "arcadia:kept-sending:";
 /** Where AskBox kept drafts before (this tab only); read once, then moved. */
 const OLD_SESSION = "arcadia:composer-draft:";
+/** Keys whose words moved to another key. */
+const MOVED: Record<string, string> = { one: "companion:auto" };
 
 function store(): Storage | null {
   try {
@@ -51,10 +53,13 @@ function oldDraft(key: string): string {
     const s = window.sessionStorage;
     const v = s.getItem(OLD_SESSION + key) ?? "";
     if (v) s.removeItem(OLD_SESSION + key);
-    return v;
+    if (v || !MOVED[key]) return v;
   } catch {
-    return "";
+    if (!MOVED[key]) return "";
   }
+  const moved = get(PREFIX + MOVED[key]);
+  if (moved) put(PREFIX + MOVED[key], "");
+  return moved;
 }
 
 /** This page's id: a send kept by another open tab is never taken over while that tab still beats. */
@@ -88,11 +93,14 @@ export function keptWait(key: string, now = Date.now()): number {
   return Math.max(0, s.at + STALE_MS - now);
 }
 
-/** What the field should hold for `key`, and whether a send was cut off. A send still beating in another tab is left alone. */
+/** Sends this page is still waiting on, by key: their composer may have gone, and they still end in `done`. */
+const underWay = new Set<string>();
+
+/** What the field should hold for `key`, and whether a send was cut off. A send still going, here or in another tab, is left alone. */
 export function recoverKept(key: string, now = Date.now()): { text: string; recovered: boolean } {
   const draft = get(PREFIX + key) || oldDraft(key);
   const inFlight = readSending(key);
-  const sending = inFlight && keptWait(key, now) === 0 ? inFlight.words : "";
+  const sending = inFlight && !underWay.has(key) && keptWait(key, now) === 0 ? inFlight.words : "";
   if (!sending) {
     if (draft) put(PREFIX + key, draft);
     return { text: draft, recovered: false };
@@ -121,6 +129,12 @@ export function keepDraft(key: string, text: string): void {
 /** The words kept under `key`, as stored (nothing is moved or recovered). */
 export function keptDraft(key: string): string {
   return get(PREFIX + key);
+}
+
+/** Words moved here from another key: kept, and shown by any composer already open on it. */
+export function handWords(key: string, text: string): void {
+  keepDraft(key, text);
+  live.get(key)?.forEach((show) => show(text));
 }
 
 /** Read drafts from an older key family without moving or deleting them. */
@@ -158,14 +172,24 @@ export interface Kept {
   done: () => void;
 }
 
+/** Composers on screen now, by key: one that has gone can still hand its words to the one in its place. */
+const live = new Map<string, Set<(text: string) => void>>();
+
 /**
  * A text field's words, kept on this device under `key`. With no key it is a
  * plain useState, for composers that shouldn't keep anything.
  */
+
 export function useKeptText(key: string | undefined): Kept {
   const first = useRef<{ text: string; recovered: boolean } | null>(null);
   if (first.current === null) first.current = key ? recoverKept(key) : { text: "", recovered: false };
-  const [text, setTextNow] = useState(first.current.text);
+  const [text, draw] = useState(first.current.text);
+  // The words as of now: kept at once, never when React next draws, because the composer can be gone by then.
+  const words = useRef(text);
+  const setTextNow = useCallback((next: string) => {
+    words.current = next;
+    draw(next);
+  }, []);
   const [recovered, setRecovered] = useState(first.current.recovered);
   const keyNow = useRef(key);
   // A composer that moves to another Project shows that Project's words.
@@ -176,31 +200,50 @@ export function useKeptText(key: string | undefined): Kept {
     setTextNow(next.text);
     setRecovered(next.recovered);
   }, [key]);
-  const setText = useCallback((next: string | ((t: string) => string)) => {
-    setTextNow((t) => {
-      const v = typeof next === "function" ? next(t) : next;
-      if (keyNow.current) keepDraft(keyNow.current, v);
-      return v;
-    });
+  // A send can fail after its composer has gone (the conversation opened in its place): its words still go back.
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => void (gone.current = true);
   }, []);
-  // A send in flight beats, so another tab on the same key doesn't take it for cut off.
+  useEffect(() => {
+    if (!key) return;
+    const here = live.get(key) ?? new Set();
+    live.set(key, here.add(setTextNow));
+    return () => void here.delete(setTextNow);
+  }, [key]);
+  const setText = useCallback((next: string | ((t: string) => string)) => {
+    if (gone.current) {
+      if (!keyNow.current) return;
+      const v = typeof next === "function" ? next(keptDraft(keyNow.current)) : next;
+      keepDraft(keyNow.current, v);
+      live.get(keyNow.current)?.forEach((show) => show(v));
+      return;
+    }
+    const v = typeof next === "function" ? next(words.current) : next;
+    if (keyNow.current) keepDraft(keyNow.current, v);
+    setTextNow(v);
+  }, []);
+  // A send in flight beats until it is done, even once its composer has gone, so nothing on the same key takes it for cut off.
   const beat = useRef<{ key: string; timer: ReturnType<typeof setInterval> } | null>(null);
   const stopBeat = () => {
     if (beat.current) clearInterval(beat.current.timer);
     beat.current = null;
   };
-  useEffect(() => stopBeat, []);
   const sending = useCallback((words: string) => {
     const k = keyNow.current;
     if (!k) return;
     stopBeat();
+    underWay.add(k);
     keepSending(k, words);
     beat.current = { key: k, timer: setInterval(() => keepSending(k, words), BEAT_MS) };
   }, []);
   const done = useCallback(() => {
     const k = beat.current?.key ?? keyNow.current;
     stopBeat();
-    if (k) sendDone(k);
+    if (!k) return;
+    underWay.delete(k);
+    sendDone(k);
   }, []);
   // A send another tab was beating for: look again once it would count as cut off.
   useEffect(() => {

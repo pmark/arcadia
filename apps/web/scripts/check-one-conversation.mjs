@@ -86,6 +86,15 @@ try {
     const projects = new Set(marks.map((m) => m.split(" · ")[0]));
     assert.ok(projects.size >= 2, `one Project only at ${size.name}: ${[...projects]}`);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), size.width, `no sideways scroll at ${size.name}`);
+    // The designed layout: it fills a phone, and on a wide screen it is a column beside a page that stays in use.
+    const layout = await page.evaluate(() => {
+      const panel = document.querySelector(".companion-panel").getBoundingClientRect();
+      const main = document.querySelector("main");
+      return { panel: { left: panel.left, top: panel.top, right: panel.right, bottom: panel.bottom }, mainRight: main.getBoundingClientRect().right, behind: !!main.closest("[inert]") };
+    });
+    if (size.phone) assert.deepEqual(layout.panel, { left: 0, top: 0, right: size.width, bottom: size.height }, "fills the phone");
+    else assert.ok(layout.panel.right >= size.width - 1 && layout.mainRight <= layout.panel.left + 1, `beside the page: ${JSON.stringify(layout)}`);
+    assert.equal(layout.behind, size.phone, "the page behind is out of reach only when covered");
     entry.projectsShown = projects.size;
     entry.messagesShown = await lines.count();
 

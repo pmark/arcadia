@@ -13,7 +13,7 @@ description: Every place the operator app can draw amber (status `attention`, th
 
 The header's badge, Portfolio, Everything, the spoken summary, the spoken brief, the voice menu and the home screen share `needCount` (`apps/web/src/views/one.ts`; see README §"One number").
 
-`needsYouCount(cards, steps)` is the Focus Board's own number. The weather counts nothing: it says how Arcadia is doing, beside the badge. On Focus itself (issue 3990) the "Needs you" index, its listeners' line, each folded project's count and the since-you-were-away line say it too, and the index lists the stopped plans after the cards; Remote, the switcher and the companion still list cards only.
+`needsYouCount(cards, steps)` is the Focus Board's own number. The weather counts nothing: it says how Arcadia is doing, beside the badge. On Focus itself (issue 3990) the "Needs you" index, its listeners' line, each folded project's count and the since-you-were-away line say it too, and the index lists the stopped plans after the cards; Remote and the switcher still list cards only.
 
 **Kept by exception:** the merge button (`MergeDock`) is amber when pull requests wait on the operator's merge or archive. That is not a card, but only the operator may merge (agents never do), so it does need him now. Folding merge waits into a card, or dropping the amber, is the operator's call (see "Open" below).
 
@@ -36,7 +36,6 @@ Counts are occurrences of the literal `"attention"` in the file, as the test cou
 | `src/components/StatusGlyph.tsx` | 1 | Draws the ▲ | — | keep (the glyph) |
 | `src/components/DecisionCardView.tsx` | 1 | An unanswered card of kind `needs-you` | yes | keep |
 | `src/components/ThreadCard.tsx` | 1 | A question opened in a room's thread list | yes | keep |
-| `src/components/Companion.tsx` | 2 | The companion's asks (filtered by `needsYouNow`) | yes | keep; the filter now uses the predicate |
 | `src/components/Switcher.tsx` | 1 | Open cards in the switcher | yes | keep; filter now uses the predicate (was kind-based, missed nothing but could include a card with no options) |
 | `src/components/VoiceDock.tsx` | 1 | "Waiting for your yes" on a spoken action | yes: nothing happens until he says yes | keep |
 | `src/voice/activity.ts` | 2 | A newly raised open card in the activity feed | yes: fed only open cards | keep |
@@ -82,7 +81,6 @@ Every rule in `apps/web/src/styles/app.css` whose body uses `--color-status-atte
 | `.taskbar-seg[data-status="attention"]` | Tasks at `needs-you` in a project's bar |
 | `.merge-fab[data-loud]` | Merge button after 4 hours of waiting on the operator |
 | `.merge-row[data-stage="ready"]:not([data-owner="arcadia"]), .merge-row[data-stage="stale"]` | A pull request waiting on the operator's merge or archive |
-| `.companion-fab[data-urgent]:not([data-open])` | The companion has an ask (`needsYouNow`) |
 | `.nav-badge` | Everything's badge, never at zero, and not on the Focus Board |
 | `.plan-row[data-need]` | A plan in state `needs-you` |
 | `.plan-pill[data-status="attention"]` | Same, in the plan sheet |

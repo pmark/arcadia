@@ -21,7 +21,8 @@ import { homeReadGeneration, homeReadsLive } from "../client/network.ts";
 import { href } from "../client/router.ts";
 import { useTalk, useTurn } from "../client/talk.tsx";
 import { AskBox } from "../components/AskBox.tsx";
-import { Line } from "../components/Companion.tsx";
+import { useUi } from "../client/ui.ts";
+import { Line, TALK_DRAFT } from "../components/Companion.tsx";
 import { Failed } from "../components/Reading.tsx";
 import { Mark } from "../components/Mark.tsx";
 import { Markdown } from "../components/Markdown.tsx";
@@ -31,7 +32,7 @@ import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { priorityHref } from "../components/WorkPriority.tsx";
 import { siteHref } from "../client/siteWaiting.ts";
 import type { Cause } from "../design/causes.ts";
-import { keepDraft, keptDraft } from "../client/keptWords.ts";
+import { keepDraft, handWords, keptDraft } from "../client/keptWords.ts";
 import { threadKey } from "../contract/threads.ts";
 import {
   arrivals,
@@ -154,7 +155,7 @@ export function useSubjectGone(about: Subject | null, projects: readonly Project
 }
 
 /** Where the box's words are kept: one place per subject. */
-export const draftKeyOf = (about: Subject | null): string => (about ? `one:${about.slug}:${threadKey(about.about)}` : "one");
+export const draftKeyOf = (about: Subject | null): string => (about ? `one:${about.slug}:${threadKey(about.about)}` : TALK_DRAFT);
 
 /**
  * The operator moves the box to another subject: the words they have
@@ -166,7 +167,7 @@ function carryWords(from: Subject | null, to: Subject | null, words: string): vo
   const b = draftKeyOf(to);
   if (a === b || !words.trim()) return;
   const there = keptDraft(b);
-  keepDraft(b, there.trim() && there !== words ? `${there}\n\n${words}` : words);
+  handWords(b, there.trim() && there !== words ? `${there}\n\n${words}` : words);
   keepDraft(a, "");
 }
 
@@ -775,6 +776,7 @@ function Dock({
   const picks = !!astray || (!projectChoices && !coordinator.route && !about && projects.length > 1);
   const fallback = projects.some((project) => project.slug === chosen) ? chosen : catchUpProject(null, projects);
   const slug = astray ? to : about ? about.slug : projectChoices || coordinator.route ? null : fallback;
+  const talking = useUi().talk;
   if (projects.length === 0) return null;
   return (
     <div className="one-dock">
@@ -799,7 +801,9 @@ function Dock({
         {recap}
         <a className="btn btn-quiet" href={href({ name: "next" })}>Next best step</a>
         <a className="btn btn-quiet" href={href({ name: "zen-talk" })} aria-label="Talk with Arcadia">Talk</a>
-        <AskBox
+        {/* The open conversation has the one composer; these words are kept meanwhile. */}
+        {!talking && <AskBox
+          shared
           slug={slug}
           about={about?.about}
           aboutLabel={about?.label}
@@ -807,7 +811,7 @@ function Dock({
           // Runs once the reply is in: a newer subject, or a second message already begun about this one, stays.
           onSent={(to) => {
             onSent(to);
-            if (!field.current?.value.trim()) onClearAbout(about);
+            if (!(field.current?.value ?? keptDraft(draftKeyOf(about))).trim()) onClearAbout(about);
           }}
           name={name}
           projectTitle={slug ? titleOf(slug) : undefined}
@@ -820,8 +824,8 @@ function Dock({
           mustPick={!!astray && !to}
           projectChoices={projectChoices}
           label={projectChoices ? "Message Arcadia" : undefined}
-        />
-        {picks && (
+        />}
+        {picks && !talking && (
           <label className="t-small one-to">
             <span className="sr-only">{astray ? "Where these words go" : "Project to talk about"}</span>
             <select className="btn btn-quiet" value={slug ?? ""} onChange={(event) => (astray ? onAstrayTo(event.target.value || null) : setChosen(event.target.value))}>

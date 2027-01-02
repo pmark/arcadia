@@ -4,10 +4,10 @@
  * back in the field with a note, instead of losing them.
  */
 import "./dom.ts";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { RECOVERED_WORDS, STALE_MS, keepSending, keptWait, recoverKept, sendDone, useKeptText, type Kept } from "../client/keptWords.ts";
+import { RECOVERED_WORDS, STALE_MS, handWords, keepSending, keptWait, recoverKept, sendDone, useKeptText, type Kept } from "../client/keptWords.ts";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -58,22 +58,63 @@ describe("kept words", () => {
     expect(kept!.text).toBe("for a");
   });
 
-  it("brings back a send the page died during, before anything typed after it", () => {
-    mount("thread:arcadia:t1");
+  it("brings back a send the page died during, before anything typed after it", async () => {
+    const key = "thread:arcadia:t1";
+    mount(key);
     act(() => {
       kept!.sending("the message being sent");
       kept!.setText("");
     });
     act(() => kept!.setText("typed meanwhile"));
     unmount();
-    mount("thread:arcadia:t1");
-    expect(kept!.text).toBe("the message being sent\n\ntyped meanwhile");
-    expect(kept!.recovered).toBe(true);
+    // The next page has none of this one's memory, only what is on the device.
+    vi.resetModules();
+    const next = await import("../client/keptWords.ts");
+    const later = Date.now() + STALE_MS;
+    expect(next.recoverKept(key, later)).toEqual({ text: "the message being sent\n\ntyped meanwhile", recovered: true });
     // Recovered once: the copy has moved into the field, so a second reload says nothing more.
-    unmount();
-    mount("thread:arcadia:t1");
-    expect(kept!.recovered).toBe(false);
+    expect(next.recoverKept(key, later).recovered).toBe(false);
     expect(RECOVERED_WORDS).toMatch(/may not have been sent/);
+    act(() => kept!.done());
+  });
+
+  it("shows words moved here from another composer, and never types over them", () => {
+    mount("thread:arcadia:t4");
+    act(() => handWords("thread:arcadia:t4", "second thought"));
+    expect(kept!.text).toBe("second thought");
+    act(() => kept!.setText((t) => `${t}, and more`));
+    expect(localStorage.getItem("arcadia:kept:thread:arcadia:t4")).toBe("second thought, and more");
+  });
+
+  it("shows a cut-off send in the field, and says so", () => {
+    localStorage.setItem("arcadia:kept-sending:thread:arcadia:t3", JSON.stringify({ words: "cut off", page: "gone", at: 0 }));
+    mount("thread:arcadia:t3");
+    expect(kept!.text).toBe("cut off");
+    expect(kept!.recovered).toBe(true);
+  });
+
+  it("leaves a send still going alone when another composer takes its place, and gives that one the words if it fails", () => {
+    const key = "thread:arcadia:t2";
+    mount(key);
+    const first = kept!;
+    act(() => {
+      first.sending("on its way");
+      first.setText("");
+    });
+    unmount();
+    mount(key);
+    expect(kept!.text).toBe("");
+    expect(kept!.recovered).toBe(false);
+    act(() => kept!.setText("typed next"));
+    act(() => {
+      first.setText((t) => `on its way\n\n${t}`);
+      first.done();
+    });
+    expect(kept!.text).toBe("on its way\n\ntyped next");
+    unmount();
+    mount(key);
+    expect(kept!.text).toBe("on its way\n\ntyped next");
+    expect(kept!.recovered).toBe(false);
   });
 
   it("drops the in-flight copy once the send is done", () => {

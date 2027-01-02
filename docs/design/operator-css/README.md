@@ -243,6 +243,8 @@ block's line number.
 | Condition | Blocks | What it is for |
 |---|---:|---|
 | `(max-width: 2099px)` | 1 | A narrower desk: header tool words hide, but the update word stays (6203) |
+| `(max-width: 1199px)` | 1 | The open conversation fills the screen, so the page behind doesn't scroll and Catch me up isn't drawn over it (`250-companion`, added after the baseline; the same width as `useTalkCovers` in `client/ui.ts`) |
+| `(min-width: 1200px)` | 1 | The open conversation is a column beside the page, which narrows to make room (`250-companion`, added after the baseline) |
 | `(max-width: 900px)` | 2 | The project page goes to one column, its side panel goes static and the main padding narrows (902). The map pane hides the talk pane (1357). |
 | `(min-width: 901px)` | 4 | A desk: the caption dock sits bottom right (1955). The one calm screen's list sits beside its front (`600-one`, added after the baseline). The rover world's details and its open rover show together, at the side (`610-world`, added after the baseline). The next step screen's cards get more room (`360-zen`, added after the baseline). It pairs with 900px; together they split at 900/901. |
 | `(max-width: 859px)` | 1 | The update button's lead word hides (6208) |

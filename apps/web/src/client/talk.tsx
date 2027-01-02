@@ -18,6 +18,7 @@ import { replyReadBack } from "../voice/sentences.ts";
 import { useHoldReload } from "./reloadHolds.ts";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { focusComposer } from "./composer.ts";
+import { Box } from "./boxState.ts";
 
 export interface Pending {
   /** The operator's stored message, once the host confirms it. */
@@ -62,6 +63,8 @@ interface TalkCtx {
   error: { slug: string; error: Error } | null;
   /** The refetched thread now carries the turn: stop drawing it separately. */
   settle: (slug: string) => void;
+  /** The one conversation's composer, on the home screen and in the conversation itself. */
+  box: Box;
 }
 
 const Ctx = createContext<TalkCtx | null>(null);
@@ -73,6 +76,7 @@ export function TalkProvider({ children }: { children: ReactNode }) {
   const overHttp = useOverHttp();
   const coordinator = useCoordinatorStatus(overHttp);
   const [pending, setPending] = useState<Record<string, Pending | undefined>>({});
+  const [box] = useState(() => new Box());
   const [failedSlug, setFailedSlug] = useState<string | null>(null);
   // A turn on its way would be cut off by a reload, and the coordinator's reply with it.
   useHoldReload("talk", busy || Object.values(pending).some(Boolean));
@@ -186,7 +190,7 @@ export function TalkProvider({ children }: { children: ReactNode }) {
     [overHttp, coordinator.known, coordinator.live, run, patch, settle, announceReply, announcer]
   );
 
-  return <Ctx.Provider value={{ pending, send, busy, error: error && failedSlug ? { slug: failedSlug, error } : null, settle }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ pending, send, busy, error: error && failedSlug ? { slug: failedSlug, error } : null, settle, box }}>{children}</Ctx.Provider>;
 }
 
 export function useTalk(): TalkCtx {

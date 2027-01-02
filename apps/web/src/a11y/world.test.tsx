@@ -83,6 +83,8 @@ const nav = (name: string) => [...document.querySelectorAll<HTMLButtonElement>("
 const step = (name: string) => act(async () => { nav(name).click(); await settle(); });
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 const updates = () => drawn.calls.filter(([name]) => name === "update");
+/** A button known by its label alone. */
+const tapNamed = (label: string) => act(async () => { document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click(); await settle(); });
 const typeMessage = (field: HTMLTextAreaElement, words: string) => act(async () => {
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, words);
   field.dispatchEvent(new Event("input", { bubbles: true }));
@@ -458,7 +460,31 @@ describe("the rover world", () => {
     expect(bar.hasAttribute("data-used")).toBe(true);
     await press("Send to MIDI Opener");
     await act(settle);
-    expect(document.activeElement === field || !bar.hasAttribute("data-used")).toBe(true);
+    // The conversation takes the box's place, with what was sent in it and nothing left to send twice.
+    expect(document.querySelector(".say-bar")).toBeNull();
+    expect(document.querySelectorAll("textarea")).toHaveLength(1);
+    expect(document.querySelector<HTMLTextAreaElement>("#companion-say")!.value).toBe("");
+    expect(document.querySelector("#companion-panel")!.textContent).toContain("Make copying easier.");
+    await tapNamed("Close the conversation");
+    await act(settle);
+    expect(document.querySelector(".say-bar")!.hasAttribute("data-used")).toBe(false);
+  });
+
+  it.each([false, true])("opens the conversation from the message box and comes back with the words kept (rovers: %s)", async (rovers) => {
+    drawn.on = rovers;
+    await draw();
+    await typeMessage(document.querySelector<HTMLTextAreaElement>(".say-bar textarea")!, "Half a thought");
+    await tapNamed("Open the conversation");
+    await act(settle);
+    const box = document.querySelector<HTMLTextAreaElement>("#companion-say")!;
+    expect(box.value).toBe("Half a thought");
+    expect(document.activeElement).toBe(box);
+    expect(document.querySelector(".say-bar")).toBeNull();
+    await typeMessage(box, "Half a thought, and the rest");
+    await tapNamed("Close the conversation");
+    await act(settle);
+    expect(document.querySelector<HTMLTextAreaElement>(".say-bar textarea")!.value).toBe("Half a thought, and the rest");
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Open the conversation");
   });
 
   it("keeps the message box, and the question in it, while the host is asked again", async () => {
