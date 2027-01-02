@@ -95,3 +95,19 @@ Proof: `pnpm exec vitest run apps/web/server/topicSessions.test.ts`. It covers a
 | | **Total** | **14535** | **5220** | **15388** | **5354** |
 
 Base `ee5757637`. Before, every reply carried the Project's last 30 messages, whatever they were about, and one session grew across all topics. After, a reply carries its topic only. The sample conversation is small. On a real Project with months of history the "before" column is capped by the 30-message window and the session's growth, and the "after" column by the topic's own length.
+
+## Built: watching how full each worker session is
+
+`src/loop/contextWatch.ts` reads how full a running worker's session is from the file its agent already writes. It uses the readers in `src/coordinators/budget.ts`: the Claude Code transcript's last main-chain `usage`, and the Codex rollout's last `token_count` with its `model_context_window`. It calls no model and never asks the agent. The launcher's poll looks at a running worker at most once a minute, and only when the file has changed (`CliWorkerLauncher.watchSize`). It keeps the last reading in `<run folder>/context-watch.json`.
+
+- **The line.** There is one setting, `ARCADIA_SAVE_PLACE_TOKENS`. By default it is Arcadia's existing prepare line of 200,000 tokens (Decision 0284 A). A smaller window lowers it with the budget's 50% cap, so a 272,000-token window is told at 136,000. A 1,000,000-token window still has 800,000 tokens free for a long step. The agents' own compaction is not touched and stays the safety net.
+- **The note.** Past the line, Arcadia leaves one note in the worker's notes folder as `<time>-arcadia-save.md`. The notes hook (`scripts/loop-notes-hook.mjs`, also used by Codex and the OpenCode plugin) hands it over after the worker's next step. It goes under "Arcadia sent you this automatically while you work. It is not from the operator". The note tells the worker to write an up-to-date `ARCADIA_HANDOFF` line and carry on. It arrives once. A resumed session reads the record of the run it continues, so it is not told twice. It never keeps a finishing worker going: only the operator's notes do that at Stop. It does not appear in the operator's list of notes.
+- **Size unknown.** Some sizes can't be read. OpenCode records none. A Claude model may have no registered window. A file may have a changed format, in which case nothing readable turns up within 10 minutes. In any of these cases the worker is told once to save its place after each finished step instead. The Sessions screen shows a working worker's size in its details. When the size is unknown, it says so and gives the reason.
+
+Proof: `pnpm exec vitest run tests/loop-context-watch.test.ts`. On this host on 2027-01-01 the same reader was run on real files, read-only:
+- This worker's own Claude Code transcript read 166,769 of 1,000,000 tokens, under the line, so no note.
+- An earlier Claude Code session read 351,195, past the line, so it would get the save note.
+- A real Codex rollout read 229,735 of 475,000, past the 200,000 line. The save note was written once and handed over by the new hook with Arcadia's label.
+- An OpenCode worker was unknown and got the one "after each step" note.
+
+Not run live: a running agent receiving the note. The installed hook is the main checkout's copy until this merges.

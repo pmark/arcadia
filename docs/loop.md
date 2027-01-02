@@ -404,6 +404,8 @@ A worker in print mode has no input channel, so each default worker gets two Cla
 
 Notes are files in `<run folder>/notes/`; the hook renames each to `.delivered` as it hands it over, so a note reaches the worker once. A note that arrives after the worker's last Stop hook never reaches it: when the attempt ends, the poll renames it to `.missed` and the attempt's summary says the worker finished before it read the note, so the operator can write again to resume. A note starts nothing, so no rail is involved, and the worker's allow and deny lists still apply. `ARCADIA_WORKER_NOTES=0` turns this off.
 
+Arcadia leaves its own notes in the same folder as `<time>-arcadia-<kind>.md`, and the hook presents them as Arcadia's, never the operator's. So far there is one kind. When a worker's session passes its save line (`ARCADIA_SAVE_PLACE_TOKENS`, 200,000 tokens by default and lower for smaller windows), it is told once to write an up-to-date `ARCADIA_HANDOFF` line. When its size can't be read, it is told once to write one after each finished step. The size is read from the agent's own file with `src/coordinators/budget.ts`. These notes never keep a finishing worker going and never appear in the operator's note list. See `src/loop/contextWatch.ts` and [the one-conversation design](design/one-conversation/README.md), "Built: watching how full each worker session is".
+
 ### Workers ask before they act
 
 Print mode can't show a permission prompt, so each default worker also gets `--permission-prompt-tool mcp__arcadia__ask` and a one-tool MCP server (`scripts/loop-permit-server.mjs`, no dependencies) configured in its run folder's `mcp.json`. When the worker wants something outside its allow list, Claude Code asks that server instead of refusing:
