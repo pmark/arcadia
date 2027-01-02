@@ -204,7 +204,14 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, onSe
   const uploading = tray.some((p) => !p.held && !p.problem);
   const ready = tray.filter((p) => p.held).map((p) => p.held!.id);
   const hasSomething = !!text.trim() || ready.length > 0;
+  // Two messages' pictures can meet in one box; the host takes only so many.
+  const tooMany = ready.length > MAX_PICTURES ? `Up to ${MAX_PICTURES} pictures per message. Remove ${ready.length - MAX_PICTURES}, then send.` : null;
 
+  /** The words, wherever they are now: this composer may have gone, and its box moved to another subject, during a send. */
+  const change = (next: (t: string) => string) => {
+    if (gone.current && box.key && box.key !== draftKey) handWords(box.key, next(keptDraft(box.key)));
+    else setText(next);
+  };
   const deliver = async (to: string, what: About | undefined, said = text, was = said) => {
     const words = said.trim() || "What do you make of this?";
     const keep = said;
@@ -212,7 +219,7 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, onSe
     kept.sending(keep);
     kept.clearRecovered();
     // Words added while the Project was worked out aren't in the message: they stay for the next one.
-    setText((t) => (t === said || t === was ? "" : t.startsWith(was) ? t.slice(was.length).trimStart() : t));
+    change((t) => (t === said || t === was ? "" : t.startsWith(was) ? t.slice(was.length).trimStart() : t));
     setAsking(null);
     box.set("sentTo", to);
     // The conversation shows why a reply failed, whichever box the message was written in.
@@ -229,9 +236,7 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, onSe
     if (!sent) {
       // Anything typed while it was sending stays, after the message.
       const back = (t: string) => (t.trim() ? `${keep}\n\n${t}` : keep);
-      // This composer has gone and its item came off meanwhile: the words go where its box went.
-      if (gone.current && box.key && box.key !== draftKey) handWords(box.key, back(keptDraft(box.key)));
-      else setText(back);
+      change(back);
       kept.done();
       setProblem("Not sent. Your words are back in the box; send them again when you're connected.");
       // A box about one item that is off screen now, behind the conversation: said there too, with where the words are.
@@ -258,11 +263,9 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, onSe
     if (!(said.trim() || ready.length > 0)) return "There's nothing to send yet.";
     if (busy || box.now.routing || box.inFlight) return "Wait for the last message to finish, then send.";
     if (uploading) return "Wait for the pictures to finish, then send.";
-    if (ready.length > MAX_PICTURES) {
-      // Two messages' pictures can meet in one box; the host takes only so many.
-      const why = `Up to ${MAX_PICTURES} pictures per message. Remove ${ready.length - MAX_PICTURES}, then send.`;
-      setProblem(why);
-      return why;
+    if (tooMany) {
+      setProblem(tooMany);
+      return tooMany;
     }
     box.begin();
     try {
@@ -342,7 +345,8 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, onSe
   };
 
   const pick = (c: AskChoice) => {
-    if (box.inFlight || uploading || !hasSomething || ready.length > MAX_PICTURES) return;
+    if (box.inFlight || uploading || !hasSomething) return;
+    if (tooMany) return setProblem(tooMany);
     if (projectChoices && !projectChoices.some(({ slug }) => slug === c.slug)) {
       setAsking(null);
       setProblem("That project is no longer here. Try sending again to choose another.");

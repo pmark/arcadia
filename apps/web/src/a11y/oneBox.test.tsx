@@ -340,4 +340,27 @@ describe("one box, on the home screen and in the conversation", () => {
     expect(open()).toBe(true);
     expect(box().value).toBe("Keep this draft");
   });
+
+  it.each([false, true])("takes sent words out of the box even when they moved to an item meanwhile (fails: %s)", async (fails) => {
+    await act(async () => root!.unmount());
+    adoptOneScreenLink("?world=0&one=1");
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => { root!.render(<SourceProvider source={createFixtureSource({ latencyMs: 0 })}><App labs={false} /></SourceProvider>); await settle(); });
+    await act(settle);
+    await act(async () => { openCompanion(); await settle(); });
+    await type("Make copying easier.");
+    await send();
+    await tap("Close the conversation");
+    for (const row of document.querySelectorAll<HTMLButtonElement>(".one-row")) {
+      await act(async () => { row.click(); await settle(); });
+      if ([...document.querySelectorAll("main button")].some((b) => b.textContent === "Talk about this")) break;
+    }
+    await tap("Talk about this");
+    const field = () => document.querySelector<HTMLTextAreaElement>(".one-dock textarea")!;
+    expect(field().value).toBe("Make copying easier.");
+    state.fails = fails;
+    await answer({ kind: "sure", slug: "ppn", why: "" });
+    expect(state.sent).toEqual(["ppn: Make copying easier."]);
+    expect(field().value).toBe(fails ? "Make copying easier." : "");
+  });
 });
