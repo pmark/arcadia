@@ -299,7 +299,7 @@ it("reads the portfolio and its weather as in place, Agent Ask cards counted, an
   expect(expected.projects.map(({ openCards }) => openCards)).toEqual([1, 2]);
   const { at: _now, ...weather } = (await thread.weather())!;
   expect(weather).toEqual((({ at: _at, ...rest }) => rest)(await inPlace.weather()));
-  expect(weather.line).toBe("3 cards wait for you.");
+  expect(weather.line).toBe("Arcadia is running.");
 
   writeFileSync(join(dir, "projects", "b.json"), "{ damaged");
   const damaged = await thread.portfolio();

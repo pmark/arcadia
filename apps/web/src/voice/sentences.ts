@@ -9,9 +9,9 @@ import { plainText } from "../components/Markdown.tsx";
 import { THREAD_NEWEST, threadFold } from "../design/thread.ts";
 import { STATUS_WORD, projectHealth } from "../design/status.ts";
 import { nextStep, planState, STATE_WORD } from "../design/plans.ts";
-import { inWorkOrder, needsYouNow, portfolioSteps, stepsNeedingYou } from "../design/attention.ts";
 import { assignmentSpeech } from "../design/replyAssignments.ts";
 import { personaName } from "../contract/personaNames.ts";
+import { frontProject, frontTitle, needsSentence, type Front, type Needs } from "../views/one.ts";
 
 const PERSONA_NAME = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
 
@@ -28,29 +28,21 @@ function list(items: string[]): string {
   return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
 
+/** "First, in Arcadia: Pick a layout." */
+export function frontSentence(first: Front, title: (slug: string) => string): string {
+  const project = frontProject(first);
+  return `First${project ? `, in ${title(project)}` : ""}: ${frontTitle(first).replace(/[.!?]+$/, "")}.`;
+}
+
 /**
- * "Two things need you. First: … Four projects: one working, two waiting."
- * `ranked` is the host's shared work order: the stopped plan it puts first is
- * the one named, as in the brief and on Portfolio (attention.ts inWorkOrder).
+ * "2 things need you. First, in Arcadia: … Four projects: one working, two
+ * waiting." The count and the first thing are the home screen's own
+ * (views/oneFacts.ts useNeeds), so what is heard is what the screen shows.
  */
-export function portfolioSummary(portfolio: Portfolio, open: DecisionCard[], ranked?: readonly { project: string; target: { kind: string; id: string } }[] | null): string {
-  const asking = open.filter(needsYouNow);
-  // Plans stopped at the operator count with the cards, once each (design/attention.ts).
-  const steps = inWorkOrder(stepsNeedingYou(open, portfolioSteps(portfolio)), ranked);
-  const n = asking.length + steps.length;
+export function portfolioSummary(portfolio: Portfolio, needs: Needs): string {
   const title = (slug: string) => portfolio.projects.find((p) => p.slug === slug)?.title ?? slug;
-  const bare = (s: string) => s.replace(/[.!?]+$/, "");
-  const parts: string[] = [];
-  if (n === 0) parts.push("Nothing needs you.");
-  else {
-    parts.push(`${cap(plural(n, "thing"))} ${n === 1 ? "needs" : "need"} you.`);
-    if (asking[0]) parts.push(`First, in ${title(asking[0].project)}: ${bare(asking[0].title)}.`);
-    const stop = steps[0];
-    if (stop) {
-      parts.push(`${asking[0] ? "Stopped at you" : "First"}, in ${title(stop.project)}: “${bare(stop.plan.title)}” waits on your step “${bare(stop.title)}”.`);
-      if (steps.length > 1) parts.push(`${cap(plural(steps.length - 1, "more plan"))} ${steps.length === 2 ? "has" : "have"} stopped at you.`);
-    }
-  }
+  const parts: string[] = [needsSentence(needs)];
+  if (needs.first) parts.push(frontSentence(needs.first, title));
   parts.push(projectsLine(portfolio.projects));
   const working = portfolio.projects.reduce((n, p) => n + (p.counts.running ?? 0), 0);
   if (working > 0) parts.push(`${cap(plural(working, "task"))} ${working === 1 ? "is" : "are"} being worked on.`);

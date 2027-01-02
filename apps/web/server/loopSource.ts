@@ -89,7 +89,7 @@ import {
   type AsideScope
 } from "../src/contract/operator.ts";
 import { projectHealth } from "../src/design/status.ts";
-import { needsYouCount, needsYouNow, stepsNeedingYou } from "../src/design/attention.ts";
+import { needsYouNow, stepsNeedingYou } from "../src/design/attention.ts";
 import { digestFor, digestStart, markSeen } from "../src/design/digest.ts";
 import { briefSince, composeBrief, type BriefFirst } from "../src/design/brief.ts";
 import { VisitStore } from "./visits.ts";
@@ -583,21 +583,17 @@ export function createLoopSource(api: LoopApiLike, opts: LoopSourceOptions): Ope
   const readWeather = (): Promise<SystemWeather> =>
       Promise.resolve().then(() => {
         const status = api.status();
-        const failed = api.listProjects().reduce((n, p) => n + p.counts.failed, 0);
-        // The one rule for amber (src/design/attention.ts): every open card has options and no answer, a given-up failure included,
-        // and every plan stopped at the operator's own step.
-        const cards = api.listCards({ open: true });
-        const steps = stepsNeedingYou(cards, stops());
-        const open = needsYouCount(cards, steps);
+        // How Arcadia itself is doing. What needs the operator has its own number (views/one.ts needCount), which this never
+        // repeats; a failure that already asks them is theirs to answer, not an alarm as well.
+        const asked = new Set(api.listCards({ open: true }).filter((c) => c.kind === "failed" && c.taskId && needsYouNow(c)).map((c) => `${c.project}\u0000${c.taskId}`));
+        const failed = api.listProjects().reduce((n, p) => n + (p.counts.failed && api.getProject(p.slug).tasks.filter((t) => t.status === "failed" && !asked.has(`${p.slug}\u0000${t.id}`)).length), 0);
         const gate = status.gate;
-        const health: Status = open ? "attention" : failed ? "failed" : gate.state === "on" ? "working" : "idle";
-        const line = open
-          ? steps.length === 0 ? `${open} ${open === 1 ? "card waits" : "cards wait"} for you.` : `${open} ${open === 1 ? "thing waits" : "things wait"} for you.`
-          : gate.state === "killed"
+        const health: Status = failed ? "failed" : gate.state === "on" ? "working" : "idle";
+        const line = gate.state === "killed"
             ? "Autopilot is off and the OFF switch is set."
             : gate.state === "disabled"
               ? "Autopilot is off."
-              : "Everything is moving.";
+              : health === "failed" ? `${failed} ${failed === 1 ? "task" : "tasks"} failed.` : "Arcadia is running.";
         return { health, line, reasons: [gate.state === "on" ? "Autopilot on" : gate.reason, `${failed} failed tasks`], at: now().toISOString() };
       });
 

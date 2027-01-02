@@ -53,6 +53,9 @@ export type PrFlowRead = "reading" | "ready" | "failed";
 const readers = new Set<(view: PrFlowView) => void>();
 /** The newest answer any screen has had: a screen opened after a merge starts from it, not from nothing. */
 let last: PrFlowView | null = null;
+/** Asks are numbered as they are sent: an answer older than the newest one heard is dropped, whoever asked. */
+let sent = 0;
+let heard = 0;
 /** Other tabs of this app hear a merge pressed here, and read the flow again. */
 const CHANNEL = "arcadia.pr-flow";
 let channel: BroadcastChannel | null | undefined;
@@ -67,7 +70,10 @@ function tabs(): BroadcastChannel | null {
   (channel as { unref?: () => void } | null)?.unref?.();
   channel?.addEventListener("message", (event: MessageEvent<unknown>) => {
     const view = (event.data as { view?: PrFlowView } | null)?.view;
-    if (view && typeof view === "object") hearAll(view);
+    if (view && typeof view === "object") {
+      heard = ++sent;
+      hearAll(view);
+    }
   });
   return channel;
 }
@@ -77,6 +83,7 @@ function hearAll(view: PrFlowView): void {
 }
 /** A merge (or any move) the host answered: every screen here and every other tab of the app shows it at once. */
 export function tellAll(view: PrFlowView): void {
+  heard = ++sent;
   hearAll(view);
   try {
     tabs()?.postMessage({ view });
@@ -97,29 +104,27 @@ export function usePrFlow(pollMs = 30_000): { view: PrFlowView; read: PrFlowRead
   const [answered, setAnswered] = useState<PrFlowRead>(() => (last ? "ready" : "reading"));
   useEffect(() => {
     let live = true;
-    let turn = 0;
     let off = false;
     const read = () => {
       // A host that says the flow is off stays off until the page reloads.
       if (off || document.visibilityState !== "visible") return;
-      const asked = turn;
+      const mine = ++sent;
       client.current
         .view()
         .then((v) => {
           // An answer from before a merge was pressed is older than what the press brought back.
-          if (!live || asked !== turn) return;
-          off = !v.on;
-          last = v;
-          setView(v);
-          setAnswered("ready");
+          if (!live || mine < heard) return;
+          heard = mine;
+          // Every screen here shows the same answer: the header's number and the page's are one.
+          hearAll(v);
         })
         .catch(() => {
-          if (live && asked === turn) setAnswered("failed");
+          if (live && mine > heard) setAnswered("failed");
         });
     };
     read();
     const hear = (v: PrFlowView) => {
-      turn += 1;
+      off = !v.on;
       setView(v);
       setAnswered("ready");
     };

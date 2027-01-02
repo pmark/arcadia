@@ -73,6 +73,46 @@ export function frontsOf(open: readonly DecisionCard[], priority: WorkPriority |
   return { fronts, held: rest.filter((card) => !placed.has(`card:${card.id}`)) };
 }
 
+/** How many things need the operator: what wasn't put off, with each finished change its own OK to give. The one count (Everything, the header, the home list). */
+export const needCount = (fronts: readonly Front[], later: ReadonlySet<string>): number =>
+  fronts.filter(({ key }) => !later.has(key)).reduce((n, item) => n + (item.kind === "merge" ? item.count : 1), 0);
+
+/** What needs the operator, as the home screen has it, for a screen or a voice that only tells it. */
+export interface Needs {
+  /** Null when it can't say: nothing read yet, or a zero it isn't sure of. */
+  count: number | null;
+  /** Everything behind the count was read, so a zero, now or after an answer, is a real one. */
+  sure: boolean;
+  /** What stands first on the home screen; null when nothing does. */
+  first: Front | null;
+  /** Something was put off on this device, so a zero is "nothing else". */
+  putOff: boolean;
+  /** The keys of what isn't put off ("card:…", "step:…"), each finished change apart. */
+  keys: ReadonlySet<string>;
+  /** The cards known to be asked elsewhere or later: put off, held back by the host, or answered with their shared cause. */
+  aside: ReadonlySet<string>;
+}
+
+export const NEEDS_UNKNOWN: Needs = { count: null, sure: false, first: null, putOff: false, keys: new Set(), aside: new Set() };
+
+export function needsOf(fronts: readonly Front[], later: ReadonlySet<string>, sure: boolean, held: readonly DecisionCard[] = []): Needs {
+  const count = needCount(fronts, later);
+  const now = fronts.filter(({ key }) => !later.has(key));
+  const causes = fronts.flatMap((front) => (front.kind === "cause" ? front.cause.members.map(({ card }) => card) : []));
+  return {
+    count: count > 0 || sure ? count : null, sure, first: now[0] ?? null, putOff: now.length < fronts.length,
+    keys: new Set(now.map(({ key }) => key)),
+    aside: new Set([...fronts.filter(({ key }) => later.has(key)).map(({ key }) => key), ...[...held, ...causes].map(({ id }) => `card:${id}`)])
+  };
+}
+
+/** The count in a sentence: the same words wherever it is said. */
+export function needsSentence({ count, putOff }: Pick<Needs, "count" | "putOff">): string {
+  if (count === null) return "Arcadia can't tell yet whether anything needs you.";
+  if (count === 0) return putOff ? "Nothing else needs you." : "Nothing needs you.";
+  return count === 1 ? "1 thing needs you." : `${count} things need you.`;
+}
+
 /**
  * The requests, with each site that has something new. A version ready to
  * publish comes first: it is what the last merge was for, and takes a look and

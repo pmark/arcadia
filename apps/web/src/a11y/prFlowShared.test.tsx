@@ -125,3 +125,14 @@ it("sends its own merge to the app's other tabs", async () => {
     otherTab.close();
   }
 });
+
+it("keeps the newest answer when two reads overlap and the older one arrives last", async () => {
+  const answers: ((view: PrFlowView) => void)[] = [];
+  previewPrFlow({ ...client, view: () => new Promise((resolve) => answers.push(resolve)) });
+  await draw(["calm", "sheet"]);
+  expect(answers).toHaveLength(2);
+  await act(async () => { answers[1](merged); await settle(); });
+  expect([said("calm"), said("sheet")]).toEqual(["ready:0", "ready:0"]);
+  await act(async () => { answers[0](waiting); await settle(); });
+  expect([said("calm"), said("sheet")]).toEqual(["ready:0", "ready:0"]);
+});

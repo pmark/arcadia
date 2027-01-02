@@ -144,7 +144,7 @@ describe("operator steps in a plan", () => {
       options: [{ id: "yes", label: "Yes", consequence: "Use it" }, { id: "no", label: "No", consequence: "Revise it" }], recommended: "yes"
     });
     const report = await tick();
-    const reason = '"M0.6 · Prove the vision" (needs-you) holds 6 tasks';
+    const reason = '6 tasks wait for “M0.6 · Prove the vision”, which needs you.';
     expect(api.status().projects[0].blockedBy).toBe(reason);
     expect(summarizeTick(report)).toContain(`arcadia: ${reason}`);
     const { createLoopSource } = await import("../apps/web/server/loopSource.ts");
@@ -171,7 +171,7 @@ describe("operator steps in a plan", () => {
     project.tasks.find((t) => t.id === question.id)!.status = "needs-you";
     api.store.writeProject(project);
     expect(api.listProjects()[0].blockedBy).toBe(
-      '"Build" (failed) holds 3 tasks, "Pick a colour" (needs-you) holds 2 tasks, your step "Point the domain at the host" (on the Focus Board) holds 1 task'
+      '3 tasks wait for “Build”, which failed. 2 tasks wait for “Pick a colour”, which needs you. 1 task waits for your step “Point the domain at the host”.'
     );
   });
 
@@ -212,7 +212,7 @@ describe("operator steps in a plan", () => {
     // One step on the board however often it is read or ticked.
     await tick();
     expect(api.board().steps.filter((item) => item.planTask === dns.id)).toHaveLength(1);
-    expect(api.status().projects[0].blockedBy).toMatch(/your step "Point the domain at the host"/);
+    expect(api.status().projects[0].blockedBy).toMatch(/your step “Point the domain at the host”/);
 
     // Every way to start a worker refuses it.
     await expect(api.launchTask("ppn", dns.id, deps)).rejects.toThrow(/your own step/);

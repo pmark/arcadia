@@ -9,26 +9,53 @@ import { useHomeReadRetry, useHomeReadsLive, useHostReachable } from "../client/
 import { usePrFlow } from "../client/prFlow.ts";
 import { useWorkPriority } from "../components/WorkPriority.tsx";
 import { useSitesWaiting } from "../client/siteWaiting.ts";
-import { frontsOf, withSites, withStopped } from "./one.ts";
+import { frontsOf, needsOf, NEEDS_UNKNOWN, withSites, withStopped, type Needs } from "./one.ts";
 
-export function useOneFacts() {
+/** The requests and what they were read from. It only reads; the home screens' retries are useOneFacts'. */
+function useFronts() {
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const cards = useRead("cards:open", (s) => s.cards({ open: true }));
   const priority = useWorkPriority();
   const { view: flow, read: flowAnswer, act } = usePrFlow();
   const { sites, read: sitesAnswer } = useSitesWaiting();
-  const overHttp = useOverHttp();
-  const connected = useHostReachable();
-  const fresh = useHomeReadsLive();
-  useHomeReadRetry(overHttp, useAskAgain());
-  const live = !overHttp || (fresh && portfolio.state === "ready" && cards.state === "ready" && priority.state === "ready");
   const ready = !!portfolio.data && !!cards.data && (priority.state !== "reading" || !!priority.data);
   const { fronts: ranked, held } = ready ? frontsOf(cards.data!, priority.data ?? null, flow) : { fronts: [], held: [] };
   const fronts = ready ? withSites(withStopped(ranked, portfolio.data!, priority.data?.statuses ?? []), sites) : ranked;
   // A record behind the order, or the finished changes, couldn't be read: not knowing is never drawn as calm.
   const unchecked = !!priority.data?.unread || flowAnswer === "failed" || sitesAnswer === "failed";
-  return { portfolio, cards, priority, flow, flowAnswer, sitesAnswer, act, overHttp, connected, live, ready, fronts, held, unchecked };
+  /** Every read behind the count has been answered or has failed: until then, zero means nothing. */
+  const known = ready && flowAnswer !== "reading" && sitesAnswer !== "reading";
+  /** Something behind the count couldn't be read, so there may be more. */
+  const unsure = unchecked || priority.state === "error" || cards.state === "error" || !!portfolio.data?.projects.some((project) => project.unavailable);
+  return { portfolio, cards, priority, flow, flowAnswer, sitesAnswer, act, ready, known, unsure, fronts, held, unchecked };
 }
+
+export function useOneFacts() {
+  const facts = useFronts();
+  const { portfolio, cards, priority } = facts;
+  const overHttp = useOverHttp();
+  const connected = useHostReachable();
+  const fresh = useHomeReadsLive();
+  useHomeReadRetry(overHttp, useAskAgain());
+  const live = !overHttp || (fresh && portfolio.state === "ready" && cards.state === "ready" && priority.state === "ready");
+  return { ...facts, overHttp, connected, live };
+}
+
+/** What needs the operator, for what only tells it: the header's number, the voice. */
+export function useNeeds(): Needs {
+  const { ready, known, unsure, fronts, held } = useFronts();
+  const [later, setLater] = useState(() => loadLater().later);
+  useEffect(() => {
+    const again = () => setLater(loadLater().later);
+    again();
+    laterWatchers.add(again);
+    return () => void laterWatchers.delete(again);
+  }, []);
+  return ready ? needsOf(fronts, later, known && !unsure, held) : NEEDS_UNKNOWN;
+}
+
+/** The one count. Null when it can't say: nothing read yet, or a zero it isn't sure of. */
+export const useNeedCount = (): number | null => useNeeds().count;
 
 const LATER_KEY = "arcadia.one.later";
 
@@ -43,6 +70,7 @@ export interface LaterStore {
 }
 
 let unsaved: LaterStore | null = null;
+const laterWatchers = new Set<() => void>();
 
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((key): key is string => typeof key === "string") : []);
 
@@ -77,6 +105,13 @@ function saveLater(store: LaterStore): void {
   } catch {
     // Storage off: it lasts while this page is open.
   }
+  for (const changed of laterWatchers) changed();
+}
+
+/** "Not now" said away from the home screen (views/Ask.tsx): the home screen and its count read the same list. */
+export function putOff(key: string): void {
+  const { later, missed } = loadLater();
+  saveLater({ later: new Set([...later, key]), missed: new Set([...missed].filter((other) => other !== key)) });
 }
 
 /**

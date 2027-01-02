@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { matchProject, normalize, parse, resolveOption } from "./grammar.ts";
 import { cardSentence, confirmSentence, planStartResult, planStartSentence, portfolioSummary, projectSentence, routeSentence } from "./sentences.ts";
+import { frontsOf, needCount, needsOf } from "../views/one.ts";
 import { taskWords } from "./VoiceProvider.tsx";
 import { coalesce, diffActivity, type Snapshot } from "./activity.ts";
 import { createFixtureSource } from "../fixtures/source.ts";
@@ -219,22 +220,27 @@ describe("sentences", () => {
     const source = createFixtureSource();
     const portfolio = await source.portfolio();
     const open = await source.cards({ open: true });
-    const line = portfolioSummary(portfolio, open);
-    const asking = open.filter((c) => c.kind === "needs-you" || c.kind === "failed").length;
-    expect(line).toMatch(asking ? /^\d+ things? needs? you\. First, in .+: / : /^Nothing needs you\./);
+    const { fronts } = frontsOf(open, null, { on: true, waiting: 2 });
+    const line = portfolioSummary(portfolio, needsOf(fronts, new Set(), true));
+    // The home screen's own count: each finished change is one.
+    expect(line).toMatch(new RegExp(`^${needCount(fronts, new Set())} things need you\\. First, in .+: `));
     expect(line).toMatch(/projects?:/);
     const project = await source.project("ppn");
     expect(projectSentence(project, 1)).toMatch(/^Private Practice Now: /);
   });
 
-  // Issue #3984: the stopped plan said is the one the shared work order puts first, else the one that frees the most.
-  it("names the stopped plan the host's shared work order puts first", async () => {
-    const portfolio = await createFixtureSource().portfolio();
-    const stop = (code: string, title: string, count: number) => ({ project: portfolio.projects[0].slug, taskId: code.toLowerCase(), code, title, plan: { id: code, title: `Plan ${title}` }, waiting: { count, next: count ? "Later" : null } });
-    const stopped = { ...portfolio, projects: portfolio.projects.map((p, i) => ({ ...p, yourSteps: i === 0 ? [stop("YOU-NONE", "Pick a colour", 0), stop("YOU-SEVEN", "Sign the form", 7)] : [] })) };
-    expect(portfolioSummary(stopped, [])).toContain("waits on your step “Sign the form”");
-    const ranked = [{ project: portfolio.projects[0].slug, target: { kind: "step", id: "YOU-NONE" } }];
-    expect(portfolioSummary(stopped, [], ranked)).toContain("waits on your step “Pick a colour”");
+  it("says what the home screen says once things are put off, or can't be read", async () => {
+    const source = createFixtureSource();
+    const portfolio = await source.portfolio();
+    const { fronts } = frontsOf(await source.cards({ open: true }), null, { on: true, waiting: 2 });
+    const all = new Set(fronts.map(({ key }) => key));
+    // All but one put off: the one left is counted and named.
+    const last = fronts[fronts.length - 1];
+    const one = portfolioSummary(portfolio, needsOf([...fronts.slice(0, -1), { ...last, key: "left" }], all, true));
+    expect(one).toMatch(last.kind === "merge" ? /^2 things need you\. First: / : /^1 thing needs you\. First/);
+    expect(portfolioSummary(portfolio, needsOf(fronts, all, true))).toMatch(/^Nothing else needs you\. (?!First)/);
+    // A zero it isn't sure of is never said as calm.
+    expect(portfolioSummary(portfolio, needsOf([], new Set(), false))).toMatch(/^Arcadia can't tell yet whether anything needs you\./);
   });
 });
 

@@ -71,6 +71,22 @@ describe("the morning brief", () => {
     return { s, requests };
   }
 
+  it("greets and leads to the list while what happened is still being read", async () => {
+    const s = awaySource();
+    const brief = await s.brief!();
+    let answer!: () => void;
+    s.brief = () => new Promise((done) => { answer = () => done(brief); });
+    await draw(s, "#/brief", false);
+    expect(document.querySelector(".brief h1")?.textContent).toMatch(/^Good /);
+    expect(document.querySelector(".brief .zen-line")?.textContent).toBe("One moment.");
+    expect(document.querySelector('.brief a[href="#/todo"]')).not.toBeNull();
+    expect(document.querySelector('[aria-label="What happened"]')).toBeNull();
+    answer();
+    await tick();
+    expect(document.querySelector(".brief .zen-line")?.textContent).not.toBe("One moment.");
+    expect(document.querySelector('[aria-label="What happened"]')).not.toBeNull();
+  });
+
   it("opens a live outage on the existing Focus card route without an answer button", async () => {
     const { s, requests } = await noSteps(1);
     requests[0] = {
@@ -91,7 +107,10 @@ describe("the morning brief", () => {
     expect(document.querySelector("#stage-title")?.textContent).toBe(requests[count - 1].title);
     expect(document.querySelectorAll(".next-up .card")).toHaveLength(1);
     expect(document.querySelectorAll('[aria-labelledby="waiting-title"] li')).toHaveLength(count - 1);
-    expect(document.querySelector(".nav-badge")?.textContent).toBe(String(count));
+    // The board's own number stands alone; Everything lists every one of them, by the home screen's count.
+    expect(document.querySelector(".nav-badge")).toBeNull();
+    await draw(s, "#/everything", false);
+    for (const { id } of requests) expect(document.querySelector(`[aria-labelledby="everything-needs"] a[href$="${id}"]`), id).not.toBeNull();
   });
 
   it("keeps source rank across Show me and refresh, respects n, then handles a missing selection", async () => {

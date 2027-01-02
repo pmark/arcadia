@@ -86,7 +86,7 @@
 .tile-title {
   overflow-wrap: anywhere;
 }
-/* "What the bars mean": a disclosure above the project tiles, never inside one. */
+/* "What the bars mean": a disclosure below the project tiles, never inside one. */
 .bar-key {
   display: grid;
   justify-items: end;

@@ -45,8 +45,9 @@ describe("Velocity with no flag", () => {
 
   it("shows separate Releases and Velocity links on the portfolio home", async () => {
     await draw("#/projects");
-    const releases = document.querySelector('a[aria-label^="Releases:"]');
-    const velocity = document.querySelector('a[aria-label^="Velocity."]');
+    const row = (name: string) => [...document.querySelectorAll("main a.tap-row")].find((a) => a.textContent?.trim().startsWith(name));
+    const releases = row("Releases");
+    const velocity = row("Velocity");
     expect(releases?.getAttribute("href")).toBe("#/releases");
     expect(velocity?.getAttribute("href")).toBe("#/velocity");
     expect(localStorage.getItem("arcadia.velocity")).toBeNull();

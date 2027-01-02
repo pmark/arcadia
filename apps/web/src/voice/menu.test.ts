@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { BoardStep, DecisionCard } from "../contract/operator.ts";
 import { fixtureCards } from "../fixtures/data.ts";
-import { cardMenu, cardVoice, changes, confirms, hear, isEcho, menuSentence, readBack, stepMenu, stepVoice, topMenu, type Menu } from "./menu.ts";
+import { cardMenu, cardVoice, changes, confirms, elsewhereOf, hear, isEcho, menuSentence, readBack, stepMenu, stepVoice, topMenu, type Menu } from "./menu.ts";
+import { NEEDS_UNKNOWN, type Needs } from "../views/one.ts";
 
 const title = (slug: string) => ({ ppn: "Private Practice Now", arcadia: "Arcadia" })[slug] ?? slug;
 const icons = (): DecisionCard => fixtureCards().find((c) => c.id === "card-ppn-icons")!;
+/** The home screen's list, holding these keys. */
+const holds = (...keys: string[]): Needs => ({ count: keys.length, sure: true, first: null, putOff: false, keys: new Set(keys), aside: new Set() });
 const step = (over: Partial<BoardStep> = {}): BoardStep => ({ code: "ARC-9", project: "arcadia", group: "g", kind: "you", title: "Check the phone layout", detail: "", ...over }) as BoardStep;
 
 describe("cardVoice: how a card may be answered by voice", () => {
@@ -40,7 +43,7 @@ describe("topMenu", () => {
       ...icons(), id: "outage", kind: "product-outage" as const, title: "Website is having a problem",
       options: [], answer: null, body: "Customers are affected. HTTP 503. First seen 2026-12-21 18:05 UTC."
     };
-    const top = topMenu({ cards: [outage], steps: [], title });
+    const top = topMenu({ cards: [outage], steps: [], title, needs: holds("card:outage"), elsewhere: 0 });
     expect(hear("one", top)).toMatchObject({ kind: "item", item: { action: { kind: "open-card", cardId: outage.id } } });
     const menu = cardMenu(outage, title(outage.project));
     expect(menu.intro).toContain(`${outage.body} This request closes when the product recovers.`);
@@ -49,18 +52,39 @@ describe("topMenu", () => {
 
   it("lists open cards then the operator's own steps, marking screen-only ones", () => {
     const fix = { ...icons(), id: "fix", kind: "fix-it" as const, createdAt: "2026-01-01T00:00:00Z" };
-    const m = topMenu({ cards: [icons(), fix], steps: [step(), step({ code: "ARC-10", instructions: [{ text: "Paste", command: "x" }] })], title });
+    const m = topMenu({ cards: [icons(), fix], steps: [step(), step({ code: "ARC-10", instructions: [{ text: "Paste", command: "x" }] })], title, needs: holds(`card:${icons().id}`, "card:fix", "step:ARC-9", "step:ARC-10"), elsewhere: 0 });
     expect(m.items.map((i) => i.action.kind)).toEqual(["screen", "open-card", "open-step", "screen"]);
     expect(m.items[0].words).toMatch(/on your screen$/);
     expect(m.intro).toBe("4 things need you.");
   });
   it("says so when nothing waits", () => {
-    const m = topMenu({ cards: [], steps: [], title });
-    expect(menuSentence(m)).toBe("Nothing needs you right now.");
+    const m = topMenu({ cards: [], steps: [], title, needs: holds(), elsewhere: 0 });
+    expect(menuSentence(m)).toBe("Nothing needs you.");
+  });
+  it("says the home screen's number: what was put off isn't asked, and what it can't hold is on the screen", () => {
+    const needs = { ...holds("card:fix", "merge"), count: 3, putOff: true, aside: new Set([`card:${icons().id}`]) };
+    const w = { cards: [icons(), { ...icons(), id: "fix" }], steps: [step()], title, needs };
+    const m = topMenu({ ...w, elsewhere: elsewhereOf(w) });
+    expect(m.items.map((i) => i.action)).toEqual([{ kind: "open-card", cardId: "fix" }]);
+    expect(m.intro).toBe("3 things need you. 2 wait on your screen.");
+    // Just answered: one fewer, before the records are read again.
+    expect(topMenu({ ...w, cards: [], elsewhere: elsewhereOf(w) }).intro).toBe("2 things need you. They wait on your screen.");
+    expect(topMenu({ ...w, cards: [], needs: { ...needs, count: 0 }, elsewhere: 0 }).intro).toBe("Nothing else needs you.");
+    expect(topMenu({ ...w, cards: [], needs: NEEDS_UNKNOWN, elsewhere: 0 }).intro).toBe("Arcadia can't tell yet whether anything needs you.");
+  });
+  it("doesn't say nothing waits after the last known item when something couldn't be read", () => {
+    const w = { cards: [icons()], steps: [], title, needs: { ...holds(`card:${icons().id}`), sure: false } };
+    expect(topMenu({ ...w, cards: [], elsewhere: elsewhereOf(w) }).intro).toBe("Arcadia can't tell yet whether anything needs you.");
+  });
+  it("lists a card that arrived since the home screen's list was made", () => {
+    const w = { cards: [icons()], steps: [], title, needs: holds(`card:${icons().id}`) };
+    const m = topMenu({ ...w, cards: [{ ...icons(), id: "new" }], elsewhere: elsewhereOf(w) });
+    expect(m.intro).toBe("1 thing needs you.");
+    expect(m.items.map((i) => i.action)).toEqual([{ kind: "open-card", cardId: "new" }]);
   });
   it("pages after five, numbering each page from one", () => {
     const steps = Array.from({ length: 7 }, (_, i) => step({ code: `S-${i}`, title: `Step ${i}` }));
-    const m = topMenu({ cards: [], steps, title });
+    const m = topMenu({ cards: [], steps, title, needs: holds(...steps.map(({ code }) => `step:${code}`)), elsewhere: 0 });
     expect(menuSentence(m)).toMatch(/5, Arcadia: Step 4, your step\. And 2 more\. Say a number, or say more\.$/);
     expect(menuSentence({ ...m, page: 1 })).toBe("1, Arcadia: Step 5, your step. 2, Arcadia: Step 6, your step. Say a number.");
   });

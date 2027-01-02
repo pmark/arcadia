@@ -483,10 +483,10 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
     },
     weather: () => {
       const open = cards.filter(needsYouNow);
-      const failed = [...projects.values()].flatMap((p) => p.tasks).filter((t) => t.status === "failed").length;
+      const failed = [...projects.values()].flatMap((p) => p.tasks).filter((t) => t.status === "failed" && !open.some((c) => c.kind === "failed" && c.taskId === t.id)).length;
       return wait({
-        health: open.length ? ("attention" as const) : failed ? ("failed" as const) : ("working" as const),
-        line: open.length ? `${open.length} ${open.length === 1 ? "card waits" : "cards wait"} for you.` : "Everything is moving.",
+        health: failed ? ("failed" as const) : ("working" as const),
+        line: failed ? `${failed} ${failed === 1 ? "task" : "tasks"} failed.` : "Arcadia is running.",
         reasons: [`${open.length} open cards`, `${failed} failed tasks`],
         at: FIXTURE_NOW
       });

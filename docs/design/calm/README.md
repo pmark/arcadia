@@ -49,7 +49,7 @@ Also built and reused: `Zen.tsx` calm home ("All calm."), `zen.ts`, `plain.ts` (
 | C. **Amber for an open card that has options and no answer** | **chosen** | It is exactly "only the operator can move this, now". It covers questions, permissions, given-up failures and the "Start it?" card, and nothing else |
 
 ```ts
-// apps/web/src/design/attention.ts: the one source; the host's weather uses the same rule.
+// apps/web/src/design/attention.ts: the one source; a project's health on the host uses the same rule.
 export const needsYouNow = (c: DecisionCard) => c.answer === null && c.options.length > 0;
 // In the browser, a card whose answer is held in the undo strip is left out too (rule 4).
 ```
@@ -57,7 +57,7 @@ export const needsYouNow = (c: DecisionCard) => c.answer === null && c.options.l
 **Rules that follow:**
 
 1. `status.attention` is produced only by `needsYouNow`, directly (the card) or through its object (the step, project or plan that holds the card). A literal `status="attention"` anywhere else fails a lint test (§9, slice 1).
-2. **One number.** The Focus badge, the weather glyph, the Zen sentence, the digest's "need you", the brief's headline and the phone ping all read `cards.filter(needsYouNow).length`. Two surfaces never show two counts.
+2. **One number.** Two surfaces never show two counts. Since 2027-01-01 the header's badge, the Portfolio, Everything, the spoken summary, the spoken brief and the voice menu count as the home screen does (`needCount` in `apps/web/src/views/one.ts`): requests with one cause once, finished changes and waiting sites too, and not what was put off. What was put off is kept on the device, so the host never says a number: its brief opens with the greeting alone. The weather glyph says how Arcadia itself is doing and never counts, because the badge beside it does. The Focus Board keeps its own count of steps and cards, and shows no badge beside it.
 3. **The row shows what the object is; amber shows that it's yours.** A given-up failure is a crimson ✕ row inside the amber "Needs you" group. A question is an amber ▲ row.
 4. An answer held in its undo window (`pending`) stops counting at once; Undo brings it back.
 5. Amber is never a fill or a panel background. It is the ▲ glyph, the badge, and the Card's 4-pixel edge. One arrival pulse, then still (DESIGN.md §3).

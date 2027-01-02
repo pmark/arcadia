@@ -23,6 +23,11 @@ up when you need it.
   steps. The chat needs access to your configured Arcadia CLI and workspace.
   If it can't write, it should tell you why. An Agent Ask receipt doesn't
   mean the plan was saved.
+- **Seeing everything at once.** **Everything**, in the header and the menu, is
+  one list across your projects: what needs you, what is moving and what
+  finished lately. Its number is the one the home screen shows. The Focus Board,
+  Sessions, Activity, Releases, Velocity and the brief are one tap from it, and
+  saying "open everything" to the message box opens it.
 - **Following coding sessions.** In Activity, open **In coding agents** and
   choose Watch for each agent you want to follow. A session that reports its
   end stays ended while the agent saves its final reply. A new report can
@@ -118,8 +123,8 @@ up when you need it.
   as visible as the repository, so keep client work in a private repository as a
   precaution, and keep pasted client text out of any public one.
 - **Reading the Projects page.** In the Operator app, **Needs you** at the top
-  goes to Focus and says how many cards are waiting; the amber number on the
-  Focus tab is the same total. Each project's tile says its state and its own
+  goes to **Everything** and says how many things are waiting; the amber number
+  on the Everything tab is the same total. Each project's tile says its state and its own
   card count in words, and under its bar lists every segment's count and name
   (for example "2 working, 3 waiting, 5 done"). **What the bars mean** above the
   tiles explains each segment. Escape or Close puts it away. When agent tasks
@@ -189,7 +194,7 @@ Open Operator from your Home Screen or an ordinary bookmark to see the rover wor
 
 If a launch is refused, the rocket stays down and the launch report gives the reason. A launch still waiting for confirmation is shown separately.
 
-In **Releases**, a release shows whether its public pages passed when Arcadia first saw it. Open **Customer pages** for the pages on this host, what each should show, and when Arcadia last read it. A single missed read stays in that detail. A confirmed outage appears as a request. [Configure customer pages](docs/loop.md#releases-that-reached-customers).
+**Releases** opens on this week, with a row for each product. Open a row for what each release brought and whether its public pages passed when Arcadia first saw it. Finished work that customers don't have yet and earlier weeks open the same way. Open **Customer pages** for the pages on this host and when Arcadia last read each one; a page with a problem also says what it should show. A single missed read stays in that detail. A confirmed outage appears as a request. [Configure customer pages](docs/loop.md#releases-that-reached-customers).
 
 A live product's **Velocity** view ends with **Customers**. It shows visitors, enquiries, installs, sales and App Store ratings by week, each with where it came from and when. If a report goes missing, Customers explains it once. The affected numbers stay unknown until the report returns. Arcadia retries a failed reader automatically. Where a connection is prepared, **Connect it** gives the page, the read-only access, where the key goes and the command to run.
 
@@ -199,7 +204,7 @@ Customers also says whether the product is **counted**, **counted elsewhere**, *
 
 After [host setup](docs/loop.md#one-weekly-suggestion), a weekly suggestion can appear in Focus. **Yes, queue it** adds one task to that Project. **No** keeps the idea out until the evidence changes. Look in **Velocity → Customers → Changes you chose** to see whether visits moved once the change reached the public page.
 
-The message box, **Say anything**, stays at the bottom of the home screen, on the list and the rovers. Include a project name and your message goes there. If the message could be for several projects, the box keeps your words and shows **Send to** with each project's name. **See old changes** lets you review changes that have sat for a while and put them away.
+The message box, **Say anything**, stays at the bottom of the home screen, on the list and the rovers. Include a project name and your message goes there. If the message could be for several projects, the box keeps your words and shows **Send to** with each project's name. **See old changes**, or **Decide what to do with** on the list, lets you review changes that have sat for a while and put them away.
 
 **Going straight to a screen.** In any message box, type or say where you want to be: “take me to ping settings”, “open my to-do list”, “open PPN's docs”, “where do I change the models?”. Where no project is chosen, the screen's name alone is enough. Operator opens that screen and sends nothing, and **Back** returns you. Inside a project, “docs” and “settings” mean that project's own; say “shared settings” for the ones every project follows. In a project's own box, “show me the icon” is a question for the coordinator, and “show me the icon settings” opens the screen. Anything that isn't a screen's name goes to your coordinator as usual. If you describe what you're after instead (“I want to see what shipped”), the coordinator can answer with a link to the screen.
 
@@ -269,7 +274,7 @@ To rehearse the glance test without real projects, open `?source=fixtures&projec
 
 Open your step in a plan to see what to do, how long it takes, what it frees up and where to go. Arcadia shows its recommendation with the reason when both are recorded. When your step's own words already name a recommendation or a time but no detail records it, Arcadia shows it once as its estimate; when they don't, it says it has none. When several plans wait on you, the one that frees the most is named first everywhere. **Plan and time waiting** holds the original checks. A plan can still be saved with gaps. The save reply names them.
 
-When a task fails, Arcadia tries again by itself first. **Needs you** shows only what it couldn't clear or what only you can do. The next check also restores missing failure cards from earlier runs. Choose **Try again** to make the task ready or **Skip it** to let dependent steps proceed. For a blocked task, retry only after fixing the blocker, or choose **Escalate the blocker** to have Arcadia put a fresh worker on it.
+When a task fails, Arcadia tries again by itself first. **Needs you** shows only what it couldn't clear or what only you can do. The next check also restores missing failure cards from earlier runs. Choose **Try again** to make the task ready or **Skip it** to let dependent steps proceed. For a blocked task, retry only after fixing the blocker, or choose **Ask Arcadia to fix the blocker** to have Arcadia put a fresh worker on it.
 
 For Arcadia’s shared host, open **Deploys waiting** after all the listed pull requests merge. Press **Launch**, check the revision, workspace and commands, then **Allow once**. The loop updates clean main and runs the approved broker install, service restart or supervised app update. The result lists the changes and command receipts. Declining leaves the host alone. A retry needs a fresh Allow.
 
@@ -350,7 +355,7 @@ What was demonstrated (the MIDI example, `tests/e2e/project-focus-shared.spec.ts
 
 **Finding Settings.** On a phone, the More menu (⋯) → **Settings**; how often you're pinged is its **Ping at most** row, and the push channels sit above it. On a desk, open `#/settings` or a project's Views › Settings. While a question is on the page, the bottom corner (the merge button and Rowan) sits on its own strip, so no choice, explanation or Undo is ever under them.
 
-**When a task is blocked.** Choose **Escalate the blocker** and Arcadia puts a fresh worker on the blocker, with the earlier findings and your answers. It comes back only with a step that is really yours. If the card is still open when you fix the problem, choose **The blocker is fixed** instead. **Skip it** lets the plan move on without the task.
+**When a task is blocked.** Choose **Ask Arcadia to fix the blocker** and Arcadia puts a fresh worker on the blocker, with the earlier findings and your answers. It comes back only with a step that is really yours. If the card is still open when you fix the problem, choose **The blocker is fixed** instead. **Skip it** lets the plan move on without the task.
 
 **Splitting work across coding agents.** Settings › Coding agents (shared by every project) turns on Claude Code, Codex or OpenCode workers and says whether they go in order or take turns. Press Save to apply it from the next worker start or Rowan chat turn. When a worker runs out of usage, the next eligible agent takes over. Rowan’s chat tries the enabled Claude Code and Codex agents in the saved order. OpenCode is off until you enable it here and requires stable 1.x from 1.19.3. To start an OpenCode worker, use the saved routing from Settings. [Coding agents](docs/loop.md#coding-agents-splitting-the-work)
 

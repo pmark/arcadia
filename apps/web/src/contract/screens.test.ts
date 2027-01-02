@@ -96,7 +96,7 @@ describe("a screen asked for by name", () => {
     // A new kind of place doesn't compile here until it has words that open it. One request is opened from a list, never by name.
     const words: Record<Exclude<Place["name"], "ask">, string> = {
       board: "focus", portfolio: "projects", display: "room display", new: "new project", remote: "remote", pair: "pair a phone", learned: "learned", plugins: "plugins",
-      lab: "lab", health: "health", velocity: "velocity", releases: "releases", scheduled: "scheduled work", "voice-menu": "voice menu", activity: "activity", sessions: "sessions",
+      lab: "lab", health: "health", velocity: "velocity", releases: "releases", scheduled: "scheduled work", "voice-menu": "voice menu", everything: "everything", activity: "activity", sessions: "sessions",
       brief: "brief", diary: "diary", "zen-talk": "talk with arcadia", next: "next step", todo: "to-do list", settings: "settings", vision: "vision", project: "arcade"
     };
     for (const [name, said] of Object.entries(words)) expect(screenAsked(`open ${said}`, { projects })?.place.name, said).toBe(name);

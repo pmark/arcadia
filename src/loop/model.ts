@@ -680,6 +680,17 @@ export function operatorStepsDue(project: LoopProject): { plan: LoopPlan; task: 
   return due;
 }
 
+/** What a task that holds others is going through, after its name. A ready one needs no more words. */
+const HOLD_WORDS: Partial<Record<LoopTask["status"], string>> = {
+  running: ", being worked on now",
+  failed: ", which failed",
+  "needs-you": ", which needs you",
+  done: ", finished and waiting to be merged"
+};
+
+/** What a project with nothing it can start says instead. */
+export const NOTHING_READY = "Nothing is ready to start.";
+
 /** Each waiting agent task appears once per root cause, even across a fork and join. */
 export function taskHolds(project: LoopProject, env = process.env): Map<string, { label: string; taskIds: Set<string> }> {
   const holds = new Map<string, { label: string; taskIds: Set<string> }>();
@@ -716,15 +727,15 @@ export function taskHolds(project: LoopProject, env = process.env): Map<string, 
           continue;
         }
         let key = task.id;
-        let label = `"${task.title}" (${task.status === "done" ? "awaiting merge" : task.status})`;
-        if (isOperatorTask(task)) label = `your step "${task.title}" (on the Focus Board)`;
-        else if (task.onHold) label = `"${task.title}" (left for now, as you chose)`;
-        else if (task.status === "ready" && isHostDeployTask(project, task, env)) label = `"${task.title}" (launch on the Focus Board)`;
+        let label = `“${task.title}”${HOLD_WORDS[task.status] ?? ""}`;
+        if (isOperatorTask(task)) label = `your step “${task.title}”`;
+        else if (task.onHold) label = `“${task.title}”, left for now as you chose`;
+        else if (task.status === "ready" && isHostDeployTask(project, task, env)) label = `“${task.title}”, a deploy that is yours to launch`;
         else if (task.status === "ready" && conflict) {
           key = plan.id;
           if (seen.has(key)) continue;
           seen.add(key);
-          label = `"${plan.title}" waits for "${conflict.title}", which works the same part of the project and`;
+          label = `“${conflict.title}”, which works the same part of the project as “${plan.title}”`;
         }
         const hold = holds.get(key) ?? { label, taskIds: new Set<string>() };
         hold.taskIds.add(target.id);
@@ -739,13 +750,13 @@ export function heldReason(project: LoopProject, env = process.env): string | nu
   const holds = taskHolds(project, env);
   if (!holds.size) return null;
   return [...holds.values()].sort((a, b) => b.taskIds.size - a.taskIds.size)
-    .map(({ label, taskIds }) => `${label} holds ${taskIds.size} task${taskIds.size === 1 ? "" : "s"}`).join(", ");
+    .map(({ label, taskIds }) => `${taskIds.size} ${taskIds.size === 1 ? "task waits" : "tasks wait"} for ${label}.`).join(" ");
 }
 
 /** A final operator step can still be due when no agent work is waiting. */
 export function operatorWaitReason(project: LoopProject): string | null {
   const [first] = operatorStepsDue(project);
-  return first ? `waiting for your step "${first.task.title}" (on the Focus Board)` : null;
+  return first ? `Waiting for your step “${first.task.title}”.` : null;
 }
 
 /** Marks a plan done once every task in it is done or skipped. */

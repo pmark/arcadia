@@ -119,7 +119,7 @@ const text = (el: Element | null) => (el?.textContent ?? "").replace(/\s+/g, " "
 const firstNumber = (s: string) => Number(/\d+/.exec(s)?.[0] ?? NaN);
 
 describe("Focus says one number for what needs the operator (issue 3990)", () => {
-  it("the badge, the Needs you index, the listeners' line and the projects' counts agree, by the one rule", async () => {
+  it("the Needs you index, the listeners' line and the projects' counts agree, by the one rule", async () => {
     const { source, loopCards } = await realisticSource();
     const cards = await source.cards({ open: true });
     const portfolio = await source.portfolio();
@@ -128,8 +128,8 @@ describe("Focus says one number for what needs the operator (issue 3990)", () =>
     expect(expected).toBe(loopCards.length + 1 + portfolioSteps(portfolio).length);
     await draw(source, "#/focus");
 
-    const badge = document.querySelector(".nav-badge");
-    expect(firstNumber(text(badge))).toBe(expected);
+    // The header's badge counts what the home screen does, so it isn't shown beside the board's own number.
+    expect(document.querySelector(".nav-badge")).toBeNull();
     const index = document.getElementById("waiting-title")?.closest("section");
     expect(index, "the Needs you index").toBeTruthy();
     expect(firstNumber(text(index!.querySelector(".count")))).toBe(expected);

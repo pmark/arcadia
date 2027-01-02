@@ -30,7 +30,7 @@ const SHOTS = process.env.SHOTS;
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".json": "application/json" };
 const SCREENS = {
   rovers: ["world=1", "#/"], "rovers list": ["world=1", "#/", { "arcadia.world.list": "1" }], home: ["world=0&one=1", "#/"], calm: ["world=0", "#/"], focus: ["zen=0", "#/"],
-  next: ["", "#/zen/next"], todo: ["", "#/todo"], "one request": ["", "#/ask/card-ppn-icons"], talk: ["", "#/zen/talk"], projects: ["", "#/projects"], activity: ["", "#/activity"], sessions: ["", "#/sessions"], brief: ["", "#/brief"],
+  next: ["", "#/zen/next"], todo: ["", "#/todo"], "one request": ["", "#/ask/card-ppn-icons"], talk: ["", "#/zen/talk"], projects: ["", "#/projects"], everything: ["", "#/everything"], activity: ["", "#/activity"], sessions: ["", "#/sessions"], brief: ["", "#/brief"],
   settings: ["", "#/settings"], "ping settings": ["", "#/settings/push"], learned: ["", "#/learned"], lab: ["", "#/lab"], health: ["", "#/health"], releases: ["", "#/releases"],
   scheduled: ["", "#/scheduled"], plugins: ["", "#/plugins"], vision: ["", "#/vision"], velocity: ["", "#/velocity"], "new project": ["", "#/new"],
   project: ["", "#/p/ppn"], "project docs": ["", "#/p/ppn/docs"], "project crew": ["", "#/p/ppn/crew"], "project settings": ["", "#/p/ppn/settings"]
@@ -53,9 +53,9 @@ function look() {
     }
     return { left, right, top, bottom };
   };
-  /** Where each run of words in the page itself stands; what floats over the page on purpose is left out. */
+  /** Where each run of words stands, with the layer it is on: a sheet or a bar floats over the page on purpose, so words are compared within one layer. */
   const placed = [];
-  const floats = (el) => { for (let box = el; box && box !== document.body; box = box.parentElement) if (["fixed", "sticky"].includes(getComputedStyle(box).position)) return true; return false; };
+  const layerOf = (el) => { for (let box = el; box && box !== document.body; box = box.parentElement) if (["fixed", "sticky"].includes(getComputedStyle(box).position)) return box; return null; };
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const el = node.parentElement;
     const text = node.textContent;
@@ -76,10 +76,13 @@ function look() {
     const width = Math.max(...boxes.map((box) => box.right)) - Math.min(...boxes.map((box) => box.left));
     if (lines.size >= 4 && width < size * 7) found.add(`column ${said(el, text)}`);
     const own = range.getBoundingClientRect();
-    const holder = el.closest(".btn, .panel, button");
-    const held = holder?.getBoundingClientRect();
-    if (held && held.width > 1 && (seen(el, own).right > held.right + 2 || seen(el, own).left < held.left - 2)) found.add(`spills ${said(el, text)}`);
-    if (!floats(el)) for (const box of boxes) placed.push({ el, text, box: seen(el, box) });
+    const part = seen(el, own);
+    for (const holder of [el.closest(".btn, button"), el.closest(".panel, .sheet")]) {
+      const held = holder?.getBoundingClientRect();
+      if (held && held.width > 1 && (part.right > held.right + 2 || part.left < held.left - 2 || part.bottom > held.bottom + 3 || part.top < held.top - 3)) found.add(`spills ${said(el, text)}`);
+    }
+    const layer = layerOf(el);
+    for (const box of boxes) placed.push({ el, text, layer, box: seen(el, box) });
     for (let box = el; box && box !== document.body; box = box.parentElement) {
       const style = getComputedStyle(box);
       if (style.overflowX === "visible" && style.overflowY === "visible") continue;
@@ -92,7 +95,7 @@ function look() {
   }
   placed.forEach((a, i) => {
     for (const b of placed.slice(i + 1)) {
-      if (a.el === b.el) continue;
+      if (a.el === b.el || a.layer !== b.layer) continue;
       const across = Math.min(a.box.right, b.box.right) - Math.max(a.box.left, b.box.left);
       const down = Math.min(a.box.bottom, b.box.bottom) - Math.max(a.box.top, b.box.top);
       // Two lines set close share a few pixels of leading; words over words share half a line.

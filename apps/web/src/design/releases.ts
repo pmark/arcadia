@@ -4,7 +4,7 @@
  * Nothing here compares weeks, counts a streak, scores anyone or reminds: a
  * week with none says none, as a fact.
  */
-import type { FinishedWaiting, ReleaseWeek, ReleasesView, WaitsOn } from "../contract/operator.ts";
+import type { FinishedWaiting, ReleaseLine, ReleaseWeek, ReleasesView, WaitsOn } from "../contract/operator.ts";
 
 /** "Dec 21" in the view's time zone. */
 export function dayWords(day: string): string {
@@ -36,12 +36,42 @@ export function releasesSentence(view: ReleasesView): string {
   return `${countWords(week.count)} this week${from.length > 0 ? `: ${from.join(", ")}` : ""}.`;
 }
 
-export const WAITS_ON_WORDS: Readonly<Record<WaitsOn, string>> = Object.freeze({ operator: "You", arcadia: "Arcadia", outside: "Someone outside" });
+/** A build's own code ("3c9f250cc78b", "page-3c9f250cc78b"), which tells an operator nothing. */
+const CODE = /^(?:page-)?[0-9a-f]{6,40}$/;
+/** Words that only say a release happened: two codes, a bare date, a merge. */
+const EMPTY = [/^\S+ → \S+$/, /^Release \d{4}-\d{2}-\d{2}(?: \(\d+\))?$/, /^Merge (?:pull request|branch) /];
+
+/**
+ * What a release brought, in its own words when it has any: "Version 1.4:
+ * calmer sounds", "Family Unlock screen on every platform". Build codes,
+ * pull request numbers and file counts stay out; with nothing left to say,
+ * it is an update.
+ */
+export function releaseName(release: Pick<ReleaseLine, "version" | "changes">): string {
+  const numbered = CODE.test(release.version) || !/\d/.test(release.version) ? null : `Version ${release.version}`;
+  const said = (release.changes ?? "").split("\n")[0].replace(/ \(\d+ of \d+ files changed since .*$/, "").replace(/ \(#\d+\)/g, "").trim();
+  if (!said || EMPTY.some((empty) => empty.test(said))) return numbered ?? "Updated";
+  const words = said.length > 140 ? `${said.slice(0, 139).trimEnd()}…` : said;
+  return numbered && !words.startsWith("Version ") ? `${numbered}: ${words}` : words;
+}
+
+/** When it reached customers and what its check found: "Dec 31, 9:06 PM · check passed". */
+export function releaseFacts(release: ReleaseLine, timeZone: string): string {
+  const check = !release.health ? "not checked" : release.health.failures.length ? "check found a problem" : "check passed";
+  return [momentWords(release.firstUsableAt, timeZone), release.addedLater ? "added later" : "", check].filter(Boolean).join(" · ");
+}
+
+/** Which products a week may be missing some of, or null when all were read. */
+export function unreadWords(view: ReleasesView): string | null {
+  if (!view.unread.length) return null;
+  return `There may be more: ${new Intl.ListFormat("en-US").format(view.unread.map((product) => product.title))} couldn't be read last time.`;
+}
+
+export const WAITS_ON_WORDS: Readonly<Record<WaitsOn, string>> = Object.freeze({ operator: "Waits on you", arcadia: "Waits on Arcadia", outside: "Waits on someone outside" });
 
 /** "Waits on you since Dec 20, 9:00 AM." */
 export function waitWords(item: FinishedWaiting, timeZone: string): string {
-  const who = item.waitsOn === "operator" ? "you" : item.waitsOn === "arcadia" ? "Arcadia" : "someone outside";
-  return `Waits on ${who} ${item.since ? `since ${momentWords(item.since, timeZone)}` : "since a time nothing records"}.`;
+  return `${WAITS_ON_WORDS[item.waitsOn]} ${item.since ? `since ${momentWords(item.since, timeZone)}` : "since a time nothing records"}.`;
 }
 
 /** The waiting list in three groups, in a fixed order (never by urgency): the operator, Arcadia, someone outside. */

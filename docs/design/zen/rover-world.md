@@ -269,7 +269,8 @@ and, in a few plain words, why it's the operator's to launch
 (`views/launchWords.ts`). Pull request numbers, commits, checks and everything
 not ready yet are behind **Details**, which is Operator's own full list.
 **See old changes** opens that full list directly so the operator can review an
-old change or close it and keep the work behind it.
+old change or close it and keep the work behind it. The list has a row for it,
+**Decide what to do with**, under the finished changes, and names each change once.
 
 ## What each thing means
 
@@ -407,7 +408,8 @@ The operator, 2026-12-27: "a tabular view or a list view that contains all of
 the data that the view uses to render the scene", which "should be something
 that's a totally usable interface when I don't want to have a graphical view".
 **Everything in a list**, behind **Something else**, puts it in the scene's
-place, and that choice is kept on the device; **Back to the rovers** goes back. It also stands in wherever the scene can't be drawn
+place, and that choice is kept on the device; **Back to the rovers** goes back.
+There, **See everything** opens the one list across every project. It also stands in wherever the scene can't be drawn
 (`apps/web/src/views/WorldList.tsx`).
 
 - Every fact has its name, what it looks like in the scene, and what the record

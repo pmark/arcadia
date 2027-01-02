@@ -13,7 +13,7 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 import { OperatorError, type Brief } from "../contract/operator.ts";
 import { useRead, useSourceWithRefresh } from "../client/data.tsx";
 import { href } from "../client/router.ts";
-import { Reading, Failed, Stale } from "../components/Reading.tsx";
+import { Failed, Stale } from "../components/Reading.tsx";
 import { ProjectName } from "../components/ProjectGroups.tsx";
 import { Scope } from "../components/Scope.tsx";
 import { TapFold } from "../components/TapRow.tsx";
@@ -31,27 +31,27 @@ export function BriefView() {
   const { refresh } = useSourceWithRefresh();
   const read = useRead("brief", (s) => (s.brief ? s.brief() : Promise.reject(new OperatorError("unavailable", OFF))));
   // Opening the brief reads only: it records no look and acknowledges nothing (Zen launchpad plan, zen-handoffs).
-  if (!read.data) return read.state === "error" ? <Failed error={read.error} /> : <Reading what="the morning brief" />;
+  if (!read.data && read.state === "error") return <Failed error={read.error} />;
   return (
     <>
       <Stale read={read} />
       {read.state === "error" && <button className="btn" onClick={refresh}>Refresh brief</button>}
-      <Today brief={read.data} />
+      <Today brief={read.data ?? null} />
     </>
   );
 }
 
-/** The day at a glance, then what happened, folded. */
-function Today({ brief }: { brief: Brief }) {
+/** The day at a glance, then what happened, folded. The greeting and the way to the list stand at once; `brief` is null until the host has answered. */
+function Today({ brief }: { brief: Brief | null }) {
   const voice = useVoice();
   const priority = useWorkPriority();
   const portfolio = useRead("portfolio", (s) => s.portfolio());
   const board = useRead("board", (s) => s.board());
-  const now = new Date(brief.at);
+  const now = brief ? new Date(brief.at) : new Date();
   const projects = portfolio.data?.projects ?? [];
   const projectOf = (slug: string) => projects.find((project) => project.slug === slug) ?? null;
-  const reading = [priority, portfolio, board].some(({ state, data }) => !data && state === "reading");
-  const glance = briefGlance({ projects, next: priority.data?.next ?? null, board: board.data ?? null, since: brief.since, now });
+  const reading = !brief || [priority, portfolio, board].some(({ state, data }) => !data && state === "reading");
+  const glance = briefGlance({ projects, next: priority.data?.next ?? null, board: board.data ?? null, since: brief?.since ?? now.toISOString(), now });
   const words = portfolio.data ? glanceWords(glance) : "Arcadia can't read your projects right now.";
   const row = (slug: string, children: ReactNode) => {
     const project = projectOf(slug);
@@ -96,9 +96,9 @@ function Today({ brief }: { brief: Brief }) {
           </>))}
         </Group>
       )}
-      <section className="panel tap-rows" aria-label="What happened">
+      {brief && <section className="panel tap-rows" aria-label="What happened">
         <TapFold title="What happened since you last looked" starts={!!voice}><BriefPanel brief={brief} hello={reading ? null : `${greeting(now)} ${words}`} /></TapFold>
-      </section>
+      </section>}
     </article>
   );
 }
