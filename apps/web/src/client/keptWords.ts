@@ -19,7 +19,7 @@ const SENDING = "arcadia:kept-sending:";
 /** Where AskBox kept drafts before (this tab only); read once, then moved. */
 const OLD_SESSION = "arcadia:composer-draft:";
 /** Keys whose words moved to another key. */
-const MOVED: Record<string, string> = { one: "companion:auto" };
+const MOVED: Record<string, string[]> = { one: ["companion:auto", "zen:talk"] };
 
 function store(): Storage | null {
   try {
@@ -57,8 +57,10 @@ function oldDraft(key: string): string {
   } catch {
     if (!MOVED[key]) return "";
   }
-  const moved = get(PREFIX + MOVED[key]);
-  if (moved) put(PREFIX + MOVED[key], "");
+  // Each may have had one draft per topic too ("zen:talk:orchard:card/…").
+  const names = MOVED[key].flatMap((from) => keptKeysStartingWith(from));
+  const moved = names.map(get).filter(Boolean).join("\n\n");
+  names.forEach((name) => put(name, ""));
   return moved;
 }
 
@@ -137,16 +139,16 @@ export function handWords(key: string, text: string): void {
   live.get(key)?.forEach((show) => show(text));
 }
 
-/** Read drafts from an older key family without moving or deleting them. */
-export function keptDraftsStartingWith(prefix: string): string[] {
+function keptKeysStartingWith(prefix: string): string[] {
   try {
-    const storage = store();
-    if (!storage) return [];
-    return Object.keys(storage).filter((key) => key.startsWith(PREFIX + prefix)).sort().map(get).filter(Boolean);
+    return Object.keys(store() ?? {}).filter((key) => key.startsWith(PREFIX + prefix)).sort();
   } catch {
     return [];
   }
 }
+
+/** Read drafts from an older key family without moving or deleting them. */
+export const keptDraftsStartingWith = (prefix: string): string[] => keptKeysStartingWith(prefix).map(get).filter(Boolean);
 
 /** A home screen can offer to resume without opening or migrating the draft. */
 export function hasKeptDraft(key: string): boolean {

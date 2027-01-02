@@ -60,7 +60,6 @@ import { Zen } from "./views/Zen.tsx";
 import { NextStepPage } from "./views/NextStep.tsx";
 import { AskPage } from "./views/Ask.tsx";
 import { TodoPage } from "./views/Todo.tsx";
-import { ZenTalk } from "./views/ZenTalk.tsx";
 import { One } from "./views/One.tsx";
 import { World } from "./views/World.tsx";
 import { oneScreenOn, worldOn } from "./client/oneScreen.ts";
@@ -208,13 +207,8 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
   /** These show one thing at a time, and nothing floats over it. */
   const oneThing = place.name === "next" || place.name === "todo" || place.name === "brief" || place.name === "ask" || place.name === "everything" || place.name === "settings" || place.name === "releases";
   /** The home screen has its own message box. The conversation still opens there, over nothing else in the corner. */
-  const bareCorner = calm || oneThing;
-  const zenTalk = place.name === "zen-talk";
+  const bareCorner = calm || oneThing || place.name === "zen-talk";
   const recapActive = recap.phase === "writing" || recap.phase === "voicing" || recap.phase === "playing";
-  const { phase: recapPhase, stop: stopRecap } = recap;
-  useEffect(() => {
-    if (zenTalk && (recapPhase === "voicing" || recapPhase === "playing")) stopRecap();
-  }, [zenTalk, recapPhase, stopRecap]);
 
   return (
     <>
@@ -229,9 +223,7 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
             <OfflineBar />
             {place.name === "board" && !place.step && !place.focus && !holding && !(one && world) && <ResumeStep />}
             {asRemote && !diary && place.name !== "remote" && place.name !== "pair" && <ShowOnBigScreenBar />}
-            {place.name === "zen-talk" ? (
-              <ZenTalk />
-            ) : diary ? (
+            {place.name === "zen-talk" ? null : diary ? (
               <UseDiary />
             ) : holding ? (
               <Held label={holding.label} />
@@ -292,7 +284,7 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
             )}
           </main>
         </Scope>
-        {place.name !== "remote" && (!calm || (one && world)) && !diary && !zenTalk && (
+        {place.name !== "remote" && !diary && (
           // The bottom-right corner: the merge button beside the folded companion, neither over the other.
           // One landmark, so VoiceOver's rotor reaches both from anywhere.
           // While a question waits on the page, app.css reserves this corner row (.corner::before).
@@ -302,7 +294,7 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
           </aside>
         )}
         {/* "Catch me up" on every place, Zen's calm home too: the recap, read aloud where the operator is. */}
-        {place.name !== "remote" && !one && !zenTalk && ((!diary && !oneThing) || recapActive) && <CatchUpFab recap={recap} />}
+        {place.name !== "remote" && !one && ((!diary && !oneThing) || recapActive) && <CatchUpFab recap={recap} />}
         {(labs || paired) && <CaptionDock />}
         {(labs || paired) && !asRemote && <StageSync portfolio={portfolio.data ?? null} />}
         {asRemote && !diary && <FollowStage />}

@@ -552,7 +552,6 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
       {elsewhere && (
         <SomethingElse decision={decision} onSay={answer} onLater={() => decision && putOff(decision.key)} onOpen={() => decision && open(decision.key)} onClose={() => setElsewhere(false)}>
           <a className="btn" href={href({ name: "next" })}>My next best step</a>
-          <a className="btn" href={href({ name: "zen-talk" })}>Talk with Arcadia</a>
           <a className="btn" href={href({ name: "diary" })}>Operator diary</a>
           {!undrawn && (
             <button type="button" className="btn" onClick={swap}>

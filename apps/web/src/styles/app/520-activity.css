@@ -460,28 +460,3 @@ details.activity-item[open] > .activity-item-line .step-line {
   text-align: end;
   overflow-wrap: anywhere;
 }
-
-.zen-composer[data-topic-page] .zen-composer-page {
-  min-height: 20vh;
-}
-.zen-topics,
-.zen-topic-list {
-  overflow-wrap: anywhere;
-}
-.zen-topic-list {
-  list-style: none;
-  padding: 0;
-}
-.zen-topic-list .zen-topic {
-  display: grid;
-  justify-content: start;
-  width: 100%;
-  height: auto;
-  text-align: start;
-  white-space: normal;
-  padding-block: var(--space-gap-related);
-  border-block-end: 1px solid var(--color-line-subtle);
-}
-.zen-read-topics {
-  align-self: start;
-}

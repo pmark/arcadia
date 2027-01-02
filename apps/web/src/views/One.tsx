@@ -21,6 +21,7 @@ import { homeReadGeneration, homeReadsLive } from "../client/network.ts";
 import { href } from "../client/router.ts";
 import { useTalk, useTurn } from "../client/talk.tsx";
 import { AskBox } from "../components/AskBox.tsx";
+import { TalkDoor } from "../components/TalkDoor.tsx";
 import { useUi } from "../client/ui.ts";
 import { Line, TALK_DRAFT } from "../components/Companion.tsx";
 import { Failed } from "../components/Reading.tsx";
@@ -800,7 +801,7 @@ function Dock({
       <div className="one-box">
         {recap}
         <a className="btn btn-quiet" href={href({ name: "next" })}>Next best step</a>
-        <a className="btn btn-quiet" href={href({ name: "zen-talk" })} aria-label="Talk with Arcadia">Talk</a>
+        <TalkDoor>Talk</TalkDoor>
         {/* The open conversation has the one composer; these words are kept meanwhile. */}
         {!talking && <AskBox
           shared

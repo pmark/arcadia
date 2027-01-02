@@ -15,7 +15,7 @@
  * it), and read-aloud picks a voice on the device. Where neither exists the
  * browser's own service is used, and the screen says so.
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { installLocalRecognition, listenOnce, localRecognition, recognitionAvailable, speak, speechAvailable, stopSpeaking, type Listening } from "../voice/speech.ts";
 import { appendWords, scratchLast, zenSpoken } from "../voice/zenDictation.ts";
@@ -34,17 +34,13 @@ export interface ZenComposerProps {
   reply: string | null;
   /** A send or reply is in flight. */
   busy: boolean;
-  opening?: ReactNode;
-  routeQuestion?: ReactNode;
-  receipt?: string;
-  topicsToRead?: string;
 }
 
 type Ear = "off" | "listening" | "hearing";
 
 const SPEAK_KEY = "arcadia:zen-speak";
 
-export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, busy, opening, routeQuestion, receipt, topicsToRead }: ZenComposerProps) {
+export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, busy }: ZenComposerProps) {
   const connected = useHostReachable();
   const area = useRef<HTMLTextAreaElement>(null);
   const layer = useRef<HTMLDivElement>(null);
@@ -75,8 +71,6 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
   );
   const waitingReply = useRef(false);
   const lastSpoken = useRef<string | null>(null);
-  const topicsNow = useRef(topicsToRead);
-  topicsNow.current = topicsToRead;
   const replyNow = useRef(reply);
   replyNow.current = reply;
   /** Talk is on: listening comes back after each pause (reading aloud, sending). */
@@ -84,13 +78,11 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
   /** The page before and after the last phrase heard, so "scratch that" takes off just that phrase. */
   const lastPhrase = useRef<{ before: string; after: string } | null>(null);
 
-  const contextual = !!opening;
   useEffect(() => {
     if (!open) return;
-    if (contextual) layer.current?.focus();
-    else area.current?.focus();
+    area.current?.focus();
     void localRecognition().then(setLocal);
-  }, [open, contextual]);
+  }, [open]);
 
   const stop = useCallback(() => {
     want.current = false;
@@ -150,12 +142,7 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
         setHeard(final ? "" : t);
         if (!final) return;
         const said = zenSpoken(t);
-        if (topicsNow.current && /^read topics[.!?]*$/i.test(t.trim())) {
-          if (speechAvailable()) {
-            pause();
-            void speak(topicsNow.current).then(goOn);
-          } else setLine("This browser can’t read topics aloud.");
-        } else if (said.kind === "words")
+        if (said.kind === "words")
           edit((page) => {
             const after = appendWords(page, said.text);
             lastPhrase.current = { before: page, after };
@@ -306,7 +293,7 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
   // A portal, so no clipped or transformed parent (the companion, a thread
   // pane) can trap the full-screen layer inside its own box.
   return createPortal(
-    <div ref={layer} className="zen-composer" data-topic-page={contextual || undefined} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="zen-composer-to" onKeyDown={(e) => {
+    <div ref={layer} className="zen-composer" tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="zen-composer-to" onKeyDown={(e) => {
       if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
         void send();
@@ -321,13 +308,6 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
             Close
           </button>
         </div>
-        {opening}
-        {topicsToRead && speechAvailable() && (
-          <button type="button" className="btn btn-quiet zen-read-topics" onClick={() => {
-            pause();
-            void speak(topicsToRead).then(goOn);
-          }}>Read topics aloud</button>
-        )}
         <label className="sr-only" htmlFor="zen-composer-page">
           Your message to {to}
         </label>
@@ -342,8 +322,6 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
         <p className="zen-composer-heard t-small" aria-live="polite" style={{ margin: 0 }}>
           {ear === "off" ? "" : heard || "Listening…"}
         </p>
-        {routeQuestion}
-        {receipt && <p className="t-small" role="status">{receipt}</p>}
         {reply && (
           <section className="zen-composer-reply" aria-label="Reply" aria-live="polite">
             <p style={{ margin: 0, whiteSpace: "pre-wrap" }}>{reply}</p>
@@ -355,7 +333,7 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
               {ear === "off" ? "Talk" : "Stop listening"}
             </button>
           )}
-          {speechAvailable() && (!contextual || !!text.trim()) && (
+          {speechAvailable() && (
             <button type="button" className="btn btn-large btn-quiet" onClick={() => {
                 pause();
                 void speak(text || "There's nothing on the page yet.").then(goOn);
@@ -405,7 +383,6 @@ export function ZenComposer({ open, onClose, text, setText, onSend, to, reply, b
           </p>
         )}
         <p className="t-small zen-composer-help" style={{ margin: 0 }}>
-          {topicsToRead && speechAvailable() && <>Say "read topics" to hear the list. </>}
           Say "send it", "read it back", "scratch that", "new line", "stop" or "close". Cmd or Ctrl + Enter sends.
         </p>
       </div>
