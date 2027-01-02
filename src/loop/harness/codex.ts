@@ -306,6 +306,7 @@ export const codexHarness: HarnessAdapter = {
         allow: context.scheduled ? SCHEDULED_WORKER_READS : [...DEFAULT_WORKER_ALLOW, ...context.allowTools, ...codexConnectionAllow(connections)],
         deny: [...DEFAULT_WORKER_DENY],
         ask: [...DEFAULT_WORKER_ASK],
+        receipt: context.receipt,
         asksDir,
         seenFile: path.join(context.runDir, GUARD_SEEN),
         alwaysFile: context.scheduled ? undefined : path.join(context.runDir, "guard-always.json"),

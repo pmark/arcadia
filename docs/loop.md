@@ -53,7 +53,7 @@ Cards are raised only for **needs you**, **done**, **failed** and **fix-it**. An
 | One tick at a time | `tick.lock` in the state folder. A lock whose process is gone is broken at once; a live holder keeps it for up to 60 minutes, so a tick caught by the host's sleep isn't joined by a second. | on |
 | One writer at a time | Every read-change-write of a project file or `cards.json` holds that file's own `.lock`, so the timer's tick and the operator app never lose each other's writes. | on |
 
-Not built here, on purpose: host-load gating, heartbeats, generation handoffs.
+Host-load gating and heartbeats belong to the older engine.
 
 ### A project's Settings
 
@@ -294,6 +294,8 @@ Borrowed from PAUL (github.com/ChristopherKahler/paul): its UNIFY close-out, its
 
 The worker records a push, merge, deploy or message as uncertain before starting it, then records the result when it has proof. Arcadia also carries permission receipts forward. The new session checks each uncertain operation at its destination before changing anything. A missing or broken progress note is named in the brief, and an unreadable saved handoff or missing working copy stops the launch.
 
+At the context line Arcadia gives a Claude Code or Codex worker up to two minutes to save its place and exit, then stops its process group if needed. It saves the working copy record, checks the original coding agent for extra cost, and starts a fresh session on the same work. The fresh session confirms the saved record through its tool guard within two minutes. Ordinary tool rules apply after that receipt. The OFF switch, project pause, daily start limit and original run deadline still apply. A refused or unconfirmed transfer gets one retry. After a second failure, or on the third transfer without a finished step between them, the task gets one card with the known state and the choices to try again or skip it. OpenCode and sessions with no readable context size still save a note after each finished step when their notes are available.
+
 - **Check fresh, then report.** The brief asks the worker to re-read what it changed and re-run each check before saying done, and to end with a `report`: each acceptance criterion with `met` (yes, partly, no) and its evidence, plus `concerns`, `deviations`, `decisions` and `deferred` lists. Every part is optional; a malformed report is dropped, never the outcome.
 - **Done, with concerns.** A done worker with concerns, or a criterion it didn't fully meet, gets a card titled "…, with concerns" listing them, a "done, with concerns" task row, and Rowan names the one that matters in the conversation.
 - **Failed tasks.** Arcadia tries to clear the failure itself first ([When a task gets stuck](#when-a-task-gets-stuck)). What it can't clear raises one card for the failed attempt, even if the worker left no outcome line. It also recovers missing cards from earlier runs. **Try again** returns the task to ready. **Skip it** sets it aside. The worker can identify a code problem (`code`), a criterion to revise (`spec`), a goal to rethink (`intent`) or an outside obstacle (`blocked`).
@@ -404,7 +406,7 @@ A worker in print mode has no input channel, so each default worker gets two Cla
 
 Notes are files in `<run folder>/notes/`; the hook renames each to `.delivered` as it hands it over, so a note reaches the worker once. A note that arrives after the worker's last Stop hook never reaches it: when the attempt ends, the poll renames it to `.missed` and the attempt's summary says the worker finished before it read the note, so the operator can write again to resume. A note starts nothing, so no rail is involved, and the worker's allow and deny lists still apply. `ARCADIA_WORKER_NOTES=0` turns this off.
 
-Arcadia leaves its own notes in the same folder as `<time>-arcadia-<kind>.md`, and the hook presents them as Arcadia's, never the operator's. So far there is one kind. When a worker's session passes its save line (`ARCADIA_SAVE_PLACE_TOKENS`, 200,000 tokens by default and lower for smaller windows), it is told once to write an up-to-date `ARCADIA_HANDOFF` line. When its size can't be read, it is told once to write one after each finished step. The size is read from the agent's own file with `src/coordinators/budget.ts`. These notes never keep a finishing worker going and never appear in the operator's note list. See `src/loop/contextWatch.ts` and [the one-conversation design](design/one-conversation/README.md), "Built: watching how full each worker session is".
+Arcadia leaves its own notes in the same folder as `<time>-arcadia-<kind>.md`, and the hook labels them as Arcadia's. When a worker's session passes its save line (`ARCADIA_SAVE_PLACE_TOKENS`, 200,000 tokens by default and lower for smaller windows), it is told once to write an up-to-date `ARCADIA_HANDOFF` line. A worker eligible for a context transfer also gets the instruction to stop. When its size can't be read, it is told once to write a note after each finished step. The size is read from the agent's own file with `src/coordinators/budget.ts`. Arcadia delivers these notes after tool calls, outside the operator's note list. See `src/loop/contextWatch.ts`.
 
 ### Workers ask before they act
 
@@ -528,7 +530,7 @@ Sessions (`#/sessions`, `#/sessions/list`, `#/sessions/map`; from Activity) show
 - **Conversations** count as working while their log was written in the last minute and a half. They are the sessions that hold one now, and those a noted handoff names. One whose log is gone is counted as missing.
 - **Pull requests done** passed their last review and were no longer open at a later sweep. Without the sweep (`ARCADIA_PR_FLOW`) none are claimed.
 - **Stuck** is a failed or blocked task whose last attempt ended at least half an hour ago with no card open for the operator, no hold and no recovery under way (a ready task isn't stuck: the loop starts it in its turn), or a pull request that needs a fix with no agent on it.
-- **Handoffs** are every time work passed to another session or the same one was picked up again, with the reason: a task's attempts (`resumedFrom`, `recovery`, `usageLimited`, `stalled`), and a Project's conversation from `<stateDir>/web/session-handoffs.jsonl` (`src/loop/sessionHandoffs.ts`). Whatever hands a conversation over appends one line there; the coordinator does when another agent or a new session answers.
+- **Handoffs** are every time work passed to another session or the same one was picked up again, with the reason: a task's attempts (`contextFrom`, `resumedFrom`, `recovery`, `usageLimited`, `stalled`), and a Project's conversation from `<stateDir>/web/session-handoffs.jsonl` (`src/loop/sessionHandoffs.ts`). Whatever hands a conversation over appends one line there; the coordinator does when another agent or a new session answers.
 
 ## A Project's draft (Design and draft Plan)
 

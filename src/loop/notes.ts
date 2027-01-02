@@ -63,8 +63,9 @@ export function notesFlags(runDir: string, env: NodeJS.ProcessEnv = process.env,
  * matching command always comes to the operator as a card (permit.ts), or
  * is refused when nobody can be asked. Empty when there is nothing to write.
  */
-export function workerSettingsFlags(runDir: string, ask: readonly string[], env: NodeJS.ProcessEnv = process.env, nodePath: string = process.execPath): string[] {
+export function workerSettingsFlags(runDir: string, ask: readonly string[], env: NodeJS.ProcessEnv = process.env, nodePath: string = process.execPath, receipt?: import("./harness/types.js").HarnessLaunchContext["receipt"]): string[] {
   const hook = notesHookPath();
+  if (receipt && !hook) throw new Error("The handoff receipt hook is missing.");
   const notes = hook !== null && workerNotesEnabled(env);
   if (hook === null && ask.length === 0) return [];
   const settings: { env?: Record<string, string>; permissions?: { ask: string[] }; hooks?: Record<string, unknown> } = {};
@@ -81,6 +82,12 @@ export function workerSettingsFlags(runDir: string, ask: readonly string[], env:
       PostToolUse: [{ matcher: "*", hooks: [{ type: "command", command, timeout: 10 }] }],
       ...(notes ? { Stop: [{ hooks: [{ type: "command", command, timeout: 10 }] }] } : {})
     };
+    if (receipt) {
+      const rules = path.join(runDir, "handoff-receipt.json");
+      writeFileSync(rules, JSON.stringify(receipt), { mode: 0o600 });
+      const command = [nodePath, hook, "--handoff", rules].map(shellQuote).join(" ");
+      settings.hooks.PreToolUse = [{ matcher: "*", hooks: [{ type: "command", command, timeout: 10 }] }];
+    }
   }
   const file = path.join(runDir, "settings.json");
   writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`, "utf8");

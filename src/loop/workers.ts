@@ -12,7 +12,7 @@
 import { inlineWorkerOutcome, parseWorkerOutcome, repairedWorkerOutcome } from "./outcome.js";
 
 export { parseWorkerOutcome, repairedWorkerOutcome } from "./outcome.js";import { execFile, spawn, spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -28,17 +28,18 @@ import { BROWSER_FILE } from "./harness/codex.js";
 import { harnessById } from "./harness/index.js";
 import { usageResetAt } from "./harness/limits.js";
 import { resolveChoice, type ResolvedChoice } from "./harness/models.js";
-import { cleanAllowTools } from "./harness/policy.js";
+import { cleanAllowTools, DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY, SCHEDULED_WORKER_READS } from "./harness/policy.js";
 import type { HarnessAdapter } from "./harness/types.js";
 import type { AgentRouter } from "./agents.js";
 import { readContextWatch, watchContext } from "./contextWatch.js";
-import { CLAUDE_FIXED_SHELL_DIRECTORY, listNotes, notesDirOf } from "./notes.js";
+import { CLAUDE_FIXED_SHELL_DIRECTORY, listNotes, notesDirOf, workerNotesEnabled } from "./notes.js";
 import { launchFallback, type BriefFallback } from "./briefScope.js";
 import { activePlugins, connectionsFor, type PluginHost, WORKER_RUN_ENV } from "./plugins.js";
-import { asksDirOf, readAsks, workerAutoMode } from "./permit.js";
+import { asksDirOf, readAsks, workerAsksEnabled, workerAutoMode } from "./permit.js";
 import { processAlive } from "./store.js";
 import { freshBase } from "./syncMain.js";
 import { launchStartup, permissionPins, type DispatchStamp } from "./startupTelemetry.js";
+import { sampleAttempt } from "./startupSample.js";
 import { HANDOFF_INSTRUCTIONS, permitEffects, saveWorkerHandoff, type WorkerHandoffInput } from "./workerHandoff.js";
 import type { AttemptRanOn, AttemptUsage, WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
 
@@ -47,6 +48,7 @@ export { AUTO_MODE_MIN_CLAUDE, claudeKnowsAutoMode, claudeVersionAtLeast, defaul
 
 /** A run folder with no pid file this long after it was made never started its process. */
 const START_GRACE_MS = 60_000;
+const HANDOFF_RECEIPT_MS = 120_000;
 /** A git step under the tick lock that takes longer than this is stuck: fail it rather than hold every project. */
 const GIT_TIMEOUT_MS = 120_000;
 const execFileAsync = promisify(execFile);
@@ -172,8 +174,26 @@ export class CliWorkerLauncher implements WorkerLauncher {
       if (!attempt.workerId || !/^[A-Za-z0-9_-]+$/.test(attempt.workerId)) return [];
       return listNotes(notesDirOf(path.join(this.options.runsDir, attempt.workerId))).map((note) => ({ ...note, attemptId: attempt.id }));
     }).sort((a, b) => a.id.localeCompare(b.id));
-    const brief = saveWorkerHandoff(path.join(path.dirname(cwd), "handoff.json"), cwd, { ...input, operatorNotes }, messages, permitEffects(readAsks(asksDirOf(dir))));
-    return { workerId, brief };
+    const saved = saveWorkerHandoff(path.join(path.dirname(cwd), "handoff.json"), cwd, { ...input, operatorNotes }, messages, permitEffects(readAsks(asksDirOf(dir))));
+    return { workerId, ...saved };
+  }
+
+  contextRequest(handle: WorkerHandle): { at: string; reason: string } | null {
+    const dir = path.join(this.options.runsDir, handle.id);
+    if (!readMeta(dir)?.contextScope) return null;
+    const watch = readContextWatch(dir);
+    if (!watch?.sent.save) return null;
+    const at = watch.sent.save;
+    const size = watch.size;
+    const reason = size.kind === "measured" ? `Reached the context line (${size.line.toLocaleString("en-US")} tokens).` : "Reached the context line.";
+    return { at, reason };
+  }
+
+  handoffOutcome(handle: WorkerHandle): Pick<WorkerOutcome, "usage" | "ranOn"> {
+    const dir = path.join(this.options.runsDir, handle.id);
+    const usage = this.measuredUsage(dir, handle);
+    const ranOn = this.ranOn(handle);
+    return { ...(usage ? { usage } : {}), ...(ranOn ? { ranOn } : {}) };
   }
 
   isolatedBrowser(workerId: string): boolean {
@@ -221,6 +241,10 @@ export class CliWorkerLauncher implements WorkerLauncher {
   }
 
   async start(request: WorkerStartRequest): Promise<WorkerHandle> {
+    if (request.handoff?.context) {
+      const adopted = this.findByAttempt(request.attemptId);
+      if (adopted) return adopted;
+    }
     const resume = request.resume;
     if (request.task.scheduleId && this.options.command) throw new Error("Scheduled work needs a worker harness with Arcadia's approval guard.");
     if (resume && this.options.command) throw new Error("This host runs a custom worker command, which can't resume a session.");
@@ -228,6 +252,7 @@ export class CliWorkerLauncher implements WorkerLauncher {
     // A resumed session stays on the harness that ran it; a fresh worker runs on the one asked for.
     const agent = (resume && this.agents ? this.agentOf({ id: resume.workerId ?? "" }) : null) ?? request.agent;
     const harness = agent ? harnessById(agent) : this.harness;
+    if (request.handoff?.context && !this.agents && harness.id !== this.harness.id) throw new Error("The host's configured worker changed.");
     if (!this.options.command) {
       if (harness.requiresOptIn && !this.agents?.optedIn(harness.id)) {
         throw new Error(`${harness.label} workers must be enabled in Settings → Coding agents and started through that setting.`);
@@ -261,11 +286,29 @@ export class CliWorkerLauncher implements WorkerLauncher {
     const sessionId = this.options.command ? null : (resume?.sessionId ?? (harness.pinsSessionId ? randomUUID() : null));
     const id = newId("wrk");
     const dir = path.join(this.options.runsDir, id);
+    const pluginHost = this.options.plugins && { ...this.options.plugins, env: base };
+    const plugins = pluginHost ? activePlugins(pluginHost, request.project.slug) : [];
+    const from = request.task.plugin?.id;
+    const allowTools = cleanAllowTools(from && !plugins.some((plugin) => plugin.id === from) ? [] : request.task.allowTools);
+    const connections = pluginHost && !request.task.scheduleId ? connectionsFor(pluginHost, plugins) : [];
+    const autoMode = workerAutoMode(request.project.settings, base);
+    const attempt = request.task.attempts?.find((item) => item.id === request.attemptId);
+    const contextScope = !this.options.command && this.options.worktree !== false && ["claude", "codex"].includes(harness.id) &&
+      attempt?.launchedBy !== "help" && !sampleAttempt(attempt) && workerNotesEnabled(base)
+      ? handoffScope(request, { harness: harness.id, choice, allowTools, connections, autoMode, asks: workerAsksEnabled(base), sandbox: base.ARCADIA_CODEX_SANDBOX }) : undefined;
+    const receipt = request.handoff?.context ? {
+      command: `echo ARCADIA_RECEIVED_${createHash("sha256").update(request.handoff.brief).update(randomUUID()).digest("hex")}`,
+      file: path.join(dir, "handoff-received"), by: Math.min(Date.now() + HANDOFF_RECEIPT_MS, request.handoff.deadline ?? Infinity)
+    } : undefined;
+    if (receipt && receipt.by <= Date.now()) throw new Error("The task reached its original run deadline.");
+    if (request.handoff?.context && (!contextScope || readMeta(path.join(this.options.runsDir, request.handoff.workerId))?.contextScope !== contextScope)) {
+      throw new Error("The approved task, its worker settings or permissions changed since it started.");
+    }
     mkdirSync(dir, { recursive: true });
     writeFileSync(path.join(dir, "brief.md"), request.brief, "utf8");
     writeFileSync(
       path.join(dir, "meta.json"),
-      JSON.stringify({ project: request.project.slug, task: request.task.id, attempt: request.attemptId, sessionId, startedAt: new Date().toISOString(), ...(this.options.command ? {} : { harness: harness.id, asked: choice }), ...(request.handoff && resumeCwd ? { resumes: path.basename(path.dirname(resumeCwd)) } : resume ? { resumes: resume.workerId } : {}) }, null, 2),
+      JSON.stringify({ project: request.project.slug, task: request.task.id, attempt: request.attemptId, sessionId, startedAt: new Date().toISOString(), contextScope, confirmBy: receipt?.by, ...(this.options.command ? {} : { harness: harness.id, asked: choice }), ...(request.handoff && resumeCwd ? { resumes: path.basename(path.dirname(resumeCwd)) } : resume ? { resumes: resume.workerId } : {}) }, null, 2),
       "utf8"
     );
 
@@ -296,7 +339,8 @@ export class CliWorkerLauncher implements WorkerLauncher {
 
     if (request.handoff) {
       const file = path.join(dir, "brief.md");
-      writeFileSync(file, `${request.handoff.brief}\n\n${readFileSync(file, "utf8")}`, "utf8");
+      const confirm = receipt ? `Read the saved handoff below. Before using any other tool, confirm it by calling the shell with exactly this command: ${receipt.command}\n\n` : "";
+      writeFileSync(file, `${confirm}${request.handoff.brief}\n\n${readFileSync(file, "utf8")}`, "utf8");
     }
     if (this.options.worktree !== false && !this.options.command) appendFileSync(path.join(dir, "brief.md"), `\n\n${HANDOFF_INSTRUCTIONS}\n`, "utf8");
 
@@ -307,28 +351,25 @@ export class CliWorkerLauncher implements WorkerLauncher {
       pictures[WORKER_ARTIFACTS_DIR_ENV] = path.join(dir, "artifacts");
     }
     const runMinutes = request.project.settings?.maxRunMinutes ?? 360;
-    const deadline = new Date(Date.now() + Math.max(1, runMinutes - 5) * 60_000);
+    const deadline = new Date(Math.min(Date.now() + Math.max(1, runMinutes - 5) * 60_000, request.handoff?.deadline ?? Infinity));
     let argv: string[];
     let launchPins = { autoMode: false, scheduled: !!request.task.scheduleId, allowTools: [] as string[], connections: 0 };
     if (this.options.command) {
       argv = this.options.command;
     } else {
-      const pluginHost = this.options.plugins && { ...this.options.plugins, env: base };
-      const plugins = pluginHost ? activePlugins(pluginHost, request.project.slug) : [];
-      // What a plugin's start was given ends with the plugin, also for a retry after it was turned off.
-      const from = request.task.plugin?.id;
       const launch = harness.launch({
         runDir: dir,
         cwd,
-        allowTools: cleanAllowTools(from && !plugins.some((plugin) => plugin.id === from) ? [] : request.task.allowTools),
-        connections: pluginHost && !request.task.scheduleId ? connectionsFor(pluginHost, plugins) : [],
+        allowTools,
+        connections,
         scheduled: !!request.task.scheduleId,
         session: sessionId ? { id: sessionId, resume: !!resume } : null,
-        autoMode: workerAutoMode(request.project.settings, base),
+        autoMode,
         deadline,
         env: base,
         nodePath: process.execPath,
-        choice
+        choice,
+        receipt
       });
       // Every harness runs under the worker policy, or not at all.
       if (!launch.guard) throw new Error(`${harness.label} couldn't set up Arcadia's worker guard on this host, so the worker wasn't started.`);
@@ -415,6 +456,17 @@ export class CliWorkerLauncher implements WorkerLauncher {
     const dir = path.join(this.options.runsDir, handle.id);
     if (!existsSync(dir)) return { kind: "failed", summary: `Worker ${handle.id} has no run folder.`, retryable: true };
     const exitFile = path.join(dir, "exit");
+    const unguarded = this.options.command ? null : this.harnessOf(dir).guardFailure?.(dir) ?? null;
+    if (unguarded) {
+      if (!(await this.stop(handle))) return null;
+      return { kind: "failed", summary: unguarded, retryable: false };
+    }
+    const confirmBy = readMeta(dir)?.confirmBy;
+    if (typeof confirmBy === "number" && !handoffReceived(dir, confirmBy)) {
+      if (!existsSync(exitFile) && Date.now() <= confirmBy) return null;
+      if (!(await this.stop(handle))) return null;
+      return { kind: "failed", summary: "The replacement session did not confirm the saved work in time.", handoffUnconfirmed: true, ...this.handoffOutcome(handle) };
+    }
     if (!existsSync(exitFile)) {
       // No exit code yet: still running, unless its shell is gone (reboot, kill) without writing one.
       const pidFile = path.join(dir, "pid");
@@ -423,23 +475,17 @@ export class CliWorkerLauncher implements WorkerLauncher {
         return null;
       }
       const pid = Number.parseInt(readFileSync(pidFile, "utf8").trim(), 10);
-      const unguarded = this.options.command ? null : this.harnessOf(dir).guardFailure?.(dir) ?? null;
-      if (unguarded && isAlive(pid)) {
-        // No worker runs without its guard: stop it now, and don't retry on the same host.
-        if (!(await stopProcessGroup(pid))) return null;
-        return { kind: "failed", summary: unguarded, retryable: false };
-      }
       if (!isAlive(pid)) {
         // Whatever it started may still be running in its process group: stop that before anything retries.
         if (groupAlive(pid) && !(await stopProcessGroup(pid))) return null;
-        return { kind: "failed", summary: `Worker ${handle.id} stopped without an exit code (killed or the host restarted).`, retryable: true };
+        return { kind: "failed", summary: `Worker ${handle.id} stopped without an exit code (killed or the host restarted).`, retryable: true,
+          ...(this.contextRequest(handle) ? { handoffStopped: true, ...this.handoffOutcome(handle) } : {}) };
       }
       this.watchSize(dir, handle);
       return null;
     }
-    // A worker that ran tool calls its guard never saw doesn't get its outcome taken, even if it finished before a poll.
-    const unguardedRun = this.options.command ? null : this.harnessOf(dir).guardFailure?.(dir) ?? null;
-    if (unguardedRun) return { kind: "failed", summary: unguardedRun, retryable: false };
+    const pid = readPid(dir);
+    if (pid !== null && groupAlive(pid) && !(await stopProcessGroup(pid))) return null;
     const code = Number.parseInt(readFileSync(exitFile, "utf8").trim(), 10);
     const logFile = path.join(dir, "out.log");
     const output = existsSync(logFile) ? readFileSync(logFile, "utf8") : "";
@@ -458,6 +504,7 @@ export class CliWorkerLauncher implements WorkerLauncher {
       }
     }
     if (outcome) return { ...outcome, ...(outcome.artifacts ? { artifactsDir: path.join(dir, "artifacts") } : {}), ...measured };
+    if (this.contextRequest(handle)) return { kind: "failed", summary: "The worker stopped at the context line.", handoffStopped: true, ...measured };
     // Only with the picker: without it nothing would keep the next retry off the same spent agent.
     const ranOn = this.agents && !this.options.command ? this.harnessOf(dir) : null;
     const limit = ranOn?.usageLimitMessage?.(dir) ?? null;
@@ -498,7 +545,7 @@ export class CliWorkerLauncher implements WorkerLauncher {
         earlier.push(readContextWatch(before));
         previous = readMeta(before)?.resumes;
       }
-      watchContext({ runDir: dir, agent: harness.id, sessionId, transcript, notesDir: this.notesDir(handle), startedAt, earlier, env });
+      watchContext({ runDir: dir, agent: harness.id, sessionId, transcript, notesDir: this.notesDir(handle), startedAt, earlier, env, transfer: !!meta?.contextScope });
     } catch {
       // No reading this time; the next poll looks again.
     }
@@ -678,7 +725,30 @@ function recordStartup(dir: string, cwd: string, stamp: DispatchStamp, pins: Par
   }
 }
 
-function readMeta(dir: string): { attempt?: unknown; sessionId?: unknown; resumes?: unknown; harness?: unknown; startedAt?: unknown; asked?: unknown } | null {
+function handoffReceived(dir: string, deadline: number): boolean {
+  try {
+    const record = readFileSync(path.join(dir, "handoff-received"), "utf8");
+    const time = Number(record);
+    return record.endsWith("\n") && time > 0 && time <= deadline;
+  } catch {
+    return false;
+  }
+}
+
+/** Lock the approved work and launch policy to what the predecessor actually received. */
+function handoffScope({ project, plan, task }: WorkerStartRequest, policy: object): string {
+  const scope = {
+    project: [project.slug, project.repoPath, project.settings.instructions],
+    approval: [plan.id, plan.status, plan.approvedAt, plan.title, plan.outcome, plan.operatorWords, plan.acceptance, plan.leavesOut, plan.acceptedGaps],
+    work: [task.id, task.title, task.persona, task.acceptance, task.instructions, task.ask, task.askOriginal, task.plugin, task.scheduleId],
+    limits: [project.settings.maxRunMinutes, project.settings.maxConcurrent, project.settings.maxStartsPerDay, project.settings.maxAttempts, project.settings.timeZone],
+    toolRules: [task.scheduleId ? SCHEDULED_WORKER_READS : DEFAULT_WORKER_ALLOW, DEFAULT_WORKER_ASK, DEFAULT_WORKER_DENY],
+    policy
+  };
+  return createHash("sha256").update(JSON.stringify(scope)).digest("hex");
+}
+
+function readMeta(dir: string): { attempt?: unknown; sessionId?: unknown; resumes?: unknown; harness?: unknown; startedAt?: unknown; asked?: unknown; contextScope?: unknown; confirmBy?: unknown } | null {
   try {
     return JSON.parse(readFileSync(path.join(dir, "meta.json"), "utf8")) as { attempt?: unknown; sessionId?: unknown; resumes?: unknown; harness?: unknown; startedAt?: unknown };
   } catch {

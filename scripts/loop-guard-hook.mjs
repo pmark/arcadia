@@ -27,6 +27,7 @@ import { readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { askOperator } from "./loop-permit-server.mjs";
+import { handoffGate } from "./loop-handoff-receipt.mjs";
 
 /** Tools that only read or edit files in the worker's own folder: Claude Code's names and Codex's. */
 const FILE_TOOLS = { Read: "Read", Edit: "Edit", Write: "Write", Glob: "Glob", Grep: "Grep", apply_patch: "Edit", MultiEdit: "Edit", NotebookEdit: "Edit" };
@@ -330,6 +331,8 @@ export async function guard(policy, hookInput) {
       // Can't mark: the call is still judged.
     }
   }
+  const receipt = handoffGate(policy.receipt, hookInput);
+  if (receipt) return receipt;
   const toolName = String(hookInput?.tool_name ?? "");
   const input = hookInput && typeof hookInput.tool_input === "object" && hookInput.tool_input !== null ? hookInput.tool_input : {};
   // A call the guard can't identify is refused, never put to the operator as a blank question.

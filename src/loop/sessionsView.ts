@@ -319,7 +319,8 @@ export class SessionsReader {
         : isLast && askedOperator ? "waiting"
         : "failed";
       const id = `worker:${a.id}`;
-      const before = attempts.slice(0, i).filter((b) => b.workerId !== null).at(-1);
+      const earlier = attempts.slice(0, i);
+      const before = earlier.find((b) => b.id === a.contextFrom) ?? earlier.filter((b) => b.workerId !== null).at(-1);
       const pr = fixed ?? a.links.map(prKey).find((key) => key !== null) ?? undefined;
       // A ready task isn't stuck: the loop starts it in its turn.
       if (isLast && (task.status === "failed" || task.status === "needs-you") && !task.withdrawn && state === "failed" && !task.onHold && !a.recovering && now - Date.parse(stopped!) >= STUCK_AFTER_MS) {
@@ -583,6 +584,7 @@ const fixedPr = (task: LoopTask): string | undefined => /^pr-flow:(.+?)@/.exec(t
 
 /** `next`: nothing was tried between the two, so the reason recorded for `after` is about `before`. */
 function handoffWhy(before: TaskAttempt, after: TaskAttempt, next: boolean): HandoffWhy {
+  if (after.contextFrom === before.id) return "context";
   if (after.recovery && next) return after.recovery.situation;
   if (before.usageLimited) return "usage";
   if (after.afterStall || before.stalled) return "stalled";

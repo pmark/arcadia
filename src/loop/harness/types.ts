@@ -45,6 +45,8 @@ export interface HarnessLaunchContext {
   nodePath: string;
   /** The model and effort to run on, already checked against `models` (null fields: the agent's own default). */
   choice?: ResolvedChoice;
+  /** A replacement must confirm the saved work before the guard can allow tools. */
+  receipt?: { file: string; command: string; by: number };
 }
 
 export interface HarnessLaunch {

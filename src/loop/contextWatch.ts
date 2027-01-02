@@ -17,7 +17,7 @@
  * the record of the run it continues. The agent's own compaction is left on:
  * this note comes first, compaction stays the safety net.
  */
-import { existsSync, linkSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { BUDGET_TOKEN_LINES, BUDGET_WINDOW_PERCENT_CAPS, readClaudeTranscript, readCodexRollout, type SessionRead } from "../coordinators/budget.js";
 import { writeJsonAtomic } from "./store.js";
@@ -104,7 +104,7 @@ const FROM = "From Arcadia, sent automatically. This is not from the operator.";
 const TOKENS = (value: number) => value.toLocaleString("en-US");
 
 /** The note's words. It always says it is Arcadia's, and asks for nothing beyond the recovery note the brief already defines. */
-export function contextNoteText(kind: ContextNoteKind, size: SessionSize): string {
+export function contextNoteText(kind: ContextNoteKind, size: SessionSize, transfer = false): string {
   if (kind === "save") {
     const where = size.kind === "measured"
       ? `Your session holds ${TOKENS(size.tokens)} of its ${TOKENS(size.window)}-token window, past its save line of ${TOKENS(size.line)} tokens.`
@@ -113,8 +113,8 @@ export function contextNoteText(kind: ContextNoteKind, size: SessionSize): strin
       FROM,
       where,
       "Save your place now, before your next long step: write an up-to-date ARCADIA_HANDOFF line (finished, unproven, next, effects) as your brief describes.",
-      "Then carry on with your task. If this session is compacted or replaced, that line is how the work continues without being done twice.",
-      "You will get this note once. It changes nothing else: finish as your brief says."
+      transfer ? "Keep the same wording for previously finished steps. Add a finished step only when you have evidence it is done. Then stop with the handoff line as your final reply so a fresh session can continue. Do not begin another operation."
+        : "Then carry on with your task. If this session is compacted or replaced, that line is how the work continues without being done twice. You will get this note once."
     ].join("\n");
   }
   const reason = size.kind === "unknown" || size.kind === "pending" ? size.reason : "its record has no size";
@@ -163,6 +163,7 @@ export interface WatchInput {
   /** Records of the runs this one resumes, newest first: a note sent to the same session there isn't sent again. */
   earlier?: (ContextWatchRecord | null)[];
   now?: Date;
+  transfer?: boolean;
   env?: NodeJS.ProcessEnv;
   read?: (file: string) => string;
 }
@@ -204,11 +205,16 @@ export function watchContext(input: WatchInput): { record: ContextWatchRecord; s
   for (const record of input.earlier ?? []) {
     if (record && record.sessionId && record.sessionId === input.sessionId) for (const [kind, at] of Object.entries(record.sent)) sent[kind as ContextNoteKind] ??= at;
   }
+  // The note may have reached the session before the host could save context-watch.json.
+  if (input.transfer && input.notesDir && !sent.save) {
+    const note = readdirSync(input.notesDir).find((name) => /^\d{15}-arcadia-save\.md(?:\.delivered)?$/.test(name));
+    if (note) sent.save = new Date(Number(note.slice(0, 15))).toISOString();
+  }
   let sentNow: ContextNoteKind | null = null;
   const kind = decideContextNote(size, sent, minutes);
   if (kind && input.notesDir) {
     try {
-      writeArcadiaNote(input.notesDir, kind, contextNoteText(kind, size), now);
+      writeArcadiaNote(input.notesDir, kind, contextNoteText(kind, size, input.transfer), now);
       sent[kind] = now.toISOString();
       sentNow = kind;
     } catch {

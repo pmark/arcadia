@@ -85,7 +85,7 @@ export function permitEffects(asks: PermitAsk[]): Effect[] {
 }
 
 /** Refresh the one record beside the original run, outside Git. Never replace unreadable history. */
-export function saveWorkerHandoff(file: string, cwd: string, input: WorkerHandoffInput, messages: string[], observed: Effect[] = []): string {
+export function saveWorkerHandoff(file: string, cwd: string, input: WorkerHandoffInput, messages: string[], observed: Effect[] = []): { brief: string; finished: string[] } {
   const { project, plan, task, attempt, cards, stateDir, reason } = input;
   let previous: Effect[] = [];
   try {
@@ -135,5 +135,6 @@ export function saveWorkerHandoff(file: string, cwd: string, input: WorkerHandof
     effects: recordedEffects, gaps
   };
   writeJsonAtomic(file, record, 0o600);
-  return `Saved work from the stopped session (${file}).\nBefore changing anything, reconcile each uncertain effect with its destination using read-only evidence. If the record names a gap, check the prior activity and destination before any possibly repeated effect. Skip confirmed effects. Leave an unresolved effect alone and report the uncertainty. An approval receipt is history and cannot be reused to authorize an operation. Read the operator's follow-ups in order, including corrections and notes the stopped worker missed. Continue in the recorded working copy and branch, and inspect its existing changes before editing.\n${JSON.stringify(record, null, 2)}`;
+  const brief = `Saved work from the stopped session (${file}).\nBefore changing anything, reconcile each uncertain effect with its destination using read-only evidence. If the record names a gap, check the prior activity and destination before any possibly repeated effect. Skip confirmed effects. Leave an unresolved effect alone and report the uncertainty. An approval receipt is history and cannot be reused to authorize an operation. Read the operator's follow-ups in order, including corrections and notes the stopped worker missed. Continue in the recorded working copy and branch, and inspect its existing changes before editing.\n${JSON.stringify(record, null, 2)}`;
+  return { brief, finished: record.finished.note };
 }
