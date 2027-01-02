@@ -52,6 +52,16 @@ export function tokenWords(n: number): string {
   return n >= 1_000 ? `${Math.round(n / 1_000)}K` : String(n);
 }
 
+/** How full a working session is, in words, or that its size is unknown and what it does instead. */
+export function sizeWords(size: NonNullable<SessionRow["size"]>): string {
+  if (size.state === "measured") {
+    const told = size.tokens >= size.line ? "Arcadia has told it to save its place" : `Arcadia tells it to save its place at ${tokenWords(size.line)}`;
+    return `Its session holds ${tokenWords(size.tokens)} of ${tokenWords(size.window)} tokens (${Math.floor((size.tokens / size.window) * 100)}%). ${told}.`;
+  }
+  if (size.state === "full") return `Its session is full: ${size.reason}. Arcadia has told it to save its place.`;
+  return `Its session size is unknown: ${size.reason}. It saves its place after each finished step instead.`;
+}
+
 export const count = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 export const prNumber = (key: string): string => `PR #${key.split("#")[1]}`;
 export const prUrl = (key: string): string => `https://github.com/${key.replace("#", "/pull/")}`;

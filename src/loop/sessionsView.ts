@@ -12,6 +12,7 @@
  */
 import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import path from "node:path";
+import { readContextWatch } from "./contextWatch.js";
 import { DirectSessions, SESSION_AGENTS, defaultFindPaths } from "./directSessions.js";
 import { claudeConfigDir, subagentFiles } from "./harness/claudeTranscript.js";
 import { CODEX_ARCHIVE_LIMIT, readCompressedRolloutTail } from "./harness/compressedRollout.js";
@@ -50,6 +51,12 @@ export interface SessionRow {
   verdict?: "pass" | "blocking" | "failed";
   summary?: string;
   tokens?: TokenSplit;
+  /**
+   * A working worker's size, from its agent's own record (contextWatch.ts):
+   * how full its window is and where it is told to save its place, or that the
+   * size can't be read and why. Absent before the first look.
+   */
+  size?: { state: "measured"; tokens: number; window: number; line: number } | { state: "full"; reason: string } | { state: "unknown"; reason: string };
   /** The session this one took over from. */
   from?: string;
 }
@@ -323,8 +330,9 @@ export class SessionsReader {
       const shared = pr ? { key: `pr:${pr}`, title: names.title(pr) } : plan && plan.source?.kind !== "board" && plan.source?.kind !== "pr-flow" ? { key: `plan:${project.slug}/${plan.id}`, title: plan.title } : null;
       const agent = AGENT_NAMES[facts.harness ?? ""] ?? facts.harness ?? undefined;
       const summary = clip(a.summary);
+      const size = !stopped ? this.sizeOf(a.workerId) : null;
       rows.push({
-        id, kind: "worker", project: project.slug, title: task.title, persona: a.persona, startedAt: a.startedAt, endedAt: stopped, state, taskId: task.id,
+        id, kind: "worker", project: project.slug, title: task.title, persona: a.persona, startedAt: a.startedAt, endedAt: stopped, state, taskId: task.id, ...(size ? { size } : {}),
         ...(agent ? { agent } : {}), ...(pr ? { pr } : {}), ...(shared ? { work: shared } : {}), ...(summary ? { summary } : {}), ...(before ? { from: `worker:${before.id}` } : {})
       });
       if (!before || before.outcome === "done") continue;
@@ -500,6 +508,15 @@ export class SessionsReader {
     }
     if (added) this.saveCounted(new Set(all.map((row) => `${row.id}|${row.endedAt}`)));
     return left;
+  }
+
+  /** The last look at a running worker's size, written by the launcher's poll; null before the first. */
+  private sizeOf(workerId: string): SessionRow["size"] | null {
+    if (!/^[A-Za-z0-9_-]+$/.test(workerId)) return null;
+    const size = readContextWatch(path.join(this.stateDir, "runs", workerId))?.size;
+    if (!size || size.kind === "pending") return null;
+    if (size.kind === "measured") return { state: "measured", tokens: size.tokens, window: size.window, line: size.line };
+    return { state: size.kind, reason: size.reason };
   }
 
   private tokensOf(row: SessionRow, worker: WorkerLog | null, since: number, until: number): TokenSplit | null {

@@ -77,7 +77,7 @@ function pluginSource(options: {
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { guard } from ${JSON.stringify(pathToFileURL(options.guard).href)};
-${options.notes ? `import { hookOutput, takeNotes, toolLogLine } from ${JSON.stringify(pathToFileURL(options.notes).href)};` : ""}
+${options.notes ? `import { hookOutput, takeArcadiaNotes, takeNotes, toolLogLine } from ${JSON.stringify(pathToFileURL(options.notes).href)};` : ""}
 const options = ${JSON.stringify(options)};
 const tools = {
   bash: "Bash", read: "Read", glob: "Glob", grep: "Grep", edit: "Edit",
@@ -89,7 +89,7 @@ const record = (id, event) => {
     JSON.stringify({ ...event, sessionID: id, timestamp: Date.now() }) + "\\n", { mode: 0o600 });
 };
 const inputOf = (args) => ({ ...args, file_path: args.filePath, patch: args.patchText });
-const pendingNote = () => options.notesDir && hookOutput("PostToolUse", takeNotes(options.notesDir))?.hookSpecificOutput.additionalContext;
+const pendingNote = () => options.notesDir && hookOutput("PostToolUse", takeNotes(options.notesDir), takeArcadiaNotes(options.notesDir))?.hookSpecificOutput.additionalContext;
 export default async () => {
   const policy = JSON.parse(readFileSync(options.policy, "utf8"));
   for (const key of ["allow", "ask", "deny"]) {

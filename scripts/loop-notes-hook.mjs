@@ -12,6 +12,8 @@ import { appendFileSync, readdirSync, readFileSync, renameSync } from "node:fs";
 import path from "node:path";
 
 const NOTE = /^\d{15}-[0-9a-f]{8}\.md$/;
+/** Arcadia's own notes (src/loop/contextWatch.ts): the same folder, their own names, their own label. */
+const ARCADIA_NOTE = /^\d{15}-arcadia-[a-z-]+\.md$/;
 
 function readStdin() {
   try {
@@ -22,10 +24,10 @@ function readStdin() {
 }
 
 /** Claims every waiting note (rename first, so two hooks never deliver one twice) and returns their text. */
-export function takeNotes(dir) {
+export function takeNotes(dir, pattern = NOTE) {
   let names;
   try {
-    names = readdirSync(dir).filter((name) => NOTE.test(name)).sort();
+    names = readdirSync(dir).filter((name) => pattern.test(name)).sort();
   } catch {
     return [];
   }
@@ -43,13 +45,27 @@ export function takeNotes(dir) {
   return notes.filter(Boolean);
 }
 
-export function hookOutput(event, notes) {
-  if (notes.length === 0) return null;
+/** Arcadia's own waiting notes, claimed the same way. */
+export function takeArcadiaNotes(dir) {
+  return takeNotes(dir, ARCADIA_NOTE);
+}
+
+/** `notes` are the operator's; `arcadia` are Arcadia's own, labelled as such and never as the operator's. */
+export function hookOutput(event, notes, arcadia = []) {
+  if (notes.length === 0 && arcadia.length === 0) return null;
   const text = [
-    notes.length === 1 ? "The operator sent you a note while you work:" : "The operator sent you notes while you work:",
-    "",
-    ...notes.map((note) => notes.length === 1 ? note : `- ${note.replace(/\n/g, "\n  ")}`),
-    "",
+    ...(notes.length ? [
+      notes.length === 1 ? "The operator sent you a note while you work:" : "The operator sent you notes while you work:",
+      "",
+      ...notes.map((note) => notes.length === 1 ? note : `- ${note.replace(/\n/g, "\n  ")}`),
+      ""
+    ] : []),
+    ...(arcadia.length ? [
+      "Arcadia sent you this automatically while you work. It is not from the operator:",
+      "",
+      ...arcadia,
+      ""
+    ] : []),
     "Take it into account now. It doesn't change how you finish: end with exactly one JSON outcome line, as your brief says."
   ].join("\n");
   if (event === "Stop" || event === "SubagentStop") return { decision: "block", reason: text };
@@ -110,7 +126,10 @@ if (isMain) {
       // The log is a record, never a reason to stop the worker.
     }
   }
-  const output = hookOutput(String(input.hook_event_name ?? ""), takeNotes(process.argv[2]));
+  const event = String(input.hook_event_name ?? "");
+  // Arcadia's notes only ask a working session to save its place: they never keep a finishing one going.
+  const arcadia = event === "PostToolUse" ? takeArcadiaNotes(process.argv[2]) : [];
+  const output = hookOutput(event, takeNotes(process.argv[2]), arcadia);
   if (output) process.stdout.write(`${JSON.stringify(output)}\n`);
   process.exit(0);
 }

@@ -23,7 +23,7 @@ import { withNames } from "../contract/personaNames.ts";
 import { glanceSpan, spanWords } from "../design/activity.ts";
 import { needsYouNow, portfolioSteps, stepsNeedingYou } from "../design/attention.ts";
 import { MAP_LIMIT, sessionMap, type MapNode } from "../design/sessionMap.ts";
-import { ROW_STATUS, count, effortByProject, forProject, groupRows, handoffWords, isTimed, matches, prNumber, prUrl, sessionsSummary, sortRows, spentMs, stateWords, timeWords, tokenWords, viewFrom, whoWords, worthFixing, type SessionGroup, type SessionSort } from "../design/sessions.ts";
+import { ROW_STATUS, count, effortByProject, forProject, groupRows, handoffWords, isTimed, matches, prNumber, prUrl, sessionsSummary, sizeWords, sortRows, spentMs, stateWords, timeWords, tokenWords, viewFrom, whoWords, worthFixing, type SessionGroup, type SessionSort } from "../design/sessions.ts";
 import { withoutCode } from "../design/titles.ts";
 import { WORK_STATUS } from "../design/work.ts";
 import { plainTitle } from "./one.ts";
@@ -402,6 +402,7 @@ function Details({ row, ctx, from }: { row: SessionRow; ctx: Ctx; from: number }
       <p>{facts.join(", ")}.</p>
       {row.summary && <p>{withNames(row.summary)}</p>}
       <p>{row.tokens ? `${tokenWords(row.tokens.input)} new input, ${tokenWords(row.tokens.cached)} reread from cache, ${tokenWords(row.tokens.output)} output tokens${row.kind === "conversation" && Date.parse(row.startedAt) < from ? " in this time" : ""}.` : view.counting ? "Its tokens are being counted." : "No token count was found for it."}</p>
+      {row.size && <p>{sizeWords(row.size)}</p>}
       {handoff && <p>{handoffWords(handoff)}</p>}
       {together > 1 && <p>{count(together, "session")} worked on {row.work!.title}.</p>}
       {(row.pr || (row.taskId && row.project)) && (

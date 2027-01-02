@@ -31,6 +31,7 @@ import { resolveChoice, type ResolvedChoice } from "./harness/models.js";
 import { cleanAllowTools } from "./harness/policy.js";
 import type { HarnessAdapter } from "./harness/types.js";
 import type { AgentRouter } from "./agents.js";
+import { readContextWatch, watchContext } from "./contextWatch.js";
 import { CLAUDE_FIXED_SHELL_DIRECTORY, listNotes, notesDirOf } from "./notes.js";
 import { launchFallback, type BriefFallback } from "./briefScope.js";
 import { activePlugins, connectionsFor, type PluginHost, WORKER_RUN_ENV } from "./plugins.js";
@@ -433,6 +434,7 @@ export class CliWorkerLauncher implements WorkerLauncher {
         if (groupAlive(pid) && !(await stopProcessGroup(pid))) return null;
         return { kind: "failed", summary: `Worker ${handle.id} stopped without an exit code (killed or the host restarted).`, retryable: true };
       }
+      this.watchSize(dir, handle);
       return null;
     }
     // A worker that ran tool calls its guard never saw doesn't get its outcome taken, even if it finished before a poll.
@@ -472,6 +474,34 @@ export class CliWorkerLauncher implements WorkerLauncher {
       }
     }
     return { kind: "failed", summary: `Worker exited ${Number.isNaN(code) ? "without a code" : `with code ${code}`} and no outcome line. ${tail}`.trim(), retryable: true, ...measured };
+  }
+
+  /**
+   * How full a running worker's session is, from its agent's own record, and the
+   * one Arcadia note that tells it to save its place (contextWatch.ts). A look
+   * that fails costs the poll nothing.
+   */
+  private watchSize(dir: string, handle: WorkerHandle): void {
+    if (this.options.command) return;
+    try {
+      const harness = this.harnessOf(dir);
+      const env = this.options.env ?? process.env;
+      const meta = readMeta(dir);
+      const sessionId = this.sessionOf(handle);
+      const transcript = sessionId ? harness.transcriptOf?.(sessionId, env) ?? null : null;
+      const startedAt = typeof meta?.startedAt === "string" ? new Date(meta.startedAt) : statSync(path.join(dir, "meta.json")).mtime;
+      // A resumed session was maybe told already, in the run it continues.
+      const earlier: ReturnType<typeof readContextWatch>[] = [];
+      let previous: unknown = meta?.resumes;
+      for (let hops = 0; typeof previous === "string" && /^[A-Za-z0-9_-]+$/.test(previous) && hops < 20; hops += 1) {
+        const before = path.join(this.options.runsDir, previous);
+        earlier.push(readContextWatch(before));
+        previous = readMeta(before)?.resumes;
+      }
+      watchContext({ runDir: dir, agent: harness.id, sessionId, transcript, notesDir: this.notesDir(handle), startedAt, earlier, env });
+    } catch {
+      // No reading this time; the next poll looks again.
+    }
   }
 
   /** What a finished run used, by its harness's own record; null for a custom command or when nothing was measured. */
