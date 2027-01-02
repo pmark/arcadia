@@ -19,7 +19,7 @@ function neededWorkers(task: LoopTask): string[] {
   let attempt = [...task.attempts].reverse().find((item) => item.workerId);
   for (let hops = 0; attempt && hops <= task.attempts.length; hops += 1) {
     if (attempt.workerId) out.push(attempt.workerId);
-    const from: string | undefined = attempt.resumedFrom;
+    const from: string | undefined = attempt.resumedFrom ?? attempt.continuedFrom;
     attempt = from ? task.attempts.find((item) => item.id === from) : undefined;
   }
   return out;

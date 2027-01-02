@@ -105,6 +105,10 @@ export interface LoopPlan {
 }
 
 export interface TaskAttempt {
+  /** Fresh session that inherited an earlier attempt's working copy. */
+  continuedFrom?: string;
+  /** The attempt stopped on a path that must preserve its working copy. */
+  handoffRequired?: true;
   /** The scheduled check verified there was nothing to report. */
   quietSchedule?: true;
   /** This completed attempt verified every check on explicitly requested work. */
@@ -899,6 +903,8 @@ export interface WorkerStartRequest {
   task: LoopTask;
   attemptId: string;
   brief: string;
+  /** A fresh session inheriting a stopped worker's verified working copy. */
+  handoff?: { brief: string; workerId: string };
   /**
    * Continue an earlier attempt's session instead of starting a fresh one:
    * the brief is then the operator's message, and the worker runs in that
@@ -934,6 +940,8 @@ export interface WorkerLauncher {
   /** The coding agent an earlier worker ran on, or null when unknown. */
   agentOf?(handle: WorkerHandle): string | null;
   start(request: WorkerStartRequest): Promise<WorkerHandle>;
+  /** Save a stopped worker's state and prepare a fresh session in its existing working copy. */
+  saveHandoff?(input: import("./workerHandoff.js").WorkerHandoffInput): { brief: string; workerId: string } | null;
   /** null while still running. */
   poll(handle: WorkerHandle): Promise<WorkerOutcome | null>;
   /**

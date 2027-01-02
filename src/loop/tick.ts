@@ -294,6 +294,7 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
       }
     }
     let stalled = false;
+    let stoppedByWatch = false;
     if (outcome === null && attempt && attempt.workerId !== null) {
       const { stallMinutes, maxRunMinutes } = project.settings;
       const lastSeen = deps.launcher.lastActivity?.({ id: attempt.workerId }) ?? null;
@@ -303,6 +304,8 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
       // The backstop counts wall time, so it waits out the first stallMinutes after a sleep like the stall check does.
       const overdue = minutesSince(attempt.startedAt, now()) > maxRunMinutes && minutesSince(watchingSince.toISOString(), now()) > stallMinutes;
       if (quiet > stallMinutes || overdue) {
+        // Persist the intent first, so a host exit after stopping cannot turn a handoff into a clean retry.
+        if (deps.launcher.saveHandoff) markHandoffRequired(deps.store, slug, task.id, attempt.id, now());
         // Stop it first: a retry must never run beside a worker that is still spending.
         let stopped: boolean;
         try {
@@ -315,6 +318,7 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
           report.skipped = `worker for ${task.id} is ${overdue ? "past its deadline" : `quiet for ${Math.round(quiet)} minutes`} and could not be stopped; it stays running`;
           continue;
         }
+        stoppedByWatch = true;
         stalled = !overdue;
         outcome = overdue
           ? { kind: "failed", summary: `The worker ran past ${maxRunMinutes} minutes and was stopped.`, retryable: true }
@@ -325,9 +329,19 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
     if (outcome && attempt?.workerId) outcome = withMissedNotes(deps, task, attempt.workerId, outcome);
     report.polled.push({ taskId: task.id, outcome: outcome?.kind ?? "running" });
     if (!outcome) continue;
+    let handoff: WorkerStartRequest["handoff"];
+    if (attempt?.workerId && deps.launcher.saveHandoff && outcome.kind === "failed" && (stoppedByWatch || attempt.handoffRequired || outcome.usageLimited)) {
+      if (!stoppedByWatch && !attempt.handoffRequired) markHandoffRequired(deps.store, slug, task.id, attempt.id, now());
+      try {
+        handoff = saveHandoff(deps, project, task, attempt, outcome.summary) ?? undefined;
+      } catch (error) {
+        finishAttempt(deps, slug, task.id, { kind: "failed", summary: `${outcome.summary} Handoff blocked: ${(error as Error).message}`, retryable: false }, now());
+        continue;
+      }
+    }
     if (stalled && attempt && !attempt.afterStall) {
       // The first stall restarts the task once, at once, whoever launched it.
-      const restarted = await restartAttempt(deps, slug, task.id, attempt.id, outcome, now());
+      const restarted = await restartAttempt(deps, slug, task.id, attempt.id, outcome, now(), handoff);
       if (restarted.ok) continue;
       outcome = { kind: "failed", summary: `${outcome.summary} It could not be restarted: ${restarted.reason}`, retryable: false };
     } else if (stalled) {
@@ -337,7 +351,7 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
     if (outcome.kind === "failed" && outcome.usageLimited && attempt && deps.launcher.agents) {
       // Out of usage isn't the task's fault: set the agent aside and carry on with another that is on, at once.
       deps.launcher.agents.limited(outcome.usageLimited.agent, new Date(outcome.usageLimited.until));
-      const moved = await restartAttempt(deps, slug, task.id, attempt.id, outcome, now());
+      const moved = await restartAttempt(deps, slug, task.id, attempt.id, outcome, now(), handoff);
       if (moved.ok) continue;
       outcome = { ...outcome, summary: `${outcome.summary} No other coding agent could take over: ${moved.reason}` };
     }
@@ -736,13 +750,13 @@ export const STALL_RESUME_NOTE = [
 
 /**
  * An automatic restart: closes a stopped attempt and starts the next. After a
- * stall (once) it continues the same session in the same worktree when the
- * launcher can; otherwise, and always when the coding agent ran out of usage,
- * a fresh worker starts from the stopped attempt's branch. It holds the OFF
+ * stall (once) or usage limit, a launcher with a saved record starts a fresh
+ * session in the stopped worker's worktree. Older launchers retain their
+ * resume or branch-based behavior. Every restart holds the OFF
  * switch, the project's pause, the daily cap and the spend guard; the stopped
  * worker's slot is the one it reuses.
  */
-async function restartAttempt(deps: TickDeps, slug: string, taskId: string, stalledAttemptId: string, outcome: { summary: string; usageLimited?: { agent: string; until: string } }, at: Date): Promise<{ ok: true } | { ok: false; reason: string }> {
+async function restartAttempt(deps: TickDeps, slug: string, taskId: string, stalledAttemptId: string, outcome: { summary: string; usageLimited?: { agent: string; until: string } }, at: Date, handoff?: WorkerStartRequest["handoff"]): Promise<{ ok: true } | { ok: false; reason: string }> {
   const { summary, usageLimited } = outcome;
   const project = deps.store.requireProject(slug);
   const task = project.tasks.find((item) => item.id === taskId);
@@ -767,13 +781,12 @@ async function restartAttempt(deps: TickDeps, slug: string, taskId: string, stal
   const day = localDay(at, project.settings.timeZone);
   if ((project.startsByDay[day] ?? 0) >= project.settings.maxStartsPerDay) return { ok: false, reason: `the daily cap of ${project.settings.maxStartsPerDay} starts is reached.` };
   const ranOn = stalled.workerId ? deps.launcher.agentOf?.({ id: stalled.workerId }) ?? undefined : undefined;
-  // A stalled session stays with its agent; moving it would drop the conversation and uncommitted work, so that is the operator's call.
-  const pick = chooseAgent(deps, at, usageLimited ? undefined : ranOn, undefined, task.modelChoice);
+  const pick = chooseAgent(deps, at, usageLimited || handoff ? undefined : ranOn, undefined, task.modelChoice);
   if (!pick.ok) return { ok: false, reason: pick.reason };
   const agent = pick.agent;
 
   const plan = requirePlan(project, task.planId);
-  const resume = !usageLimited && stalled.sessionId && deps.launcher.canResume?.({ sessionId: stalled.sessionId, workerId: stalled.workerId }) === null
+  const resume = !handoff && !usageLimited && stalled.sessionId && deps.launcher.canResume?.({ sessionId: stalled.sessionId, workerId: stalled.workerId }) === null
     ? { sessionId: stalled.sessionId, workerId: stalled.workerId }
     : null;
   const attemptId = newId("att");
@@ -787,6 +800,7 @@ async function restartAttempt(deps: TickDeps, slug: string, taskId: string, stal
       id: attemptId, persona: item.persona, workerId: null, startedAt: at.toISOString(), endedAt: null, outcome: null, summary: null, links: [],
       ...(old.launchedBy === "operator" ? { launchedBy: "operator" as const } : {}),
       ...(resume ? { sessionId: resume.sessionId, resumedFrom: old.id } : {}),
+      ...(handoff ? { continuedFrom: old.id } : {}),
       ...(!usageLimited || old.afterStall ? { afterStall: true } : {}),
       ...(old.recovery ? { recovery: old.recovery } : {})
     });
@@ -805,7 +819,7 @@ async function restartAttempt(deps: TickDeps, slug: string, taskId: string, stal
     const startup = dispatch.end(null, current, "loop", chosen ?? undefined);
     handle = resume
       ? await deps.launcher.start({ agent, project: fresh, plan, task: current, attemptId, brief, resume, startup })
-      : await deps.launcher.start({ agent, project: fresh, plan, task: current, attemptId, brief, prior: priorOf(current, attemptId), startup, ...(chosen?.fallback ? { fallback: chosen.fallback } : {}) });
+      : await deps.launcher.start({ agent, project: fresh, plan, task: current, attemptId, brief, handoff, prior: priorOf(current, attemptId), startup, ...(chosen?.fallback ? { fallback: chosen.fallback } : {}) });
   } catch (error) {
     applyOutcome(deps.store, slug, taskId, { kind: "failed", summary: `${summary} The restart did not start: ${(error as Error).message}`, retryable: false }, at);
     return { ok: true };
@@ -813,6 +827,18 @@ async function restartAttempt(deps: TickDeps, slug: string, taskId: string, stal
   recordHandle(deps.store, slug, taskId, attemptId, { id: handle.id, sessionId: handle.sessionId ?? resume?.sessionId ?? null }, at);
   if (agent) deps.launcher.agents?.started(agent);
   return { ok: true };
+}
+
+function saveHandoff(deps: TickDeps, project: LoopProject, task: LoopTask, attempt: TaskAttempt, reason: string): WorkerStartRequest["handoff"] {
+  return deps.launcher.saveHandoff?.({ project, plan: requirePlan(project, task.planId), task, attempt,
+    cards: deps.store.readCards().cards, stateDir: deps.store.stateDir, reason }) ?? undefined;
+}
+
+function markHandoffRequired(store: LoopStore, slug: string, taskId: string, attemptId: string, at: Date): void {
+  store.updateProject(slug, (project) => {
+    const attempt = project.tasks.find((item) => item.id === taskId)?.attempts.at(-1);
+    if (attempt?.id === attemptId) attempt.handoffRequired = true;
+  }, at);
 }
 
 /**
@@ -833,8 +859,8 @@ function priorOf(task: LoopTask, exceptAttemptId: string): WorkerStartRequest["p
     if (attempt.id === exceptAttemptId || !attempt.workerId) continue;
     // A resumed attempt works in the worktree, and on the branch, of the attempt it continued.
     let owner = attempt;
-    for (let hops = 0; owner.resumedFrom && hops < task.attempts.length; hops += 1) {
-      const earlier = task.attempts.find((item) => item.id === owner.resumedFrom);
+    for (let hops = 0; (owner.resumedFrom || owner.continuedFrom) && hops < task.attempts.length; hops += 1) {
+      const earlier = task.attempts.find((item) => item.id === (owner.resumedFrom ?? owner.continuedFrom));
       if (!earlier) break;
       owner = earlier;
     }
@@ -1043,7 +1069,7 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     if (nextStatus === "done") {
       if (attempt && target.ask?.trim() && allTaskChecksPassed(target, outcome.report)) attempt.verifiedPreparationAt ??= at.toISOString();
       // A resumed session often pushes to the PR it already opened without naming it again: keep the earlier ones.
-      target.pendingMerges = attempt?.resumedFrom ? [...new Set([...(target.pendingMerges ?? []), ...prs])] : prs;
+      target.pendingMerges = attempt?.resumedFrom || attempt?.continuedFrom ? [...new Set([...(target.pendingMerges ?? []), ...prs])] : prs;
       // Velocity: work done without a pull request lands now; with one, when it merges (resolveMerges).
       target.mergedAt = target.pendingMerges.length === 0 ? at.toISOString() : null;
       settlePlanIfComplete(fresh, target.planId, at);
@@ -1420,6 +1446,7 @@ export async function startTask(
   const brief = chosen.brief;
   const startup = dispatch.end(project, workerTask, launchedBy, chosen);
   const prior = priorOf(task, attemptId);
+  const predecessor = task.attempts.filter((item) => item.workerId === prior?.workerId).at(-1);
   // One worker per task: an earlier worker that is somehow still running blocks a new one.
   if (prior?.workerId) {
     let earlier: WorkerOutcome | null;
@@ -1430,6 +1457,16 @@ export async function startTask(
     }
     if (earlier === null) {
       report.skipped = `An earlier worker on "${task.title}" (${prior.workerId}) is still running; stop it before starting another.`;
+      return null;
+    }
+  }
+
+  let handoff: WorkerStartRequest["handoff"];
+  if (predecessor && (predecessor.handoffRequired || predecessor.continuedFrom)) {
+    try {
+      handoff = saveHandoff(deps, project, task, predecessor, predecessor.summary ?? "Continue the stopped task.");
+    } catch (error) {
+      report.skipped = `Handoff blocked: ${(error as Error).message}`;
       return null;
     }
   }
@@ -1477,6 +1514,8 @@ export async function startTask(
         stopped.status = "ready";
       }
       claim(fresh, task.id, attemptId, at, launchedBy, requestKey, recovery);
+      const claimed = fresh.tasks.find((item) => item.id === task.id)?.attempts.at(-1);
+      if (claimed && handoff && predecessor) claimed.continuedFrom = predecessor.id;
     }, stamp));
   } catch (error) {
     report.skipped = (error as Error).message;
@@ -1513,7 +1552,7 @@ export async function startTask(
       return { taskId: task.id, attemptId, persona: task.persona };
     }
     preparingRelease = false;
-    handle = await deps.launcher.start({ agent, project, plan, task: workerTask, attemptId, brief, prior, startup, ...(chosen.fallback ? { fallback: chosen.fallback } : {}) });
+    handle = await deps.launcher.start({ agent, project, plan, task: workerTask, attemptId, brief, prior, handoff, startup, ...(chosen.fallback ? { fallback: chosen.fallback } : {}) });
   } catch (error) {
     const summary = `${preparingRelease ? "Deployment did not start" : "The worker did not start"}: ${(error as Error).message}`;
     const starts = startsBeforeRetry;
