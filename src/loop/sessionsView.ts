@@ -21,6 +21,7 @@ import { allowsRequest } from "./permit.js";
 import { readLedger, type FlowLedger } from "./prFlow.js";
 import type { Situation } from "./recovery.js";
 import { readReleaseRecord } from "./releases.js";
+import { claudeFirstRequest, codexFirstRequest } from "./startupTelemetry.js";
 import { readConversationHandoffs, type ConversationHandoff, type ConversationHandoffWhy } from "./sessionHandoffs.js";
 import { LoopStore, writeJsonAtomic } from "./store.js";
 import type { DecisionCard, LoopPlan, LoopProject, LoopTask, TaskAttempt } from "./types.js";
@@ -79,12 +80,29 @@ export interface SessionHandoff {
   title: string;
   why: HandoffWhy;
   from: string;
-  to: string;
+  /** null when no new session started. */
+  to: string | null;
   /** Each side's coding agent, when known. */
   agents: [string | null, string | null];
   /** False when the same session carried on. */
   fresh: boolean;
   taskId?: string;
+  /**
+   * "worked": the new session took the work over (at the context line, it confirmed the saved record).
+   * "failed": Arcadia stopped the handoff, or the new session never confirmed and nothing tried again.
+   * "pending": the new session hasn't confirmed yet.
+   */
+  outcome: "worked" | "failed" | "pending";
+  /** A try that didn't take came before this one (a context handoff gets one retry). */
+  retried: boolean;
+  /**
+   * Tokens, when the agents' own logs show them. `save`: what the old session used from Arcadia's
+   * note to save its place until it ended; only a context handoff of a worker has a save step.
+   * `restart`: every input token of the new session's first request (its brief and any saved record).
+   */
+  tokens?: { save?: number; restart?: number };
+  /** True only where the old session was asked to save its place first. */
+  saveStep: boolean;
 }
 
 /** A review under way; only the app that runs it knows. */
@@ -143,6 +161,11 @@ const LATE_MS = 60_000;
 
 /** Where a worker's own log is. */
 interface WorkerLog { run: string | null; session: string | null; until: number }
+/**
+ * Where a handoff's tokens are read: the old session's save (from Arcadia's note to its end) and the
+ * new session's first request. `ended`: both sides are over, so the numbers can't change.
+ */
+interface HandoffLogs { save?: { agent: string; session: string; since: number; until: number }; restart?: { session: string; since: number }; ended: boolean }
 interface Receipt { repo: string; number: number; headSha: string; verdict: "pass" | "blocking" | "failed"; findings?: unknown[]; sessionId: string | null; startedAt: string; endedAt: string; reason?: string }
 
 const prKey = (url: string): string | null => {
@@ -178,6 +201,8 @@ export class SessionsReader {
   private counted: Map<string, TokenSplit | null>;
   private readonly running = new Map<string, { at: number; tokens: TokenSplit | null }>();
   private readonly runFacts = new Map<string, { harness: string | null; stopped: number | null }>();
+  /** A handoff's tokens once they can no longer change. */
+  private readonly handoffCounts = new Map<string, { save?: number; restart?: number }>();
   private readonly times = new Map<string, { size: number; first: string | null; last: string | null }>();
   private index: { at: number; files: Map<string, string> } | null = null;
 
@@ -212,6 +237,7 @@ export class SessionsReader {
     const names = prNames(projects, flow);
     const rows: SessionRow[] = [];
     const handoffs: SessionHandoff[] = [];
+    const measure = new Map<string, HandoffLogs>();
     const stuck: StuckWork[] = [];
     const logs = new Map<string, WorkerLog>();
 
@@ -223,7 +249,7 @@ export class SessionsReader {
           const next = task.attempts.slice(i + 1).find((b) => a.sessionId && b.sessionId === a.sessionId);
           logs.set(`worker:${a.id}`, { run: a.workerId, session: a.sessionId ?? null, until: next ? Date.parse(next.startedAt) - 1_001 : Infinity });
         }
-        this.taskRows({ project, plan: plans.get(task.planId) ?? null, task, cards, names, weekAgo, now }, rows, handoffs, stuck);
+        this.taskRows({ project, plan: plans.get(task.planId) ?? null, task, cards, names, weekAgo, now }, rows, handoffs, stuck, measure);
       }
     }
     for (const r of receipts) rows.push(reviewRow(r, names));
@@ -241,7 +267,10 @@ export class SessionsReader {
       if (!project) continue;
       const to = rows.find((row) => row.id === `conversation:${h.to.session}`);
       if (to) to.from = `conversation:${h.from.session}`;
-      handoffs.push({ key: `conversation:${h.to.session}:${h.at}`, at: h.at, project: h.project, title: `Conversation in ${project.title}`, why: h.why, from: `conversation:${h.from.session}`, to: `conversation:${h.to.session}`, agents: [h.from.agent, h.to.agent], fresh: true });
+      // Noted only once the new session has answered, so each one worked. A conversation saves nothing first: the new session reads the topic's record.
+      const key = `conversation:${h.to.session}:${h.at}`;
+      handoffs.push({ key, at: h.at, project: h.project, title: `Conversation in ${project.title}`, why: h.why, from: `conversation:${h.from.session}`, to: `conversation:${h.to.session}`, agents: [h.from.agent, h.to.agent], fresh: true, outcome: "worked", retried: false, saveStep: false });
+      measure.set(key, { restart: { session: h.to.session, since: 0 }, ended: true });
     }
     const known = new Set([...[...logs.values()].flatMap((log) => log.session ?? []), ...rows.map((row) => row.id.slice(row.id.indexOf(":") + 1))]);
     this.known = projects;
@@ -274,7 +303,8 @@ export class SessionsReader {
 
     const shown = rows.filter((row) => row.state === "working" || row.state === "waiting" || Date.parse(row.endedAt ?? row.startedAt) >= from)
       .sort((a, b) => Date.parse(b.endedAt ?? "9999-01-01") - Date.parse(a.endedAt ?? "9999-01-01") || b.startedAt.localeCompare(a.startedAt));
-    const counting = this.count(shown, rows, logs, from, now);
+    const inTime = handoffs.filter((h) => Date.parse(h.at) >= from);
+    const counting = this.count(shown, rows, logs, from, now) + this.handoffTokens(inTime, measure);
     const last = new Map<string, Receipt>();
     for (const r of receipts) last.set(`${r.repo}#${r.number}`, r);
     return {
@@ -284,7 +314,7 @@ export class SessionsReader {
       tracked: projects.filter((p) => p.settings.releases).map((p) => p.slug),
       sessions: shown,
       stuck: stuck.sort((a, b) => b.since.localeCompare(a.since)),
-      handoffs: handoffs.filter((h) => Date.parse(h.at) >= from).sort((a, b) => b.at.localeCompare(a.at)),
+      handoffs: inTime.sort((a, b) => b.at.localeCompare(a.at)),
       releases: readReleaseRecord(this.stateDir)
         .flatMap((r) => (r.kind === "release" && r.firstUsableAt && Date.parse(r.firstUsableAt) >= from ? [{ project: r.project, product: r.product, at: r.firstUsableAt, link: r.link ?? null }] : []))
         .sort((a, b) => b.at.localeCompare(a.at)),
@@ -301,7 +331,7 @@ export class SessionsReader {
     };
   }
 
-  private taskRows(ctx: { project: LoopProject; plan: LoopPlan | null; task: LoopTask; cards: DecisionCard[]; names: PrNames; weekAgo: number; now: number }, rows: SessionRow[], handoffs: SessionHandoff[], stuck: StuckWork[]): void {
+  private taskRows(ctx: { project: LoopProject; plan: LoopPlan | null; task: LoopTask; cards: DecisionCard[]; names: PrNames; weekAgo: number; now: number }, rows: SessionRow[], handoffs: SessionHandoff[], stuck: StuckWork[], measure: Map<string, HandoffLogs>): void {
     const { project, plan, task, names, weekAgo, now } = ctx;
     const attempts = task.attempts;
     const newest = attempts.at(-1);
@@ -336,13 +366,87 @@ export class SessionsReader {
         id, kind: "worker", project: project.slug, title: task.title, persona: a.persona, startedAt: a.startedAt, endedAt: stopped, state, taskId: task.id, ...(size ? { size } : {}),
         ...(agent ? { agent } : {}), ...(pr ? { pr } : {}), ...(shared ? { work: shared } : {}), ...(summary ? { summary } : {}), ...(before ? { from: `worker:${before.id}` } : {})
       });
-      if (!before || before.outcome === "done") continue;
+      // A context handoff is shown once, with all its tries, below.
+      if (!before || before.outcome === "done" || a.contextFrom) continue;
       const beforeAgent = this.run(before).harness;
+      // The new session started, so the work passed to it; there was no save step to spend tokens on.
       handoffs.push({
         key: id, at: a.startedAt, project: project.slug, title: task.title, why: handoffWhy(before, a, attempts[i - 1] === before), from: `worker:${before.id}`, to: id,
-        agents: [AGENT_NAMES[beforeAgent ?? ""] ?? beforeAgent, agent ?? null], fresh: !a.resumedFrom, taskId: task.id
+        agents: [AGENT_NAMES[beforeAgent ?? ""] ?? beforeAgent, agent ?? null], fresh: !a.resumedFrom, taskId: task.id, outcome: "worked", retried: false, saveStep: false
       });
+      measure.set(id, { ...(a.sessionId ? { restart: { session: a.sessionId, since: Date.parse(a.startedAt) - 1_000 } } : {}), ended: !!stopped });
     }
+    for (const source of attempts) this.contextHandoff(ctx, source, handoffs, measure);
+  }
+
+  /**
+   * One handoff at the context line (tick.ts continueAtContextLine): the session told to save its place and
+   * stop, and the fresh session or sessions started on its saved record. It worked once one confirmed the
+   * record; it failed once Arcadia stopped it, or the work moved on without a confirmed session.
+   */
+  private contextHandoff(ctx: { project: LoopProject; task: LoopTask; weekAgo: number }, source: TaskAttempt, handoffs: SessionHandoff[], measure: Map<string, HandoffLogs>): void {
+    const { project, task, weekAgo } = ctx;
+    const attempts = task.attempts;
+    const tries = attempts.filter((b) => b.contextFrom === source.id);
+    // Still saving its place, or it finished before it had to hand over.
+    if (!source.contextHandoff || !source.endedAt || source.workerId === null || (tries.length === 0 && source.outcome === "done")) return;
+    const last = tries.at(-1);
+    const at = last?.startedAt ?? source.endedAt;
+    if (Date.parse(at) < weekAgo) return;
+    const confirmed = tries.find((b) => b.workerId !== null && handoffReceived(path.join(this.stateDir, "runs", b.workerId)));
+    const to = confirmed ?? [...tries].reverse().find((b) => b.workerId !== null);
+    const end = last ?? source;
+    const moved = attempts.at(-1) !== end || task.status !== "running";
+    const outcome = confirmed ? "worked" : end.endedAt && (end.final || moved) ? "failed" : "pending";
+    const agentOf = (a: TaskAttempt | undefined) => (a ? this.run(a).harness : null);
+    const [fromAgent, toAgent] = [agentOf(source), agentOf(to)];
+    const key = `context:${source.id}`;
+    handoffs.push({
+      key, at, project: project.slug, title: task.title, why: "context", from: `worker:${source.id}`, to: to ? `worker:${to.id}` : null,
+      agents: [fromAgent ? AGENT_NAMES[fromAgent] ?? fromAgent : null, toAgent ? AGENT_NAMES[toAgent] ?? toAgent : null], fresh: true, taskId: task.id,
+      outcome, retried: tries.length > 1 || ((last ?? source).contextFailures ?? 0) >= 1, saveStep: true
+    });
+    const told = readContextWatch(path.join(this.stateDir, "runs", source.workerId))?.sent.save;
+    measure.set(key, {
+      ...(told && source.sessionId && fromAgent ? { save: { agent: fromAgent, session: source.sessionId, since: Date.parse(told), until: Date.parse(source.endedAt) + LATE_MS } } : {}),
+      ...(to?.sessionId ? { restart: { session: to.sessionId, since: Date.parse(to.startedAt) - 1_000 } } : {}),
+      ended: outcome !== "pending" && (!to || !!to.endedAt)
+    });
+  }
+
+  /** Fills in each handoff's tokens within the budget; the number left for the next read. */
+  private handoffTokens(handoffs: SessionHandoff[], measure: Map<string, HandoffLogs>): number {
+    const deadline = Date.now() + this.budgetMs;
+    let left = 0;
+    for (const h of handoffs) {
+      const logs = measure.get(h.key);
+      if (!logs || (!logs.save && !logs.restart)) continue;
+      const cacheKey = `${h.key}|${h.to}`;
+      let tokens = this.handoffCounts.get(cacheKey);
+      if (!tokens) {
+        if (Date.now() > deadline) {
+          left += 1;
+          continue;
+        }
+        tokens = {};
+        if (logs.save) {
+          const file = this.transcript(logs.save.session);
+          const split = !file ? null : logs.save.agent === "codex" ? codexRolloutSplit(logText(file), logs.save.since, logs.save.until)
+            : claudeTranscriptSplit([file, ...subagentFiles(logs.save.session, file).filter((f) => f.endsWith(".jsonl"))].map(readText), logs.save.since, logs.save.until);
+          if (split) tokens.save = split.input + split.cached + split.output;
+        }
+        if (logs.restart) {
+          const file = this.transcript(logs.restart.session);
+          const text = file ? logText(file) : "";
+          const first = claudeFirstRequest(text, logs.restart.since) ?? codexFirstRequest(text, logs.restart.since);
+          if (first) tokens.restart = first.total;
+        }
+        // A first request, once written, never changes; a save can only be summed once its session ended.
+        if (logs.ended || (tokens.restart !== undefined && !logs.save)) this.handoffCounts.set(cacheKey, tokens);
+      }
+      if (tokens.save !== undefined || tokens.restart !== undefined) h.tokens = tokens;
+    }
+    return left;
   }
 
   /**
@@ -576,6 +680,18 @@ function logText(file: string): string {
     return readCompressedRolloutTail(file, CODEX_ARCHIVE_LIMIT).buffer.toString("utf8");
   } catch {
     return "";
+  }
+}
+
+/** The fresh session confirmed the saved record in time (scripts/loop-handoff-receipt.mjs writes the time it did). */
+function handoffReceived(runDir: string): boolean {
+  try {
+    const record = readFileSync(path.join(runDir, "handoff-received"), "utf8");
+    const time = Number(record);
+    const by = (JSON.parse(readFileSync(path.join(runDir, "meta.json"), "utf8")) as { confirmBy?: unknown }).confirmBy;
+    return record.endsWith("\n") && time > 0 && (typeof by !== "number" || time <= by);
+  } catch {
+    return false;
   }
 }
 

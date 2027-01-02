@@ -111,3 +111,9 @@ Proof: `pnpm exec vitest run tests/loop-context-watch.test.ts`. On this host on 
 - An OpenCode worker was unknown and got the one "after each step" note.
 
 Not run live: a running agent receiving the note. The installed hook is the main checkout's copy until this merges.
+
+## Built: every handoff in Sessions
+
+Sessions' **Handoffs** list shows each handoff with its project, task or conversation, when it happened, from and to (the coding agent on each side), why it happened, and whether it worked, was retried or failed. A context-line handoff and its retry are one entry, with reason `context`. Worker handoffs and conversation handoffs appear in the same list. The tokens come from the agents' own logs (`src/loop/sessionsView.ts`, `handoffTokens`). The save counts what the old worker used after Arcadia's save note. The restart counts all the input the new session's first request read. A conversation saves nothing first, because its new session reads the topic's record. The list only shows: it has no control and raises no ping or card.
+
+Proof: `pnpm exec vitest run tests/loop-sessions-view.test.ts` and `apps/web/src/design/sessions.test.ts`. On 2027-01-01 a 24-hour read of a copy of this host's records took 0.3 s the first time, against 0.27 s before the change, and about 70 ms after that. The copy had 175 sessions and 2 worker handoffs. No conversation handoff or context-line receipt had been recorded yet.

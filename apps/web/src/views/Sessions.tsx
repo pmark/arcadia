@@ -23,7 +23,7 @@ import { withNames } from "../contract/personaNames.ts";
 import { glanceSpan, spanWords } from "../design/activity.ts";
 import { needsYouNow, portfolioSteps, stepsNeedingYou } from "../design/attention.ts";
 import { MAP_LIMIT, sessionMap, type MapNode } from "../design/sessionMap.ts";
-import { ROW_STATUS, count, effortByProject, forProject, groupRows, handoffWords, isTimed, matches, prNumber, prUrl, sessionsSummary, sizeWords, sortRows, spentMs, stateWords, timeWords, tokenWords, viewFrom, whoWords, worthFixing, type SessionGroup, type SessionSort } from "../design/sessions.ts";
+import { ROW_STATUS, count, effortByProject, forProject, groupRows, handoffStatus, handoffTokenWords, handoffWords, isTimed, matches, prNumber, prUrl, sessionsSummary, sizeWords, sortRows, spentMs, stateWords, timeWords, tokenWords, viewFrom, whoWords, worthFixing, type SessionGroup, type SessionSort } from "../design/sessions.ts";
 import { withoutCode } from "../design/titles.ts";
 import { WORK_STATUS } from "../design/work.ts";
 import { plainTitle } from "./one.ts";
@@ -232,8 +232,10 @@ function Overview({ needs, ...ctx }: Ctx & { needs: Need[] | null }) {
           <Rows items={view.handoffs}>
             {(h) => (
               <li key={h.key}>
-                <ActivityItem group="sessions-handoffs" status="done" statusWord="Handed over" project={projectOf(h.project)} projectTitle={titleOf(h.project)} title={withoutCode(h.title)} glance={glanceSpan(h.at, now)}>
+                <ActivityItem group="sessions-handoffs" status={handoffStatus(h).status} statusWord={handoffStatus(h).word} project={projectOf(h.project)} projectTitle={titleOf(h.project)} title={withoutCode(h.title)} glance={glanceSpan(h.at, now)}>
+                  <p>{handoffStatus(h).word}, <time dateTime={h.at}>{new Date(h.at).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}</time>.</p>
                   <p>{handoffWords(h)}</p>
+                  <p className="t-small muted">{handoffTokenWords(h)}</p>
                   {h.taskId && <div className="activity-links"><TaskLink project={h.project} id={h.taskId} /></div>}
                 </ActivityItem>
               </li>
@@ -403,7 +405,7 @@ function Details({ row, ctx, from }: { row: SessionRow; ctx: Ctx; from: number }
       {row.summary && <p>{withNames(row.summary)}</p>}
       <p>{row.tokens ? `${tokenWords(row.tokens.input)} new input, ${tokenWords(row.tokens.cached)} reread from cache, ${tokenWords(row.tokens.output)} output tokens${row.kind === "conversation" && Date.parse(row.startedAt) < from ? " in this time" : ""}.` : view.counting ? "Its tokens are being counted." : "No token count was found for it."}</p>
       {row.size && <p>{sizeWords(row.size)}</p>}
-      {handoff && <p>{handoffWords(handoff)}</p>}
+      {handoff && <p>{handoffWords(handoff)} Handoff: {handoffStatus(handoff).word.toLowerCase()}. {handoffTokenWords(handoff)}</p>}
       {together > 1 && <p>{count(together, "session")} worked on {row.work!.title}.</p>}
       {(row.pr || (row.taskId && row.project)) && (
         <div className="activity-links">

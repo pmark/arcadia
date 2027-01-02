@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { fixtureSessions } from "../fixtures/sessions.ts";
 import type { SessionRow, SessionsView } from "../contract/operator.ts";
 import { sessionMap } from "./sessionMap.ts";
-import { effortByProject, forProject, groupRows, handoffWords, sessionsSummary, sortRows, timeWords, tokenWords, worthFixing } from "./sessions.ts";
+import { effortByProject, forProject, groupRows, handoffStatus, handoffTokenWords, handoffWords, sessionsSummary, sortRows, timeWords, tokenWords, worthFixing } from "./sessions.ts";
 
 const view = fixtureSessions(24);
 const now = Date.parse(view.asOf);
@@ -35,7 +35,19 @@ describe("Sessions words and sums", () => {
   it("says who took over and why", () => {
     expect(handoffWords(view.handoffs[0])).toBe("Codex took over from Claude Code. The one before ran out of usage.");
     expect(handoffWords({ fresh: false, why: "resumed", agents: [null, null] })).toBe("The same session carried on.");
-    expect(handoffWords(view.handoffs[1])).toBe("A fresh session took over. The one before was running out of room.");
+    expect(handoffWords(view.handoffs[2])).toBe("A fresh session took over. The one before was running out of room.");
+    expect(handoffWords({ fresh: true, why: "context", agents: ["Codex", null], to: null })).toBe("No new session started. The one before was running out of room.");
+  });
+
+  it("says whether each handoff worked, was retried or failed, and what its save and restart used", () => {
+    expect(view.handoffs.map((h) => handoffStatus(h))).toEqual([{ status: "done", word: "Worked" }, { status: "done", word: "Worked after a retry" }, { status: "done", word: "Worked" }]);
+    expect(handoffStatus({ outcome: "failed", retried: true })).toEqual({ status: "failed", word: "Failed after a retry" });
+    expect(handoffStatus({ outcome: "failed", retried: false })).toEqual({ status: "failed", word: "Failed" });
+    expect(handoffStatus({ outcome: "pending", retried: false })).toEqual({ status: "working", word: "Handing over" });
+    expect(handoffTokenWords(view.handoffs[1])).toBe("Saving its place used 14K tokens. The new session's first request read 52K tokens.");
+    expect(handoffTokenWords(view.handoffs[0])).toBe("Nothing was saved first. The new session's first request read 31K tokens.");
+    expect(handoffTokenWords({ saveStep: true, to: null, outcome: "failed" })).toBe("What saving its place used isn't in its log.");
+    expect(handoffTokenWords({ saveStep: true, to: "worker:x", outcome: "pending" })).toBe("What saving its place used isn't in its log. The new session hasn't made its first request yet.");
   });
 
   it("sorts with unknown tokens last, and groups shared work with the biggest first", () => {

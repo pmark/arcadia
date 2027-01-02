@@ -97,6 +97,56 @@ it("shows each handoff with its reason, whether the session carried on or a fres
   expect(state3).toMatchObject({ "worker:1": "settled", "worker:2": "settled", "worker:3": "done", "worker:5": "working" });
 });
 
+it("shows a handoff at the context line once, with its tries, the save's and the restart's tokens, and whether it worked", () => {
+  const watch = (id: string, sentAt: string) => json(path.join(state, "runs", id, "context-watch.json"), { version: 1, sessionId: null, checkedAt: sentAt, size: { kind: "measured", tokens: 210_000, window: 1_000_000, line: 200_000, at: sentAt }, sent: { save: sentAt } });
+  const received = (id: string) => writeFileSync(path.join(state, "runs", id, "handoff-received"), `${NOW}\n`);
+  // Worked on the second try: the first replacement never confirmed the saved work.
+  transcript(uuid(1), [said("before", ago(2.8), { input_tokens: 900, output_tokens: 90 }), said("save", ago(2.55), { input_tokens: 10, cache_read_input_tokens: 200, output_tokens: 30 })]);
+  transcript(uuid(2), [said("first", ago(1.9), { input_tokens: 40, cache_creation_input_tokens: 2_000, cache_read_input_tokens: 8_000, output_tokens: 5 }), said("later", ago(1.5), { input_tokens: 99_999, output_tokens: 1 })]);
+  for (const id of ["wrk_s", "wrk_r1", "wrk_r2"]) run(id, "claude", "", 1);
+  watch("wrk_s", ago(2.6));
+  received("wrk_r2");
+  // Failed: Arcadia stopped it after its one retry, and no new session ever started on the other.
+  for (const id of ["wrk_f", "wrk_f1", "wrk_g"]) run(id, "claude", "", 1);
+  // Under way: the new session hasn't confirmed yet.
+  for (const id of ["wrk_p", "wrk_p1"]) run(id, "codex", "", 1);
+  const context = { reason: "The session reached its context line." };
+  project([
+    task("t1", [
+      attempt("s", { sessionId: uuid(1), startedAt: ago(3), endedAt: ago(2.5), outcome: "failed", contextHandoff: context, contextFailures: 0 }),
+      attempt("r1", { startedAt: ago(2.4), endedAt: ago(2.1), outcome: "failed", contextFrom: "s", contextFailures: 0 }),
+      attempt("r2", { sessionId: uuid(2), startedAt: ago(2), endedAt: ago(1), outcome: "done", contextFrom: "s", contextFailures: 1 })
+    ]),
+    task("t2", [
+      attempt("f", { startedAt: ago(3), endedAt: ago(2.5), outcome: "failed", contextHandoff: context }),
+      attempt("f1", { startedAt: ago(2.4), endedAt: ago(2), outcome: "failed", contextFrom: "f", contextFailures: 1, final: true })
+    ], { status: "failed" }),
+    task("t3", [attempt("g", { startedAt: ago(3), endedAt: ago(2.2), outcome: "failed", contextHandoff: context, contextFailures: 1, final: true })], { status: "failed" }),
+    task("t4", [
+      attempt("p", { startedAt: ago(3), endedAt: ago(0.5), outcome: "failed", contextHandoff: context }),
+      attempt("p1", { startedAt: ago(0.4), endedAt: null, outcome: null, contextFrom: "p", contextFailures: 0 })
+    ], { status: "running" })
+  ]);
+  appendConversationHandoff(path.join(state, "web"), { at: ago(0.2), project: "a", from: { agent: "Claude Code", session: "s1" }, to: { agent: "Claude Code", session: uuid(3) }, why: "context", tokens: 160_000 });
+  transcript(uuid(3), [said("c", ago(0.21), { input_tokens: 3_000, cache_read_input_tokens: 1_000, output_tokens: 10 })]);
+  const view = reader().read(24);
+  expect(view.handoffs.map((h) => [h.key, h.from, h.to, h.why, h.outcome, h.retried, h.saveStep])).toEqual([
+    [`conversation:${uuid(3)}:${ago(0.2)}`, "conversation:s1", `conversation:${uuid(3)}`, "context", "worked", false, false],
+    ["context:p", "worker:p", "worker:p1", "context", "pending", false, true],
+    ["context:s", "worker:s", "worker:r2", "context", "worked", true, true],
+    ["context:g", "worker:g", null, "context", "failed", true, true],
+    ["context:f", "worker:f", "worker:f1", "context", "failed", true, true]
+  ]);
+  const by = Object.fromEntries(view.handoffs.map((h) => [h.key, h]));
+  // The save: only what the old session used after Arcadia's note. The restart: all the new session's first request read.
+  expect(by["context:s"]).toMatchObject({ at: ago(2), agents: ["Claude Code", "Claude Code"], taskId: "t1", tokens: { save: 240, restart: 10_040 } });
+  expect(by[`conversation:${uuid(3)}:${ago(0.2)}`].tokens).toEqual({ restart: 4_000 });
+  // No log: unknown, never zero.
+  expect(by["context:f"]).not.toHaveProperty("tokens");
+  // The sessions each side held are still listed, and the new one says where it came from.
+  expect(view.sessions.find((r) => r.id === "worker:r2")).toMatchObject({ from: "worker:s" });
+});
+
 it("calls work stuck only when nothing will pick it up", () => {
   const failed = (id: string, over: Record<string, unknown> = {}) => attempt(id, { outcome: "failed", summary: "Broke.", ...over });
   project([
