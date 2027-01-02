@@ -11,7 +11,10 @@
 import type { About, BoardStep, OperatorSource } from "../src/contract/operator.ts";
 import { namedProjects, STEP_CODE, type AskChoice, type AskRoute } from "../src/contract/ask.ts";
 import type { Picture } from "./pictures.ts";
-import type { RouteMode } from "./threadRoute.ts";
+import { pointsBackIn, type RouteMode } from "./threadRoute.ts";
+
+/** How long the latest exchange stays the topic a follow-up ("make it bigger") belongs to. */
+export const LATEST_TOPIC_MS = 30 * 60_000;
 
 export interface AskRouter {
   route(input: { text: string; pictures: string[] }): Promise<AskRoute>;
@@ -34,7 +37,7 @@ export interface RouteGuess {
 
 export type RouteClassifier = (input: { text: string; pictures: Picture[]; candidates: RouteCandidates }) => Promise<RouteGuess | null>;
 
-export function createAskRouter(opts: { source: OperatorSource; held: (id: string) => Picture | null; classify?: RouteClassifier; mode?: RouteMode }): AskRouter {
+export function createAskRouter(opts: { source: OperatorSource; held: (id: string) => Picture | null; classify?: RouteClassifier; mode?: RouteMode; now?: () => Date }): AskRouter {
   return {
     async route({ text, pictures }) {
       const portfolio = await opts.source.portfolio();
@@ -47,6 +50,18 @@ export function createAskRouter(opts: { source: OperatorSource; held: (id: strin
         // A Project mentioned in passing can be unrelated to where the work belongs.
         if (opts.mode === "ask" && plain.kind === "sure" && !plain.about) return question(projects, steps, [plain.slug]);
         return plain;
+      }
+
+      // The latest topic: words that point back at what was just said belong where it was said.
+      // Only the Project's name leaves here; no Project's words reach another.
+      // "This" beside a picture means the picture, which the classifier reads.
+      const back = pictures.length ? null : pointsBackIn(text);
+      const latest = back ? await latestExchange(opts.source, projects.map((p) => p.slug), (opts.now?.() ?? new Date()).getTime()) : null;
+      if (back && latest) {
+        const title = projects.find((p) => p.slug === latest)?.title ?? latest;
+        if (back === "pointer") return { kind: "sure", slug: latest, why: `It follows your last message in ${title}.` };
+        // Acting on "that" is asked first, the latest topic offered first.
+        return question(projects, steps, [latest]);
       }
 
       const candidates: RouteCandidates = {
@@ -67,6 +82,30 @@ export function createAskRouter(opts: { source: OperatorSource; held: (id: strin
       return question(projects, steps, [...(step ? [step.code] : slug ? [slug] : []), ...(guess?.maybe ?? [])]);
     }
   };
+}
+
+/**
+ * The Project of the newest exchange across every Project: the operator's
+ * message or a coordinator reply with words, within LATEST_TOPIC_MS. Null
+ * when nothing is that recent or a conversation can't be read, so the
+ * message is asked about rather than guessed.
+ */
+export async function latestExchange(source: Pick<OperatorSource, "conversation">, slugs: string[], now: number): Promise<string | null> {
+  let best: { slug: string; at: string } | null = null;
+  for (const slug of slugs) {
+    let messages;
+    try {
+      messages = await source.conversation(slug, { limit: 20 });
+    } catch {
+      return null;
+    }
+    for (const m of messages) {
+      const words = m.parts.some((p) => p.kind === "text" && p.text.trim());
+      if (m.from.kind === "system" || !words || now - Date.parse(m.at) > LATEST_TOPIC_MS) continue;
+      if (!best || m.at > best.at) best = { slug, at: m.at };
+    }
+  }
+  return best?.slug ?? null;
 }
 
 /** A code or one named Project in the words, or null. */

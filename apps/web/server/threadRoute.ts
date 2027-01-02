@@ -102,6 +102,18 @@ export interface RouteContext {
   steps: BoardStep[];
 }
 
+/**
+ * Whether the words point back at what was just said: "pointer" for a plain
+ * follow-up ("make it bigger"), "consequential" for one that would act on it
+ * ("publish that"), null for words that stand on their own or ask a question.
+ */
+export function pointsBackIn(text: string): "pointer" | "consequential" | null {
+  const consequential = clausesOf(text).filter((clause) => CONSEQUENTIAL.test(clause));
+  if (consequential.some((clause) => TARGET_POINTER.test(clause.replace(CONSEQUENTIAL, "").trimStart()))) return "consequential";
+  const request = requestOf(text);
+  return consequential.length === 0 && !QUESTION_START.test(request) && POINTS_BACK.test(request) ? "pointer" : null;
+}
+
 /** Plain reading (step 2): a route or clarification, or null to ask the classifier. */
 export function readThreadPlainly(text: string, ctx: RouteContext): RoutedMessage | null {
   const sure = (about: About, by: MessageRoute["by"] = "plain"): RoutedMessage => ({ about, route: { sure: true, by } });

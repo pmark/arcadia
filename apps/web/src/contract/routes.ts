@@ -4,6 +4,7 @@
  * metadata, so the two can't drift.
  */
 import { checkThreadInput } from "./threads.ts";
+import { checkMessageMove } from "./messageMove.ts";
 import { markIssue } from "./newProject.ts";
 import { checkPlaceLinks } from "./places.ts";
 import type { AnswerMilestone, ReviewSuggestion, SaveVision } from "./vision.ts";
@@ -309,6 +310,14 @@ export const ROUTES = {
     call: (s, pr, _q, b) => {
       if (!s.addThread) throw new OperatorError("unavailable", "This host has no threads yet.");
       return s.addThread(p(pr, "slug"), checkThreadInput(b));
+    }
+  },
+  moveMessage: {
+    method: "POST",
+    path: "/projects/:slug/messages/:id/move",
+    call: (s, pr, _q, b) => {
+      if (!s.moveMessage) throw new OperatorError("unavailable", "This host can't move messages between Projects yet.");
+      return s.moveMessage(p(pr, "slug"), p(pr, "id"), checkMessageMove(b));
     }
   },
   markThreadSeen: {

@@ -18,6 +18,7 @@ import type { Output } from "./outputs.ts";
 import type { FoundLink, PlaceLink, PlacesDetection } from "./places.ts";
 import type { DevLauncherInfo, DevServiceState } from "./devServices.ts";
 import type { MessageRoute, ThreadCorrection, ThreadInput, ThreadListOptions, ThreadPage, ThreadSummary } from "./threads.ts";
+import type { MessageMoveInput, MessageMoved } from "./messageMove.ts";
 
 /* ---------- Loop shapes (mirror src/loop/types.ts) ---------- */
 
@@ -1678,6 +1679,8 @@ export interface OperatorSource {
   unmarkThreadSeen?(slug: string, key: string): Promise<ThreadSummary>;
   /** Starts a topic thread, or moves a message into a thread. */
   addThread?(slug: string, input: ThreadInput): Promise<ThreadSummary>;
+  /** Moves the operator's message and its reply to another Project's conversation, leaving no copy (contract/messageMove.ts). */
+  moveMessage?(slug: string, messageId: string, input: MessageMoveInput): Promise<MessageMoved>;
   /** The operator's newest moves, oldest first (at most `limit`, default 10): what the room's router learns from. */
   threadCorrections?(slug: string, limit?: number): Promise<ThreadCorrection[]>;
   /** Operator speaks in the Project's one conversation. Returns the stored message. */
