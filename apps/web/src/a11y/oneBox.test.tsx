@@ -9,7 +9,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AskRoute } from "../contract/ask.ts";
-import { adoptOneScreenLink, saveWorld } from "../client/oneScreen.ts";
+import { adoptOneScreenLink } from "../client/oneScreen.ts";
 
 const state = { route: true, sent: [] as string[], fails: false, answer: (_: AskRoute) => {} };
 vi.mock("../client/coordinator.ts", async (real) => ({
@@ -59,8 +59,7 @@ beforeEach(async () => {
   Object.assign(state, { route: true, sent: [], fails: false });
   URL.createObjectURL = () => "blob:shot";
   URL.revokeObjectURL = () => undefined;
-  saveWorld(true);
-  adoptOneScreenLink();
+  adoptOneScreenLink("?world=1");
   window.location.hash = "#/";
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () => { root!.render(<SourceProvider source={createFixtureSource({ latencyMs: 0 })}><App labs={false} /></SourceProvider>); await settle(); });
@@ -152,5 +151,35 @@ describe("one box, on the home screen and in the conversation", () => {
     expect(open()).toBe(true);
     await tap("Close the conversation");
     expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it("has one composer when a request opens beside the conversation", async () => {
+    await tap("Open the conversation");
+    await type("In the conversation");
+    await act(async () => { document.querySelector<HTMLButtonElement>("main .world-requests .tap-row")!.click(); await settle(); await settle(); });
+    expect(document.querySelector(".one-dock")).not.toBeNull();
+    expect(open()).toBe(true);
+    expect(document.querySelectorAll("main textarea")).toHaveLength(0);
+    expect(box().value).toBe("In the conversation");
+    await tap("Close the conversation");
+    expect(document.querySelector<HTMLTextAreaElement>(".one-dock textarea")!.value).toBe("In the conversation");
+  });
+
+  it("knows in the conversation that a message sent beside a request is on its way", async () => {
+    await act(async () => { document.querySelector<HTMLButtonElement>("main .world-requests .tap-row")!.click(); await settle(); await settle(); });
+    const dock = () => document.querySelector(".one-dock")!;
+    const field = dock().querySelector("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Make copying easier.");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { dock().querySelector<HTMLButtonElement>('button[type="submit"]')!.click(); await settle(); });
+    await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true })); await settle(); });
+    expect(open()).toBe(true);
+    await send();
+    await answer({ kind: "sure", slug: "ppn", why: "" });
+    expect(state.sent).toEqual(["ppn: Make copying easier."]);
+    await tap("Close the conversation");
+    expect(dock().querySelector("textarea")!.value).toBe("");
   });
 });

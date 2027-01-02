@@ -21,6 +21,7 @@ import { homeReadGeneration, homeReadsLive } from "../client/network.ts";
 import { href } from "../client/router.ts";
 import { useTalk, useTurn } from "../client/talk.tsx";
 import { AskBox } from "../components/AskBox.tsx";
+import { useUi } from "../client/ui.ts";
 import { Line, TALK_DRAFT } from "../components/Companion.tsx";
 import { Failed } from "../components/Reading.tsx";
 import { Mark } from "../components/Mark.tsx";
@@ -775,6 +776,7 @@ function Dock({
   const picks = !!astray || (!projectChoices && !coordinator.route && !about && projects.length > 1);
   const fallback = projects.some((project) => project.slug === chosen) ? chosen : catchUpProject(null, projects);
   const slug = astray ? to : about ? about.slug : projectChoices || coordinator.route ? null : fallback;
+  const talking = useUi().talk;
   if (projects.length === 0) return null;
   return (
     <div className="one-dock">
@@ -799,7 +801,9 @@ function Dock({
         {recap}
         <a className="btn btn-quiet" href={href({ name: "next" })}>Next best step</a>
         <a className="btn btn-quiet" href={href({ name: "zen-talk" })} aria-label="Talk with Arcadia">Talk</a>
-        <AskBox
+        {/* The open conversation has the one composer; these words are kept meanwhile. */}
+        {!talking && <AskBox
+          shared
           slug={slug}
           about={about?.about}
           aboutLabel={about?.label}
@@ -820,8 +824,8 @@ function Dock({
           mustPick={!!astray && !to}
           projectChoices={projectChoices}
           label={projectChoices ? "Message Arcadia" : undefined}
-        />
-        {picks && (
+        />}
+        {picks && !talking && (
           <label className="t-small one-to">
             <span className="sr-only">{astray ? "Where these words go" : "Project to talk about"}</span>
             <select className="btn btn-quiet" value={slug ?? ""} onChange={(event) => (astray ? onAstrayTo(event.target.value || null) : setChosen(event.target.value))}>
