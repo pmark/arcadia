@@ -15,10 +15,7 @@
 export function ThreadMark({ name, to, needsYou = false, sky = false }: { name: string; to: string; needsYou?: boolean; sky?: boolean }) {
   return (
     <a className="thread-mark" href={to} data-sky={sky ? "" : undefined} aria-label={`in thread ${name}`}>
-      <svg className="thread-mark-arc" viewBox="0 0 32 16" aria-hidden="true">
-        {/* A quarter circle of radius 13.5: up from the bubble, 16 in, then across to the name. */}
-        <path d="M16.75 16 A13.5 13.5 0 0 1 30.25 2.5 H32" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-      </svg>
+      <ThreadArc />
       {needsYou && (
         <span className="thread-mark-ask" aria-hidden="true">
           ▲
@@ -28,3 +25,11 @@ export function ThreadMark({ name, to, needsYou = false, sky = false }: { name: 
     </a>
   );
 }
+
+/** The arc that joins a thread's name to the message under it. */
+export const ThreadArc = () => (
+  <svg className="thread-mark-arc" viewBox="0 0 32 16" aria-hidden="true">
+    {/* A quarter circle of radius 13.5: up from the bubble, 16 in, then across to the name. */}
+    <path d="M16.75 16 A13.5 13.5 0 0 1 30.25 2.5 H32" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+  </svg>
+);

@@ -243,6 +243,41 @@ for (const device of [
       expect(panel(), "tapping Rowan collapses it").toBeNull();
     }, 60_000);
 
+    it(`${device.narrow ? "fills the screen, so the page behind is out of reach and a link out closes it" : "stands beside the page, which stays in use, and stays open as the page changes"}`, async () => {
+      if (device.narrow) phone();
+      await mount(createFixtureSource(), "#/projects");
+      await until(() => !!fab(), () => "No companion button.");
+      await click(fab()!);
+      await until(() => !!document.querySelector(".companion-thread .companion-mark"), () => "No messages.");
+      const main = document.querySelector("main")!;
+      expect(!!main.closest("[inert]")).toBe(device.narrow);
+      expect(panel()!.closest("[inert]")).toBeNull();
+      expect(document.querySelector("[data-announcer]")!.closest("[inert]"), "what lands is still announced").toBeNull();
+      // Every message says its Project and thread.
+      for (const line of panel()!.querySelectorAll(".companion-line")) expect(line.querySelector(".companion-mark")?.textContent).toMatch(/\S · \S/);
+      await act(async () => void (window.location.hash = "#/activity"));
+      await wait(50);
+      expect(!!panel()).toBe(!device.narrow);
+      if (device.narrow) expect(document.querySelector("main")!.closest("[inert]"), "the page is back in reach").toBeNull();
+    }, 60_000);
+
+    it("a message moved to another Project can be put straight back", async () => {
+      if (device.narrow) phone();
+      await mount(createFixtureSource(), "#/projects");
+      await until(() => !!fab(), () => "No companion button.");
+      await click(fab()!);
+      const named = (label: string) => [...document.querySelectorAll<HTMLButtonElement>(".companion-thread button")].filter((b) => (b.getAttribute("aria-label") ?? b.textContent ?? "").includes(label)).at(-1);
+      await until(() => !!named("Move to another Project"), () => "Nothing to move.");
+      const line = named("Move to another Project")!.closest(".companion-line")!;
+      const was = line.querySelector(".companion-mark b")!.textContent;
+      await click(named("Move to another Project")!);
+      await click(line.querySelector<HTMLButtonElement>('[role="group"][aria-label="Move to"] button')!);
+      await until(() => !!named("Undo: move it back"), () => "No Undo.");
+      await until(() => line.isConnected && line.querySelector(".companion-mark b")?.textContent !== was, () => "It didn't move.");
+      await click(named("Undo: move it back")!);
+      await until(() => line.querySelector(".companion-mark b")?.textContent === was, () => "It didn't come back.");
+    }, 60_000);
+
     it("going into a room folds an open companion: the room's composer is the only one", async () => {
       if (device.narrow) phone();
       await mount(createFixtureSource(), "#/focus");

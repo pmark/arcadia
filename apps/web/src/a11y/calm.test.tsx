@@ -46,7 +46,7 @@ async function draw(source: OperatorSource, hash: string, labs = true) {
 }
 
 /** Every amber mark the app draws: the ▲ glyph, the badge, the amber count, the amber edges, Zen's ▲. */
-const AMBER = ['[data-status="attention"]', ".nav-badge", ".count:not([data-tone])", ".plan-row[data-need]", ".zen-amber", ".companion-fab[data-urgent]"].join(", ");
+const AMBER = ['[data-status="attention"]', ".nav-badge", ".count:not([data-tone])", ".plan-row[data-need]", ".zen-amber"].join(", ");
 const MERGE = ".merge-fab";
 const amberIn = () => [...document.querySelectorAll(AMBER)].filter((el) => !el.closest(MERGE));
 const named = (el: Element) => `${el.tagName.toLowerCase()}.${el.getAttribute("class") ?? ""} ${el.getAttribute("aria-label") ?? el.textContent ?? ""}`.trim();

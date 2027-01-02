@@ -620,6 +620,8 @@
 /* One solid card: the list never shows through the words, the question or the answer. */
 .say-bar {
   display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: end;
   gap: var(--space-gap-tight);
   min-width: 0;
   padding: var(--space-gap-tight);
@@ -675,6 +677,10 @@
 .world:not([data-flat]):has(> .say-bar .ask-question) > .world-foot:has(.world-ask:not([data-unanswered])) > .world-nav {
   display: none;
 }
+.say-talk {
+  min-width: var(--size-target-min);
+  padding: 0;
+}
 .say-bar .ask-composer {
   padding: 0;
   border: 0;
@@ -683,18 +689,11 @@
 .say-bar .ask-box > p {
   padding-inline: var(--space-gap-related);
 }
-.say-bar .one-exchange {
-  border: 0;
-  box-shadow: none;
-}
 .say-bar textarea::placeholder {
   color: var(--color-ink-secondary);
   opacity: 1;
 }
-.say-reply:empty {
-  display: none;
-}
-.say-bar :is(.say-reply, .ask-question) {
+.say-bar .ask-question {
   max-height: 35dvh;
   overflow-y: auto;
   overscroll-behavior: contain;

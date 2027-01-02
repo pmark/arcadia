@@ -1,46 +1,48 @@
 /**
- * The companion: the coordinator, folded into a small round button in the
- * bottom-right corner, that opens into a panel for what is best answered in
- * words: new messages from any Project's coordinator, the asks that wait on
- * the operator, and a composer to write back. Modelled on Codex's pet.
+ * The one conversation with the coordinator, across every Project
+ * (docs/design/one-conversation). Folded, it is a small round button in the
+ * bottom-right corner. Open, it fills a phone's screen; on a wide one it is a
+ * column beside the page, which stays in use (styles: 250-companion.css).
+ * Close returns to the same place, and the words being written stay.
  *
- * Folded by default, so it never covers the page or the floating merge
- * button, which sits beside it (styles: `.corner`). Attention follows
- * DESIGN.md §6.5: a count badge and one short peek when a message lands
- * (notice), never an interrupt. The Card itself still asks; the companion
- * only points to it.
+ * On the home screen there is no round button: its own message box opens the
+ * conversation (views/SayBar.tsx), and steps aside while it is open, so there
+ * is only ever one composer. While a Project's room or an open thread is on
+ * screen, the button, `/`, voice and "Ask about this" focus that chat's own
+ * composer instead (client/composer.ts); going into a room closes the
+ * conversation.
  *
- * Keyboard: `/` opens it with the cursor in the composer, Escape folds it and
- * returns focus to the button. Voice: "open messages", "close messages".
- * Others ask it to open with `openCompanion()` (client/talk.tsx).
+ * What needs the operator is counted and answered on the home screen and
+ * Everything, never again here. A new message shows a count on the button and
+ * one short peek (DESIGN.md §6.5), never an interrupt.
  *
- * It is the shortcut for outside chat. While a Project's room or an open
- * thread is on screen, the button, `/`, voice and "Ask about this" focus that
- * chat's own composer instead (client/composer.ts), so there is only ever one
- * composer; going into a room folds an open panel.
+ * Keyboard: `/` opens it with the cursor in the composer, Escape closes it.
+ * Voice: "open messages", "close messages". Others ask it to open with
+ * `openCompanion()` (client/talk.tsx).
  */
 import { withoutCode } from "../design/titles.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ConversationMessage, DecisionCard, Persona, PersonaId, Portfolio } from "../contract/operator.ts";
+import type { ConversationMessage, Persona, PersonaId, Portfolio } from "../contract/operator.ts";
 import { useOverHttp, useRead } from "../client/data.tsx";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
 import { href, usePlace } from "../client/router.ts";
+import { setUi, useTalkCovers, useUi } from "../client/ui.ts";
+import { sinceClock } from "../design/digest.ts";
 import { companionDrawn, useTalk, useTurn, type CompanionAsk } from "../client/talk.tsx";
 import type { About } from "../contract/operator.ts";
 import { AskBox } from "./AskBox.tsx";
 import { PictureStrip, picturesOf } from "./AskParts.tsx";
 import { TOOL_WORDS } from "../views/Conversation.tsx";
 import { Failed } from "./Reading.tsx";
+import { ThreadArc } from "./ThreadMark.tsx";
 import { Insignia } from "./Insignia.tsx";
 import { StatusGlyph } from "./StatusGlyph.tsx";
-import { needsYouNow } from "../design/attention.ts";
 import { JumpToEnd } from "./JumpToEnd.tsx";
 import { Markdown, plainText } from "./Markdown.tsx";
 import { StartedThreads } from "./StartedThreads.tsx";
 import { StartIdea } from "./StartIdea.tsx";
 import { useAnnouncer } from "../client/announcer.tsx";
 import { focusComposer } from "../client/composer.ts";
-import { withNames } from "../contract/personaNames.ts";
 import { MoveToProject } from "./MoveToProject.tsx";
 import { oneConversation } from "../client/oneConversation.ts";
 import { answersTo, moveRefusal, pairIds } from "../contract/messageMove.ts";
@@ -50,6 +52,8 @@ function movable(messages: ConversationMessage[], id: string): boolean {
   const pair = pairIds(messages, id).flatMap((x) => messages.filter((m) => m.id === x));
   return moveRefusal(pair, { tasks: [] }, "", answersTo(messages, id)) === null;
 }
+
+const setTalk = (talk: boolean) => setUi({ talk });
 
 const SEEN_KEY = "arcadia.companion.seen";
 const LAST_KEY = "arcadia.companion.project";
@@ -121,8 +125,6 @@ export function unreadOf(messages: ConversationMessage[], seenAt: string | undef
   return messages.filter((m) => m.from.kind === "persona" && m.at > seenAt);
 }
 
-const asking = needsYouNow;
-
 /**
  * Every coordinator message that lands is heard once, wherever the operator is
  * (a reply the live turn already announced is skipped by its key). Drawn by the
@@ -183,7 +185,10 @@ export function useMessageAnnouncements(portfolio: Portfolio | null): void {
   }, [data, announcer]);
 }
 
-export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
+/** The home message box's words, kept under the same key, so they go along when the conversation opens. */
+export const TALK_DRAFT = "one";
+
+export function Companion({ portfolio, button = true }: { portfolio: Portfolio | null; /** The round button: not where the page has its own message box, or shows one thing at a time. */ button?: boolean }) {
   const place = usePlace();
   const here = place.name === "project" ? place.slug : null;
   const projects = useMemo(() => portfolio?.projects ?? [], [portfolio]);
@@ -196,14 +201,17 @@ export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
   const crew: Persona[] = people.data ?? [];
   const name = crew.find((p) => p.id === persona)?.name ?? "Coordinator";
 
-  // Every Project's thread, so a message anywhere can reach the operator.
-  const threads = useRead(`companion:${slugs.join(",")}`, async (s) => {
+  const open = useUi().talk;
+  const covers = useTalkCovers();
+  // Every Project's thread, so a message anywhere can reach the operator. With no button to mark and the conversation closed, nothing is read.
+  const idle = !button && !open;
+  const threads = useRead(`companion:${idle ? "" : slugs.join(",")}`, async (s) => {
+    if (idle) return {};
     const all = await Promise.all(slugs.map(async (slug) => [slug, await s.conversation(slug).catch(() => [] as ConversationMessage[])] as const));
     return Object.fromEntries(all);
   });
-  const cards = useRead("companion:cards", (s) => s.cards({ open: true }));
+  const cards = useRead(`companion:cards${idle ? ":idle" : ""}`, (s) => (idle ? Promise.resolve([]) : s.cards({ open: true })));
 
-  const [open, setOpen] = useState(false);
   const [target, setTarget] = useState<string | null>(() => here ?? loadLast());
   // "Work it out": with no Project or item in view, the host reads the message for its Project (askRoute.ts).
   const [auto, setAuto] = useState(() => !here);
@@ -233,7 +241,7 @@ export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
 
   // Seen: a Project first met counts as read to its newest message, so a
   // fresh browser starts quiet. Its thread is read while it is on screen:
-  // the Project's own place, or the open panel.
+  // the Project's own place, or the open conversation, which holds them all.
   const data = threads.data;
   useEffect(() => {
     if (!data) return;
@@ -241,20 +249,19 @@ export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
       let next = prev;
       for (const [s, msgs] of Object.entries(data)) {
         const newest = msgs.at(-1)?.at ?? new Date(0).toISOString();
-        const reading = s === here || (open && s === slug);
+        const reading = s === here || open;
         if (!prev[s] || (reading && newest > prev[s])) next = { ...next, [s]: newest };
       }
       if (next !== prev) saveSeen(next);
       return next;
     });
-  }, [data, here, open, slug]);
+  }, [data, here, open]);
 
   const unread = useMemo(() => {
     const out: { slug: string; message: ConversationMessage }[] = [];
     for (const [s, msgs] of Object.entries(data ?? {})) for (const m of unreadOf(msgs, seen[s])) out.push({ slug: s, message: m });
     return out.sort((a, b) => a.message.at.localeCompare(b.message.at));
   }, [data, seen]);
-  const asks = (cards.data ?? []).filter(asking).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const cardTitle = (id: string) => cards.data?.find((c) => c.id === id)?.title;
 
   // One peek when a message lands while folded.
@@ -281,22 +288,38 @@ export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
       setAuto(false);
     }
     setPeek(null);
-    setOpen(on);
+    setTalk(on);
   }, []);
   const fold = useCallback(() => {
     const inside = panel.current?.contains(document.activeElement);
-    setOpen(false);
-    // Unless it opened again meanwhile (a quick `/`), focus goes back to the button.
-    if (inside) window.setTimeout(() => !panel.current && fab.current?.focus(), 0);
+    setTalk(false);
+    // Unless it opened again meanwhile (a quick `/`), focus goes back to what opens it.
+    if (inside) window.setTimeout(() => !panel.current && (fab.current ?? document.querySelector<HTMLElement>("[data-talk-door]"))?.focus({ preventScroll: true }), 0);
   }, []);
+
+  // Gone with its place (the remote, the diary): closed, so nothing else makes room for it.
+  useEffect(() => () => setTalk(false), []);
+  // What is on its way shows in its Project's turn, whichever box it was written in.
+  const { pending } = useTalk();
+  const going = slugs.find((s) => pending[s]) ?? null;
+  useEffect(() => {
+    if (going && auto) setTarget(going);
+  }, [going, auto]);
+  // Over the whole screen, a link out of the conversation closes it: what it opened is behind.
+  const at = href(place);
+  const was = useRef(at);
+  useEffect(() => {
+    if (was.current !== at && covers) setTalk(false);
+    was.current = at;
+  }, [at, covers]);
 
   // Going into a room or thread folds the panel: the chat's own composer is the one on screen.
   useEffect(() => {
-    if (here) setOpen(false);
+    if (here) setTalk(false);
   }, [here]);
   // So does bringing the room back into view on a phone (it was behind Map, Docs or Crew).
   useEffect(() => {
-    const on = (e: Event) => (e as CustomEvent<string>).detail === "talk" && setOpen(false);
+    const on = (e: Event) => (e as CustomEvent<string>).detail === "talk" && setTalk(false);
     window.addEventListener("arcadia:pane", on);
     return () => window.removeEventListener("arcadia:pane", on);
   }, []);
@@ -311,7 +334,7 @@ export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
         // The room or thread on screen took it: say so to openCompanion, and leave no panel over the chat.
         e.preventDefault();
         setPeek(null);
-        setOpen(false);
+        setTalk(false);
       } else {
         setAbout(d?.about ? { about: d.about, label: d.label ?? "this" } : null);
         show(true, d?.slug);
@@ -348,11 +371,9 @@ export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
   if (!slug) return null;
 
   const count = unread.length;
-  const urgent = asks.length > 0;
   const fabLabel = [
     `${name}, the coordinator.`,
     count ? `${count} new message${count === 1 ? "" : "s"}.` : "",
-    urgent ? `${asks.length} card${asks.length === 1 ? "" : "s"} wait${asks.length === 1 ? "s" : ""} for you.` : "",
     // Folded, it opens the panel, or in a room or thread goes to that chat's composer: "Talk" is true of both.
     open ? "Fold." : "Talk."
   ]
@@ -362,7 +383,7 @@ export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
   return (
     <div className="companion">
       {/* What lands is announced through the app's one live region (client/announcer.tsx); the peek is its picture. */}
-      {peek && !open && (
+      {button && peek && !open && (
         <button type="button" className="companion-peek" onClick={() => show(true, peek.slug)} aria-hidden="true" tabIndex={-1}>
           <span className="t-label">
             {name} · {titleOf(peek.slug)}
@@ -386,26 +407,22 @@ export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
             }
           }}
           onRouted={setTarget}
-          auto={auto && !!coordinator.route && !about}
+          auto={auto && !about}
           canAuto={!!coordinator.route}
           about={about}
           onClearAbout={() => setAbout(null)}
           onFold={fold}
+          covers={covers}
           thread={data?.[slug]}
           all={data}
-          seenAt={seen[slug]}
-          unread={unread.filter((u) => u.slug !== slug)}
-          asks={asks}
-          here={here}
-          persona={persona}
+          seen={seen}
           name={name}
           people={crew}
           live={coordinator.live}
-          actions={!!coordinator.actions}
           cardTitle={cardTitle}
         />
       )}
-      <button
+      {button && <button
         ref={fab}
         type="button"
         className="companion-fab"
@@ -415,11 +432,10 @@ export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
         aria-controls="companion-panel"
         aria-keyshortcuts="/"
         data-open={open ? "" : undefined}
-        data-urgent={urgent ? "" : undefined}
         data-unread={count > 0 ? "" : undefined}
         onClick={() => {
           if (open) fold();
-          // Unread messages are in the panel; with none, the screen's own box does.
+          // Unread messages are in the conversation; with none, the screen's own box does.
           else if (count === 0 && focusComposer()) setPeek(null);
           else show(true);
         }}
@@ -438,7 +454,7 @@ export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
             {count > 9 ? "9+" : count}
           </span>
         )}
-      </button>
+      </button>}
     </div>
   );
 }
@@ -461,28 +477,27 @@ interface PanelProps {
   thread: ConversationMessage[] | undefined;
   /** Every Project's messages: the one conversation, in time order. */
   all: Record<string, ConversationMessage[]> | undefined;
-  seenAt: string | undefined;
-  unread: { slug: string; message: ConversationMessage }[];
-  asks: DecisionCard[];
-  here: string | null;
-  persona: PersonaId;
+  seen: Seen;
+  /** It fills the screen, so the page behind it is out of reach. */
+  covers: boolean;
   name: string;
   people: Persona[];
   live: boolean;
-  actions: boolean;
   cardTitle: (id: string) => string | undefined;
 }
 
-function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, canAuto, about, onClearAbout, onFold, thread, all, seenAt, unread, asks, here, persona, name, people, live, actions, cardTitle }: PanelProps) {
+function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, canAuto, about, onClearAbout, onFold, covers, thread, all, seen, name, people, live, cardTitle }: PanelProps) {
   const { error } = useTalk();
   const turn = useTurn(slug, thread);
   // Seen marks move as soon as the panel opens; keep the "new" line where it was when it opened.
-  const [newSince] = useState(seenAt);
+  const [newSince] = useState(seen);
+  const layer = useRef<HTMLDivElement>(null);
+  useAlone(layer, covers);
 
   // Keep the newest line in view as the thread grows or the reply streams in.
   const body = useRef<HTMLDivElement>(null);
   const bodyEnd = useRef<HTMLDivElement>(null);
-  const tail = `${slug}:${thread?.length ?? 0}:${turn?.text.length ?? 0}:${turn?.reply ? 1 : 0}`;
+  const tail = `${Object.values(all ?? {}).reduce((n, messages) => n + messages.length, 0)}:${turn?.text.length ?? 0}:${turn?.reply ? 1 : 0}`;
   useEffect(() => {
     const el = body.current;
     if (el) el.scrollTop = el.scrollHeight;
@@ -493,15 +508,19 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, can
   const [earlier, setEarlier] = useState(0);
   const feed = oneConversation(all ?? { [slug]: thread ?? [] }).filter(({ message: m }) => m.id !== turn?.said?.id && m.id !== turn?.reply?.id);
   const shown = feed.slice(-(RECENT + earlier));
-  const firstNew = shown.find(({ slug: s, message: m }) => s === slug && m.from.kind === "persona" && newSince && m.at > newSince)?.message.id;
-  const talkHref = href({ name: "project", slug, tab: "map", sheet: null });
-  const placeholder = about ? `What about it?` : auto ? `Ask ${name} anything…` : actions ? `Ask ${name}…` : live ? `Talk to ${name}…` : `Talk to ${titleOf(slug)}…`;
+  const firstNew = shown.find(({ slug: s, message: m }) => m.from.kind === "persona" && newSince[s] && m.at > newSince[s])?.message.id;
+  const placeholder = about ? "What about it?" : `Message ${auto || live ? name : titleOf(slug)}`;
+
 
   return (
     <div
-      ref={ref}
+      ref={(el) => {
+        layer.current = el;
+        if (typeof ref === "function") ref(el);
+        else if (ref) ref.current = el;
+      }}
       id="companion-panel"
-      className="companion-panel stack"
+      className="companion-panel"
       role="dialog"
       aria-modal="false"
       aria-labelledby="companion-title"
@@ -512,57 +531,34 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, can
         }
       }}
     >
-      <header className="row companion-head">
-        <Insignia persona={persona} size="lg" plate people={people} />
-        <div className="grow stack" style={{ gap: 0, minWidth: 0 }}>
-          <h2 id="companion-title" className="t-heading" style={{ margin: 0 }}>
+      <header className="companion-head">
+        <div className="companion-who">
+          <h2 id="companion-title" className="t-title">
             {name}
           </h2>
-          <label className="companion-to t-small">
-            <span>in</span>
-            <select value={auto ? "" : slug} onChange={(e) => onTarget(e.target.value || null)} aria-label="Project to talk about">
-              {canAuto && <option value="">any Project (works it out)</option>}
-              {slugs.map((s) => (
-                <option key={s} value={s}>
-                  {titleOf(s)}
-                </option>
-              ))}
-            </select>
-          </label>
+          {/* The Project comes from the words, or from a question when they don't say; the choice shows only once one was chosen. */}
+          {!auto && (
+            <label className="companion-to t-small">
+              <span>in</span>
+              <select value={slug} onChange={(e) => onTarget(e.target.value || null)} aria-label="Project to talk about">
+                <option value="">any project</option>
+                {slugs.map((s) => (
+                  <option key={s} value={s}>
+                    {titleOf(s)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
         </div>
-        <button type="button" className="btn btn-quiet" onClick={onFold} aria-label="Fold">
+        <button type="button" className="btn btn-quiet companion-close" onClick={onFold} aria-label="Close the conversation">
           <svg className="glyph sz-md" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M4 6 L8 10 L12 6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M4 4 L12 12 M12 4 L4 12" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
           </svg>
         </button>
       </header>
 
       <div className="companion-body stack" ref={body}>
-        {(asks.length > 0 || unread.length > 0) && (
-          <section aria-labelledby="companion-now" className="stack companion-now">
-            <h3 id="companion-now" className="t-label" style={{ margin: 0 }}>
-              Now
-            </h3>
-            <ul className="companion-list">
-              {groupAsks(asks)
-                .slice(0, 3)
-                .map((g) => (
-                  <AskGroup key={`${g.cards[0].project}\u0000${g.cards[0].title}`} cards={g.cards} label={g.cards[0].project !== slug ? ` · ${titleOf(g.cards[0].project)}` : ""} here={here} onFold={onFold} />
-                ))}
-              {groupAsks(asks).length > 3 && <li className="t-small">and {groupAsks(asks).length - 3} more</li>}
-              {latestPer(unread).map((u) => (
-                <li key={u.message.id}>
-                  <button type="button" className="ref companion-item" onClick={() => onTarget(u.slug)}>
-                    <span className="companion-dot" aria-hidden="true" />
-                    <span className="t-label">{titleOf(u.slug)}</span>
-                    <span className="companion-item-text">{plainText(messageWords(u.message, cardTitle))}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-
         {feed.length > shown.length && (
           <button type="button" className="btn btn-quiet companion-earlier" onClick={() => setEarlier((n) => n + EARLIER)}>
             Show earlier messages
@@ -573,6 +569,11 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, can
           {shown.map(({ slug: s, message: m }) => (
             <Line key={m.id} message={m} people={people} fresh={m.id === firstNew} cardTitle={cardTitle} mark={markOf(s, m, titleOf)} move={m.from.kind === "operator" && movable(all?.[s] ?? [], m.id) ? { slugs, titleOf } : undefined} />
           ))}
+          {turn && !turn.said && turn.words && (
+            <li className="companion-line" data-from="operator">
+              <p className="companion-bubble">{turn.words}</p>
+            </li>
+          )}
           {turn?.said && <Line message={turn.said} people={people} cardTitle={cardTitle} mark={markOf(slug, turn.said, titleOf)} />}
           {turn?.reply && <Line message={turn.reply} people={people} cardTitle={cardTitle} mark={markOf(slug, turn.reply, titleOf)} />}
           {turn && !turn.reply && (
@@ -591,130 +592,46 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, can
             </li>
           )}
         </ol>
-        {here !== slug && (
-          <a className="t-small" href={talkHref} onClick={() => window.dispatchEvent(new CustomEvent("arcadia:pane", { detail: "talk" }))}>
-            Open the whole conversation in {titleOf(slug)}
-          </a>
-        )}
         <div ref={bodyEnd} className="companion-body-end" />
         <JumpToEnd end={bodyEnd} root={body} className="jump-end-panel" />
       </div>
 
       <AskBox
         slug={auto ? null : slug}
+        projectChoices={auto && !canAuto ? slugs.map((s) => ({ slug: s, title: titleOf(s) })) : undefined}
         about={about?.about}
         aboutLabel={about?.label}
         onClearAbout={onClearAbout}
         onSent={(to) => auto && onRouted(to)}
-        onWent={onFold}
+        onWent={covers ? onFold : undefined}
         name={name}
         projectTitle={titleOf(slug)}
         titleOf={titleOf}
         placeholder={placeholder}
         field={field}
         id="companion-say"
-        draftKey={`companion:${auto ? "auto" : slug}`}
+        rows={1}
+        draftKey={auto ? TALK_DRAFT : `companion:${slug}`}
       />
-      {actions && <p className="t-small companion-hint">{name} starts the work you ask for. Merges, and anything that can't be undone, wait for your word.</p>}
       {error?.slug === slug && <Failed error={error.error} />}
     </div>
   );
 }
 
-/** Cards that ask the same thing in the same Project, together: one row for a worker's three identical asks. */
-export function groupAsks(cards: DecisionCard[]): { cards: DecisionCard[] }[] {
-  const by = new Map<string, DecisionCard[]>();
-  for (const c of cards) {
-    const key = `${c.project}\u0000${c.title}`;
-    by.set(key, [...(by.get(key) ?? []), c]);
-  }
-  return [...by.values()].map((list) => ({ cards: list }));
-}
-
-/** What tells one ask from another with the same title: the first line of the request it quotes. */
-export function askSnippet(card: Pick<DecisionCard, "body">): string {
-  const m = /^(`{3,})[^\n]*\n([\s\S]*?)\n\1[ \t]*$/m.exec(card.body ?? "");
-  const first = m?.[2].split("\n").find((l) => l.trim())?.trim() ?? "";
-  return first.length > 120 ? `${first.slice(0, 119)}…` : first;
-}
-
-function openCard(c: DecisionCard, here: string | null, onFold: () => void) {
-  // The card is pinned above its Project's thread: show that pane and take focus to it.
-  window.dispatchEvent(new CustomEvent("arcadia:pane", { detail: "talk" }));
-  // The newest open card is pinned; an older twin sits where it was raised in the thread.
-  window.setTimeout(() => {
-    const el = document.getElementById(`pinned-${c.id}`) ?? document.getElementById(`card-${c.id}`);
-    el?.scrollIntoView({ block: "start" });
-    el?.focus({ preventScroll: true });
-  }, c.project === here ? 0 : 400);
-  onFold();
-}
-
-function AskRow({ card, label, here, onFold, twin = false }: { card: DecisionCard; label: string; here: string | null; onFold: () => void; twin?: boolean }) {
-  const snippet = askSnippet(card);
-  // Under its group's row the shared title is said once: each twin shows only what tells it apart.
-  if (twin && snippet)
-    return (
-      <a className="ref companion-item" href={href({ name: "project", slug: card.project, tab: "map", sheet: null })} onClick={() => openCard(card, here, onFold)}>
-        <span className="sr-only">Card: {withNames(withoutCode(card.title))}: </span>
-        <code className="companion-item-text companion-item-sub">{snippet}</code>
-      </a>
-    );
-  return (
-    <a className="ref companion-item" href={href({ name: "project", slug: card.project, tab: "map", sheet: null })} onClick={() => openCard(card, here, onFold)}>
-      <StatusGlyph status={card.kind === "failed" || card.kind === "fix-it" ? "failed" : "attention"} size="md" />
-      <span className="sr-only">Card: </span>
-      <span className="companion-item-text stack">
-        <span className="companion-item-line">
-          {withNames(withoutCode(card.title))}
-          {label}
-        </span>
-        {snippet && <code className="companion-item-sub">{snippet}</code>}
-      </span>
-    </a>
-  );
-}
-
-function AskGroup({ cards, label, here, onFold }: { cards: DecisionCard[]; label: string; here: string | null; onFold: () => void }) {
-  const [open, setOpen] = useState(false);
-  if (cards.length === 1) {
-    return (
-      <li>
-        <AskRow card={cards[0]} label={label} here={here} onFold={onFold} />
-      </li>
-    );
-  }
-  return (
-    <li className="stack companion-group">
-      <button type="button" className="ref companion-item" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <StatusGlyph status={cards.some((c) => c.kind === "failed") ? "failed" : "attention"} size="md" />
-        <span className="companion-item-text">
-          <span className="sr-only">{cards.length} cards: </span>
-          {withoutCode(cards[0].title)}
-          {label}
-        </span>
-        <span className="count" aria-hidden="true">
-          ×{cards.length}
-        </span>
-      </button>
-      {open && (
-        <ul className="companion-list companion-sublist">
-          {cards.map((c) => (
-            <li key={c.id}>
-              <AskRow card={c} label="" here={here} onFold={onFold} twin />
-            </li>
-          ))}
-        </ul>
-      )}
-    </li>
-  );
-}
-
-/** The newest unread message per Project: one line each. */
-function latestPer(unread: { slug: string; message: ConversationMessage }[]) {
-  const by = new Map<string, { slug: string; message: ConversationMessage }>();
-  for (const u of unread) by.set(u.slug, u);
-  return [...by.values()].reverse();
+/** While the conversation covers the page, nothing behind it can be reached, by Tab or by a screen reader. What it announces still is. */
+function useAlone(layer: React.RefObject<HTMLElement | null>, on: boolean) {
+  useEffect(() => {
+    const el = layer.current;
+    if (!on || !el) return;
+    const quiet: Element[] = [];
+    for (let at: Element = el; at.parentElement && at !== document.body; at = at.parentElement)
+      for (const other of at.parentElement.children)
+        if (other !== at && !other.hasAttribute("inert") && !other.matches("script, style, [aria-live], [role=status]") && !other.querySelector("[data-announcer]")) {
+          other.setAttribute("inert", "");
+          quiet.push(other);
+        }
+    return () => quiet.forEach((other) => other.removeAttribute("inert"));
+  }, [layer, on]);
 }
 
 /** Where a message lives, for its label: "Orchard · Pricing page", linking to that thread in its room. */
@@ -741,8 +658,11 @@ export function Line({ message, people, fresh = false, cardTitle, mark, move }: 
     <li className="companion-line" data-from={from.kind} data-fresh={fresh ? "" : undefined}>
       {fresh && <span className="companion-new t-label">New</span>}
       {mark && (
-        <a className="companion-mark t-label" href={mark.href}>
-          {mark.project} · {mark.thread}
+        <a className="thread-mark companion-mark" href={mark.href}>
+          <ThreadArc />
+          <span className="thread-mark-name">
+            <b>{mark.project}</b> · {mark.thread}
+          </span>
         </a>
       )}
       <span className="sr-only">{who}: </span>
@@ -751,7 +671,18 @@ export function Line({ message, people, fresh = false, cardTitle, mark, move }: 
         ? <StartedThreads key={i} slug={message.project} part={part} tasks={[]} people={people} />
         : part.kind === "start-idea" ? <StartIdea key={i} slug={message.project} messageId={part.messageId} /> : null)}
       <PictureStrip pictures={picturesOf(message.parts)} size="sm" />
-      {move && <MoveToProject message={message} slugs={move.slugs} titleOf={move.titleOf} />}
+      {/* A request still open is answered on its own page. */}
+      {mark && message.parts.map((part, i) => part.kind === "card" && cardTitle(part.cardId) !== undefined
+        ? <a key={i} className="btn companion-answer" href={href({ name: "ask", card: part.cardId })}>Answer it</a> : null)}
+      {mark && (
+        <div className="companion-foot t-small">
+          {move && <MoveToProject message={message} slugs={move.slugs} titleOf={move.titleOf} />}
+          <span>
+            {from.kind !== "operator" && <span aria-hidden="true">{who} · </span>}
+            <time dateTime={message.at}>{sinceClock(message.at, new Date())}</time>
+          </span>
+        </div>
+      )}
     </li>
   );
 }

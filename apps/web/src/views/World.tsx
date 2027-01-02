@@ -16,6 +16,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useBump, useOverHttp, useRead } from "../client/data.tsx";
 import { catchUpProject } from "../client/catchUp.ts";
 import { href } from "../client/router.ts";
+import { useTalkCovers, useUi } from "../client/ui.ts";
 import { withKnownSizes } from "../client/knownSizes.ts";
 import { PassingIdea } from "../components/PassingIdea.tsx";
 import { useHandled } from "../components/HandledByItself.tsx";
@@ -183,7 +184,11 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
   const [showing, setShowing] = useState<string | null>(null);
   const [elsewhere, setElsewhere] = useState(false);
   /** The operator is at the message box, so the tour waits where it is. */
-  const [saying, setSaying] = useState(false);
+  const [atBox, setAtBox] = useState(false);
+  // The open conversation is the message box too: the tour and the voice wait for it.
+  const talking = useUi().talk;
+  const covered = useTalkCovers() && talking;
+  const saying = atBox || talking;
   const [sure, setSure] = useState<{ id: string; does: Does } | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
   const launches = useLaunches();
@@ -483,7 +488,7 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
 
   return (
     <div className="world" data-alone={alone ? "" : undefined} data-lost={lost && !settling ? "" : undefined} data-flat={flat ? "" : undefined} data-says={launching || grounded || refused !== null || (lost && !settling) || answering ? "" : undefined}>
-      {!flat && started.current && world && <Scene world={{ ...world, rovers: drawn }} live={!lost && !sheet} still={paused} close={visiting} look={look} part={lookPart} quick={launching} launch={launched ? (above ? `${cheer.length}${cheer.at(-1)!.key}\n*` : `${launched.key}\n${launched.look}`) : cheer.length || next ? "hold" : null} shown={shown} onPick={(slug, bot) => (slug === null ? zoomOut() : bot ? goTo(slug, bot, { play: false }) : goTo(slug))} onTouch={() => setHeld((n) => n + 1)} onPlain={toggle} onFail={() => setUndrawn(true)} />}
+      {!flat && started.current && world && <Scene world={{ ...world, rovers: drawn }} live={!lost && !sheet && !covered} still={paused} close={visiting} look={look} part={lookPart} quick={launching} launch={launched ? (above ? `${cheer.length}${cheer.at(-1)!.key}\n*` : `${launched.key}\n${launched.look}`) : cheer.length || next ? "hold" : null} shown={shown} onPick={(slug, bot) => (slug === null ? zoomOut() : bot ? goTo(slug, bot, { play: false }) : goTo(slug))} onTouch={() => setHeld((n) => n + 1)} onPlain={toggle} onFail={() => setUndrawn(true)} />}
       {alone && <button type="button" className="btn world-show" onClick={() => { toggle(); words.current?.focus(); }}>Show the controls</button>}
       {alone && hint && <p className="t-small world-hint" onAnimationEnd={() => setHint(false)}>Tap open ground to bring everything back.</p>}
       <h1 ref={words} className={(lost && !settling) || (flat && !priority.data?.next) || (world?.unchecked && !flat) || world?.rovers.length === 0 ? "t-heading world-words" : "sr-only"} tabIndex={-1}>
@@ -542,7 +547,7 @@ function Outside({ since, shown, cameOut, recap, recapOn, onOpen }: { recap?: Re
       <PassingIdea project={alone || lost || launching || grounded || refused !== null || decision ? undefined
         : projects.find(({ slug }) => slug === catchUpProject(above ? null : visiting, projects))} />
       </div>
-      {projects.length > 0 && <SayBar projects={projects} onUse={setSaying} />}
+      {projects.length > 0 && !talking && <SayBar projects={projects} onUse={setAtBox} />}
       {roster && world && <BotList world={world} projects={projects} maybeMore={sessionRead.state === "error" || !!sessionRead.data?.gaps.length} onGo={(to) => goTo(to.slug, to.part, { play: !isBot(to.part), among: isBot(to.part) })} onClose={() => setRoster(false)} />}
       {elsewhere && (
         <SomethingElse decision={decision} onSay={answer} onLater={() => decision && putOff(decision.key)} onOpen={() => decision && open(decision.key)} onClose={() => setElsewhere(false)}>

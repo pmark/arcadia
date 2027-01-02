@@ -21,7 +21,7 @@ import { homeReadGeneration, homeReadsLive } from "../client/network.ts";
 import { href } from "../client/router.ts";
 import { useTalk, useTurn } from "../client/talk.tsx";
 import { AskBox } from "../components/AskBox.tsx";
-import { Line } from "../components/Companion.tsx";
+import { Line, TALK_DRAFT } from "../components/Companion.tsx";
 import { Failed } from "../components/Reading.tsx";
 import { Mark } from "../components/Mark.tsx";
 import { Markdown } from "../components/Markdown.tsx";
@@ -154,7 +154,7 @@ export function useSubjectGone(about: Subject | null, projects: readonly Project
 }
 
 /** Where the box's words are kept: one place per subject. */
-export const draftKeyOf = (about: Subject | null): string => (about ? `one:${about.slug}:${threadKey(about.about)}` : "one");
+export const draftKeyOf = (about: Subject | null): string => (about ? `one:${about.slug}:${threadKey(about.about)}` : TALK_DRAFT);
 
 /**
  * The operator moves the box to another subject: the words they have

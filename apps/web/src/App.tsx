@@ -207,6 +207,8 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
   const diary = place.name === "diary";
   /** These show one thing at a time, and nothing floats over it. */
   const oneThing = place.name === "next" || place.name === "todo" || place.name === "brief" || place.name === "ask" || place.name === "everything" || place.name === "settings" || place.name === "releases";
+  /** The home screen has its own message box. The conversation still opens there, over nothing else in the corner. */
+  const bareCorner = calm || oneThing;
   const zenTalk = place.name === "zen-talk";
   const recapActive = recap.phase === "writing" || recap.phase === "voicing" || recap.phase === "playing";
   const { phase: recapPhase, stop: stopRecap } = recap;
@@ -290,13 +292,13 @@ function Shell({ labs, paired, recap, goal, onOffDuty, reservation }: { labs: bo
             )}
           </main>
         </Scope>
-        {place.name !== "remote" && !calm && !diary && !zenTalk && !oneThing && (
+        {place.name !== "remote" && (!calm || (one && world)) && !diary && !zenTalk && (
           // The bottom-right corner: the merge button beside the folded companion, neither over the other.
           // One landmark, so VoiceOver's rotor reaches both from anywhere.
           // While a question waits on the page, app.css reserves this corner row (.corner::before).
-          <aside className="corner" aria-label={`${coordinatorName()} and pull requests`}>
-            <MergeDock />
-            <Companion portfolio={portfolio.data ?? null} />
+          <aside className="corner" {...(bareCorner ? { role: "none" } : { "aria-label": `${coordinatorName()} and pull requests` })}>
+            {!bareCorner && <MergeDock />}
+            <Companion portfolio={portfolio.data ?? null} button={!bareCorner} />
           </aside>
         )}
         {/* "Catch me up" on every place, Zen's calm home too: the recap, read aloud where the operator is. */}

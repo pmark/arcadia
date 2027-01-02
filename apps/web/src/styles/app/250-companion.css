@@ -47,10 +47,6 @@
   outline: 2px solid var(--color-line-focus);
   outline-offset: 3px;
 }
-/* A card waits on the operator somewhere: the ring turns amber (notice, not interrupt). */
-.companion-fab[data-urgent]:not([data-open]) {
-  border: 3px solid var(--color-status-attention);
-}
 .companion-face {
   display: grid;
   place-items: center;
@@ -112,54 +108,100 @@
     opacity: 0;
   }
 }
+/* The one conversation (docs/design/one-conversation): the whole screen, or a column beside the page where both fit (client/ui.ts useTalkCovers). */
 .companion-panel {
   position: fixed;
   z-index: var(--elevation-overlay-z);
-  right: var(--corner-right);
-  bottom: var(--corner-row);
-  width: min(26rem, calc(100vw - 2 * var(--corner-right)));
-  max-height: calc(100dvh - var(--corner-row) - var(--size-target-min) - var(--space-gap-section));
+  inset: 0;
   /* Header and composer stay put; what's between scrolls. */
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding: var(--space-inset-card);
-  border-radius: var(--radius-sheet);
-  border: 1px solid var(--color-line-subtle);
-  background: var(--color-surface-raised);
+  background: linear-gradient(var(--color-surface-raised), var(--color-surface-raised)), var(--color-surface-canvas);
   color: var(--color-ink-primary);
-  box-shadow: var(--elevation-overlay-shadow);
-  backdrop-filter: blur(var(--blur-chrome));
+  user-select: text;
+  -webkit-user-select: text;
   animation: companion-open var(--motion-duration-settle) var(--motion-ease-enter);
-  transform-origin: bottom right;
 }
 @keyframes companion-open {
   from {
     opacity: 0;
-    transform: translateY(0.5rem) scale(0.98);
+    transform: translateY(0.5rem);
   }
 }
-@media (max-width: 700px) {
+html:has(.companion-panel) .companion-fab {
+  display: none;
+}
+@media (max-width: 1199px) {
+  /* The page behind stays where it was. */
+  html:has(.companion-panel) {
+    overflow: hidden;
+  }
+}
+@media (min-width: 1200px) {
+  :root:has(.companion-panel) {
+    --talk-room: min(var(--space-measure), 40vw);
+    --corner-right: calc(var(--talk-room) + max(var(--space-gap-group), env(safe-area-inset-right)));
+  }
   .companion-panel {
-    left: max(var(--space-gap-group), env(safe-area-inset-left));
-    width: auto;
+    inset-inline-start: auto;
+    width: var(--talk-room);
+    border-inline-start: 1px solid var(--color-line-subtle);
+    box-shadow: var(--elevation-overlay-shadow);
+  }
+  /* The page, and what floats over it, keep to their own side. */
+  .shell:has(.companion-panel) {
+    padding-inline-end: var(--talk-room);
+  }
+  .shell:has(.companion-panel) :is(.world-scene, .world-hint) {
+    inset-inline-end: var(--talk-room);
+  }
+  .shell:has(.companion-panel) :is(.caption-dock, .jump-end-page) {
+    left: calc((100% - var(--talk-room)) / 2);
+    max-width: calc(100% - var(--talk-room) - var(--space-gap-group));
   }
 }
 .companion-head {
-  align-items: center;
   flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-related);
+  padding: max(var(--space-gap-tight), env(safe-area-inset-top)) var(--space-gap-related) var(--space-gap-tight) var(--space-inset-card);
+  border-bottom: 1px solid var(--color-line-subtle);
+}
+.companion-who {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-gap-related);
+}
+.companion-who h2 {
+  margin: 0;
+}
+.companion-close {
+  flex: none;
+  min-width: var(--size-target-min);
 }
 .companion-body {
   flex: 1 1 auto;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
   overscroll-behavior: contain;
-  /* Room for focus rings inside the scroller. */
-  padding: var(--space-gap-tight);
-  margin: calc(var(--space-gap-tight) * -1);
+  padding: var(--space-gap-group) var(--space-inset-card);
 }
-.companion-composer,
-.companion-hint {
+/* A short conversation sits just above the words being written. */
+.companion-body > .companion-thread {
+  margin-top: auto;
+}
+.companion-panel > .ask-box {
+  flex: none;
+  padding: var(--space-gap-related) var(--space-inset-control) max(var(--space-inset-control), env(safe-area-inset-bottom));
+}
+.companion-composer {
   flex: none;
 }
 .companion-to {
@@ -182,7 +224,6 @@
   outline: 2px solid var(--color-line-focus);
   outline-offset: 2px;
 }
-.companion-list,
 .companion-thread {
   list-style: none;
   margin: 0;
@@ -190,29 +231,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-gap-tight);
-}
-.companion-item {
-  width: 100%;
-  font: inherit;
-  text-align: left;
-}
-.companion-item-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.companion-dot {
-  width: var(--space-gap-related);
-  height: var(--space-gap-related);
-  border-radius: var(--radius-round);
-  background: var(--color-intent-primary);
-  flex: none;
-}
-.companion-now {
-  padding-bottom: var(--space-gap-related);
-  border-bottom: 1px solid var(--color-line-subtle);
 }
 .companion-line {
   display: flex;
@@ -273,10 +291,6 @@
   outline: 2px solid var(--color-line-focus);
   outline-offset: 2px;
 }
-.companion-hint {
-  margin: 0;
-  color: var(--color-ink-secondary);
-}
 .convo-reply {
   align-self: flex-start;
 }
@@ -311,19 +325,38 @@
 .shell:has([aria-modal="true"]) :is(.companion-fab, .companion-peek, .companion-panel) {
   display: none;
 }
-/* The one conversation: each message's Project and thread, and Move between Projects. */
-.companion-mark {
-  color: var(--color-ink-secondary);
-  text-decoration: none;
-  overflow-wrap: anywhere;
+/* Each message's Project and thread, its time, and Move. */
+.companion-panel .companion-thread {
+  gap: var(--space-gap-group);
 }
-.companion-mark:hover,
-.companion-mark:focus-visible {
-  text-decoration: underline;
+.companion-mark {
+  text-decoration: none;
+  margin-bottom: 0;
+}
+.companion-mark b {
+  font-weight: var(--type-heading-weight);
+  color: var(--color-ink-primary);
+}
+.companion-line[data-from="operator"] > .companion-mark {
+  align-self: flex-end;
 }
 .companion-body .companion-earlier {
   align-self: center;
+  flex: none;
   min-height: var(--size-target-min);
+}
+.companion-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-gap-tight) var(--space-gap-related);
+  color: var(--color-ink-secondary);
+}
+.companion-line[data-from="operator"] > .companion-foot {
+  justify-content: flex-end;
+}
+.companion-answer {
+  align-self: flex-start;
 }
 .companion-move {
   flex-wrap: wrap;

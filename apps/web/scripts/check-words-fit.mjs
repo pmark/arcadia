@@ -170,6 +170,10 @@ async function visit(size, [name, [query, hash, saved = {}]]) {
     await page.getByLabel("Message Arcadia", { exact: true }).focus();
     await page.waitForTimeout(150);
     await check("say anything");
+    // The one conversation, filling the phone.
+    await page.getByRole("button", { name: "Open the conversation" }).click();
+    await page.locator(".companion-thread .companion-mark").first().waitFor();
+    await check("conversation");
   }
   await context.close();
 }

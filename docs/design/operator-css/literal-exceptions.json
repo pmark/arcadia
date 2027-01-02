@@ -296,9 +296,6 @@
     "- › .companion-fab:focus-visible › outline-offset": [
       "3px"
     ],
-    "- › .companion-fab[data-urgent]:not([data-open]) › border": [
-      "3px"
-    ],
     "- › .companion-badge › border": [
       "2px"
     ],
@@ -307,9 +304,6 @@
     ],
     "@keyframes companion-peek › 0% › transform": [
       "0.5rem"
-    ],
-    "- › .companion-panel › width": [
-      "26rem"
     ],
     "@keyframes companion-open › from › transform": [
       "0.5rem"

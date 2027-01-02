@@ -54,6 +54,8 @@ export interface AskBoxProps {
   to?: string;
   /** Sent, to this Project (the routed one when slug was null). */
   onSent?: (slug: string) => void;
+  /** On its way to this Project: the conversation can open to show it. */
+  onSending?: (slug: string) => void;
   /** The words opened a screen instead of being sent, so a panel over the page can fold away. */
   onWent?: () => void;
   /** Who answers, for labels: "Rowan". */
@@ -103,7 +105,7 @@ export interface AskBoxProps {
 /** What "Return to …" calls the place it goes back to. */
 export const returnWord = (about: About): string => (about.kind === "topic" ? "thread" : about.kind);
 
-export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name, projectTitle, titleOf, placeholder, label, field, id, rows = 2, back = null, draftKey, onWriting, onWent, mustPick = false, projectChoices, zenPage }: AskBoxProps) {
+export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, onSending, name, projectTitle, titleOf, placeholder, label, field, id, rows = 2, back = null, draftKey, onWriting, onWent, mustPick = false, projectChoices, zenPage }: AskBoxProps) {
   const { send, busy, pending } = useTalk();
   const source = useSource();
   /** The Zen composer: this box's words on a full screen (components/ZenComposer.tsx). */
@@ -253,6 +255,7 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, name
     kept.clearRecovered();
     setText("");
     setAsking(null);
+    onSending?.(to);
     const sent = await send(to, words, { about: what ?? undefined, pictures: ready }).catch(() => false as const);
     if (!sent && !hostReachable() && ready.length === 0 && queueMessage({ slug: to, words, ...(what ? { about: what } : {}), from: slug ?? "*" })) {
       // No connection: it waits on this device and goes by itself when the host is back (client/outbox.ts).

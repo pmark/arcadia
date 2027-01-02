@@ -13,8 +13,8 @@ import type { About } from "../contract/operator.ts";
  * mark (client/composer.ts askMark) and the page's scroll then.
  */
 export type Arrival = { slug: string; about: About; label: string; back: string; mark?: string; y?: number };
-type Ui = { dock: boolean; switcher: boolean; arrival: Arrival | null };
-let state: Ui = { dock: false, switcher: false, arrival: null };
+type Ui = { dock: boolean; switcher: boolean; arrival: Arrival | null; /** The one conversation is open (components/Companion.tsx). */ talk: boolean };
+let state: Ui = { dock: false, switcher: false, arrival: null, talk: false };
 const subs = new Set<() => void>();
 
 export function setUi(next: Partial<Ui>): void {
@@ -42,7 +42,14 @@ export function useUi(): Ui {
 export const usePhone = (): boolean => useMedia(PHONE_QUERY);
 
 /** Too narrow for the header's places and every tool side by side: the tools fold into the More menu, as on a phone. */
-export const useNarrowHeader = (): boolean => useMedia("(max-width: 1679px)");
+export const useNarrowHeader = (): boolean => {
+  const narrow = useMedia("(max-width: 1679px)");
+  // The conversation beside the page takes a column of its own.
+  return useUi().talk || narrow;
+};
+
+/** Too narrow to keep a page beside the conversation: it fills the screen (styles: 250-companion.css). */
+export const useTalkCovers = (): boolean => useMedia("(max-width: 1199px)");
 
 function useMedia(media: string): boolean {
   const query = () => window.matchMedia?.(media);
