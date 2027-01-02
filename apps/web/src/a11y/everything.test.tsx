@@ -71,6 +71,17 @@ it("shows what is moving by project, links to every detailed screen, and has no 
   expect(found.violations.map(({ id }) => id)).toEqual([]);
 });
 
+it("offers each way back once on a wide screen", async () => {
+  await draw("#/everything");
+  const places = document.querySelector(".places")!;
+  // Back would go to Projects, which stands beside it.
+  expect(places.querySelector(".back-button")).toBeNull();
+  expect(places.querySelectorAll(".zen-back")).toHaveLength(1);
+  expect([...places.querySelectorAll(".seg-item")].map(({ textContent }) => textContent.replace(/\s*\d+$/, ""))).toEqual(["Everything", "Projects"]);
+  await draw("#/releases");
+  expect(document.querySelector(".places .back-button")).not.toBeNull();
+});
+
 it("says plainly when the projects can't be read, and never that nothing needs the operator", async () => {
   const source = createFixtureSource({ latencyMs: 0 });
   await draw("#/everything", { ...source, portfolio: () => Promise.reject(new Error("The Mac is asleep.")) });
@@ -142,4 +153,21 @@ it("keeps the header's number and the page's the same when finished changes arri
   await settle(); await settle();
   expect(number(line())).toBe(before + 3);
   expect(badge()).toBe(before + 3);
+});
+
+it("opens several requests with one cause as one, answered together, and puts them off together", async () => {
+  const source = createFixtureSource({ latencyMs: 0 });
+  const [one] = await source.cards({ open: true });
+  const stopped = ["a", "b"].map((id) => ({ ...one, id: `bill-${id}`, kind: "failed" as const, title: `Ship part ${id}`, body: "The job was not started because recent account payments have failed.", answer: null, options: [{ id: "unblocked", label: "Try again", consequence: "" }, { id: "set-aside", label: "Set aside", consequence: "" }] }));
+  await draw("#/everything", { ...source, cards: () => Promise.resolve(stopped), workPriority: () => Promise.resolve(ordered([])) });
+  const fold = [...document.querySelectorAll<HTMLDetailsElement>("[aria-labelledby=everything-needs] details")].find(({ textContent }) => textContent?.includes("GitHub needs a payment"))!;
+  expect(fold.textContent).toContain("2 things are waiting on this");
+  expect(fold.querySelector('a[href="https://github.com/settings/billing"]')).not.toBeNull();
+  const before = badge();
+  const press = (words: string) => act(async () => [...fold.querySelectorAll("button")].find(({ textContent }) => textContent === words)!.click());
+  expect([...fold.querySelectorAll("button")].map(({ textContent }) => textContent)).toEqual(["It's fixed", "Not now"]);
+  await press("Not now");
+  await settle();
+  expect(badge()).toBe(before - 1);
+  expect(document.querySelector(".everything")?.textContent).toContain("You put off 1");
 });

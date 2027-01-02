@@ -65,6 +65,7 @@ import { One } from "./views/One.tsx";
 import { World } from "./views/World.tsx";
 import { oneScreenOn, worldOn } from "./client/oneScreen.ts";
 import { BackButton } from "./components/BackButton.tsx";
+import { backTarget, useTrail } from "./client/back.ts";
 import { UpdateButton, UpdateStatus, updateLabel } from "./components/UpdateButton.tsx";
 import { useAppUpdate, useUpdating } from "./client/appUpdate.ts";
 import { workingNow } from "./design/activeTasks.ts";
@@ -321,7 +322,8 @@ function Places() {
   const project = place.name === "project" ? p?.projects.find((x) => x.slug === place.slug) : undefined;
   // What needs the operator, as the home screen and Everything count it: in amber, and never as zero.
   const waiting = useNeedCount() ?? 0;
-  const calmHome = isZenHome(place, useSavedHome());
+  const savedHome = useSavedHome();
+  const calmHome = isZenHome(place, savedHome);
   // The app is talking to the host: the home mark sends out a ping (eye only; nothing is announced).
   // An update under way pings it too, until the page is back on the new build.
   const talking = useNetworkBusy();
@@ -336,11 +338,15 @@ function Places() {
   // The Focus Board counts its own steps and cards, so it shows that number alone.
   const badge = waiting > 0 && place.name !== "board";
   const tabs = !calmHome && (tab || (!phone && detail));
+  // On a desk, Back to a place that has its own way beside it would be the same way twice. A new
+  // project being written keeps it, because Back asks before the words are lost.
+  const back = backTarget(useTrail());
+  const beside = !phone && !calmHome && place.name !== "remote" && place.name !== "new" && ((isZenHome(back, savedHome) && !(back.name === "board" && back.home === "start")) || (tabs && (back.name === "portfolio" || back.name === "everything")));
   const markToZen = phone && !calmHome && place.name !== "remote";
   return (
     <nav className="places" aria-label="Places" data-busy={busy ? "" : undefined} data-place={place.name}>
       {/* First in the header, so a phone with no browser back can go back. */}
-      {!(phone && tabs) && <BackButton place={place} portfolio={p ?? null} />}
+      {!(phone && tabs) && !beside && <BackButton place={place} portfolio={p ?? null} />}
       <a className="place place-home" href={href({ name: "board", step: null, ...(markToZen ? { home: "zen" as const } : {}) })} aria-label={markToZen ? "arcadia: Back to the calm view" : "arcadia: Home"}>
         <Scope kind="portfolio" brand={p?.brand ?? null}>
           {p?.brand ? (

@@ -492,7 +492,9 @@ const answeredAs = (card: DecisionCard) => `${card.id}:${card.selectionRevision 
  * reach one of them says so, and trying again answers what is still open then,
  * shown on screen.
  */
-export function OneCause({ cause: whole, projects, projectOf, onLater }: { cause: Cause; projects: ProjectSummary[]; projectOf: (slug: string | null) => ProjectSummary | null; onLater: () => void }) {
+export function OneCause({ cause: whole, projects, projectOf, onLater, inList = false }: { /** One row of a longer list: it has a heading of its own level and no panel. */ inList?: boolean; cause: Cause; projects: ProjectSummary[]; projectOf: (slug: string | null) => ProjectSummary | null; /** Left out where it was put off already. */ onLater?: () => void }) {
+  const Heading = inList ? "h3" : "h1";
+  const panel = inList ? "stack" : "panel zen-panel stack";
   const source = useSource();
   const overHttp = useOverHttp();
   const bump = useBump();
@@ -545,11 +547,11 @@ export function OneCause({ cause: whole, projects, projectOf, onLater }: { cause
   );
   if (soon || over) {
     return (
-      <section className="panel zen-panel stack" aria-labelledby="one-front">
-        <h1 id="one-front" className="t-title row zen-sentence" tabIndex={-1}>
+      <section className={panel} aria-labelledby="one-front">
+        <Heading id="one-front" className="t-title row zen-sentence" tabIndex={-1}>
           <StatusGlyph status={soon?.kind === "failed" ? "failed" : "done"} size="lg" />
           <span role="status">{soon?.kind === "failed" ? "That didn't go through." : count === 1 ? "Good. Arcadia tries it again now." : "Good. Arcadia tries them all again now."}</span>
-        </h1>
+        </Heading>
         {soon?.kind === "waiting" && (
           <button type="button" className="btn btn-large" onClick={() => undoAnswer(key)}>
             Undo
@@ -576,11 +578,14 @@ export function OneCause({ cause: whole, projects, projectOf, onLater }: { cause
     );
   }
   return (
-    <section className="panel zen-panel stack" aria-labelledby="one-front">
-      <h1 id="one-front" className="t-title zen-sentence" tabIndex={-1}>
-        {cause.title}
-      </h1>
-      <p className="zen-line">{cause.body}</p>
+    <section className={panel} aria-labelledby="one-front">
+      {/* In a list, the row it opens from has said the title. */}
+      {inList ? <p id="one-front" tabIndex={-1}>{cause.body}</p> : <>
+        <h1 id="one-front" className="t-title zen-sentence" tabIndex={-1}>
+          {cause.title}
+        </h1>
+        <p className="zen-line">{cause.body}</p>
+      </>}
       <div className="stack zen-choices">
         <a className="btn btn-primary btn-large" href={cause.link.url} target="_blank" rel="noreferrer">
           {cause.link.label}
@@ -589,11 +594,13 @@ export function OneCause({ cause: whole, projects, projectOf, onLater }: { cause
           It's fixed
         </button>
       </div>
-      <div className="row one-quiet">
-        <button type="button" className="btn btn-quiet" onClick={onLater}>
-          Not now
-        </button>
-      </div>
+      {onLater && (
+        <div className="row one-quiet">
+          <button type="button" className="btn btn-quiet" onClick={onLater}>
+            Not now
+          </button>
+        </div>
+      )}
       {waiting}
     </section>
   );

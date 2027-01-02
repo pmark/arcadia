@@ -90,15 +90,14 @@ it("says what is left to do when a settle applied but didn't finish, and drops a
   expect(await source.cards({ open: true })).toEqual([]);
 });
 
-it("shows a pending Ask as an open card that turns the weather amber", async () => {
+it("shows a pending Ask as an open card, and leaves the health mark to say how Arcadia is doing", async () => {
   const pending = [ask("agentask_874164f9065017528d", "2026-12-16T20:33:00Z")];
   const { source } = setUp(pending);
   const cards = await ROUTES.cards.call(source, {}, new URLSearchParams("open=true")) as { id: string; options: { id: string }[]; project: string }[];
   expect(cards).toEqual([expect.objectContaining({ id: `${ASK_CARD_PREFIX}agentask_874164f9065017528d`, project: "arcadia" })]);
   expect(cards[0].options.map((o) => o.id)).toEqual(["accept", "reject"]);
   const weather = await source.weather();
-  expect(weather.health).toBe("attention");
-  expect(weather.line).toBe("1 card waits for you.");
+  expect(weather).toMatchObject({ health: "idle", line: "Autopilot is off." });
 });
 
 it("settles the Ask on Accept, and the card is gone afterwards", async () => {
@@ -166,9 +165,8 @@ it("shows the last list while a slow read runs, asks for it once, and drops an A
   at += 60_000;
   let finish!: (items: AgentAskPendingItem[]) => void;
   list = new Promise((done) => { finish = done; });
-  const [cards, weather] = await Promise.all([source.cards({ open: true }), source.weather()]);
+  const [cards] = await Promise.all([source.cards({ open: true }), source.weather()]);
   expect(ids(cards)).toEqual(["agentask_one"]);
-  expect(weather.health).toBe("attention");
   expect(reads).toBe(2);
   // Settled while the slow read, begun before it, still holds it.
   await source.answerCard(`${ASK_CARD_PREFIX}agentask_one`, { optionId: "accept" });

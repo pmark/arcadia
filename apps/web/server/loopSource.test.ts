@@ -122,13 +122,19 @@ describe("loop source", () => {
   });
 
   it("builds the portfolio from LoopApi with needs-you first-class", async () => {
-    const source = createLoopSource(fakeLoop(repo), { conversationsDir: convDir });
+    const loop = fakeLoop(repo);
+    const source = createLoopSource(loop, { conversationsDir: convDir });
     const p = await source.portfolio();
     expect(p.projects.find((x) => x.slug === "ppn")?.health).toBe("attention");
     expect(p.projects.find((x) => x.slug === "rebuster")).toMatchObject({ paused: true, summary: "Paused." });
     const w = await source.weather();
-    // The one rule for amber: every open card with options counts, the given-up failure card (Retry / Set aside) included.
-    expect(w).toMatchObject({ health: "attention", line: "5 cards wait for you." });
+    // How Arcadia is doing, never a second count of what needs the operator; a failure whose card asks them is no alarm as well.
+    // Requests are open about other things, and hide nothing: one failed task has no card.
+    expect(w.reasons).toContain("1 failed tasks");
+    expect(w.health).toBe("failed");
+    expect(w.line).not.toMatch(/for you|needs? you/);
+    for (const { tasks } of loop.projects) for (const t of tasks) if (t.status === "failed" && !loop.cards.some((c) => c.taskId === t.id)) t.status = "done";
+    expect((await source.weather()).health).toBe("idle");
   });
 
   it("reads cards once for all projects and respects open and answered failure cards", async () => {

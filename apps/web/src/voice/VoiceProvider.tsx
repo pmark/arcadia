@@ -15,7 +15,7 @@
  *   a caption, never unprompted speech (§3.7).
  */
 import { withoutCode } from "../design/titles.ts";
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { About, DecisionCard, LoopProject } from "../contract/operator.ts";
 import { parseThreadKey, type ThreadSummary } from "../contract/threads.ts";
 import { readThreads } from "../client/threads.ts";
@@ -35,7 +35,10 @@ import { useSession } from "../client/session.tsx";
 import { placeLabel, useHandoff } from "../client/handoff.ts";
 import { rememberedPairs } from "../client/pairing.ts";
 import { HELP_SENTENCE, matchProject, parse, resolveOption, type Command } from "./grammar.ts";
-import { cardSentence, confirmSentence, earlierSentence, planStartResult, planStartSentence, portfolioSummary, projectSentence, replyReadBack, threadSentence } from "./sentences.ts";
+import { cardSentence, confirmSentence, earlierSentence, frontSentence, planStartResult, planStartSentence, portfolioSummary, projectSentence, replyReadBack, threadSentence } from "./sentences.ts";
+import { waitsOnYou } from "../design/brief.ts";
+import { needsSentence, NEEDS_UNKNOWN, type Needs } from "../views/one.ts";
+import { useNeeds } from "../views/oneFacts.ts";
 import { startRefusal } from "../design/plans.ts";
 import { earcon, listenOnce, recognitionAvailable, speak, speechAvailable, stopSpeaking, type Earcon, type Listening } from "./speech.ts";
 import { receiptHerald } from "../design/receipt.ts";
@@ -124,6 +127,15 @@ export function taskWords(text: string): string {
   return text.replace(/\s*:\s*/g, " ").replace(/-{2,}/g, " ").replace(/@/g, " at ").replace(/\s+/g, " ").trim();
 }
 
+/** Keeps what needs the operator at hand for the voice, without drawing the app again with every read. */
+function Heed({ into }: { into: { current: Needs } }) {
+  const needs = useNeeds();
+  useLayoutEffect(() => {
+    into.current = needs;
+  });
+  return null;
+}
+
 export function VoiceProvider({ enabled, children }: { enabled: boolean; children: ReactNode }) {
   if (!enabled) return <>{children}</>;
   return <Voice>{children}</Voice>;
@@ -175,6 +187,8 @@ function Voice({ children }: { children: ReactNode }) {
   const repliesOn: "phone" | "stage" = speakOn === "stage" && stageHere ? "stage" : "phone";
   const repliesOnRef = useRef(repliesOn);
   repliesOnRef.current = repliesOn;
+  /** What needs the operator, as the screen has it: its number is the one said. */
+  const needsRef = useRef<Needs>(NEEDS_UNKNOWN);
   const handoffRef = useRef(handoff);
   handoffRef.current = handoff;
 
@@ -286,6 +300,13 @@ function Voice({ children }: { children: ReactNode }) {
     return { list, index: i < 0 ? 0 : i };
   };
 
+  /** The card just named is the one an answer is for. When something else was named, no card is, so an answer names its card first. */
+  const focusFirst = (needs: Needs): boolean => {
+    const card = needs.first?.kind === "ask" && (!overHttp || hostReachable()) ? needs.first.card.id : null;
+    setFocusCardId(card);
+    return card !== null;
+  };
+
   const readCard = (list: DecisionCard[], index: number) => {
     const card = list[index];
     setFocusCardId(card.id);
@@ -379,24 +400,24 @@ function Voice({ children }: { children: ReactNode }) {
           const zen = zenState(p, list, priority ? eligible : undefined, priority?.unread, priority?.ranked);
           const top = priority?.ranked[0];
           const live = !overHttp || homeReadsLive();
-          if (live && top?.target.kind === "card") setFocusCardId(top.target.id);
+          setFocusCardId(live && top?.target.kind === "card" ? top.target.id : null);
           // As Zen shows it: "There's a next step" only when nothing counts as needing the operator.
           const lead = top && top.target.kind !== "card" && zen.asks.length + zen.steps.length === 0 ? { sentence: "There’s a next step.", line: zenWords(top.title, p.projects) ?? "There’s work ready to review." } :
             held.length > 0 && zen.sentence === "All calm." ? { sentence: "Open requests are waiting for verification.", line: "" } : zen;
           // Hearing the summary acknowledges nothing: only an explicit "Got it" does.
           return say(`${live ? "" : "Saved status. "}${tellMe(lead, finishedLine(p.projects, lastLooked(now), now))}`);
         }
-        if (list[0] && (!overHttp || hostReachable())) setFocusCardId(list[0].id);
-        // Stopped plans in the host's shared order; without it, the one that frees the most leads.
-        return say(portfolioSummary(p, list, priority?.ranked) + (list.length ? " Say read the card to hear it." : ""));
+        const needs = needsRef.current;
+        return say(portfolioSummary(p, needs) + (focusFirst(needs) ? " Say read the card to hear it." : ""));
       }
       case "brief": {
         // Reading changes nothing, so it never waits for a yes (docs/design/calm/README.md §3.6).
         if (!source.brief) return say("This host can't compose the morning brief yet.", "refused");
         const brief = await source.brief();
-        const firstCard = brief.needYou[0]?.kind === "card" ? brief.needYou[0] : undefined;
-        if (firstCard) setFocusCardId(firstCard.id);
-        return say(brief.spoken + (firstCard ? " Say read the card to hear it." : ""));
+        const needs = needsRef.current;
+        // The host can't know what was put off on this device, so what comes first is the screen's to say.
+        const lines = [...(needs.first ? [frontSentence(needs.first, titleOf)] : []), ...brief.lines.filter((line) => !waitsOnYou(line))];
+        return say([brief.headline, needsSentence(needs), ...lines].join(" ") + (focusFirst(needs) ? " Say read the card to hear it." : ""));
       }
       case "project-summary": {
         const slug = cmd.slug ?? currentSlug();
@@ -406,13 +427,13 @@ function Voice({ children }: { children: ReactNode }) {
       }
       case "read-card": {
         const { list, index } = await focused();
-        if (list.length === 0) return say("Nothing needs you.");
+        if (list.length === 0) return say("No card is waiting for an answer.");
         return readCard(list, index);
       }
       case "next-card":
       case "previous-card": {
         const { list, index } = await focused();
-        if (list.length === 0) return say("Nothing needs you.");
+        if (list.length === 0) return say("No card is waiting for an answer.");
         if (list.length === 1) return say("That's the only card. " + cardSentence(list[0], titleOf(list[0].project)));
         const step = cmd.kind === "next-card" ? 1 : -1;
         return readCard(list, (index + step + list.length) % list.length);
@@ -426,9 +447,11 @@ function Voice({ children }: { children: ReactNode }) {
           const names = card.options.map((o, i) => `${i + 1}, ${o.label}`).join("; ");
           return say(`I couldn't match that to an option. The options are ${names}.`, "refused");
         }
+        // A card that wasn't the one last read is named first, so a yes never answers a question that wasn't heard.
+        const unheard = card.id !== focusRef.current ? `For “${withoutCode(card.title).replace(/[.?!]+$/, "")}”. ` : "";
         setFocusCardId(card.id);
         const optionIndex = card.options.indexOf(option);
-        return propose({ kind: "answer", card, optionIndex }, confirmSentence(card, optionIndex));
+        return propose({ kind: "answer", card, optionIndex }, unheard + confirmSentence(card, optionIndex));
       }
       case "seen": {
         const all = (await source.cards({ open: false })).filter((c) => !c.answer && c.options.length === 0);
@@ -457,7 +480,7 @@ function Voice({ children }: { children: ReactNode }) {
           setFocusCardId(null);
           if (answered.answer?.refused?.length) return say("Arcadia refused that choice. Check the card for details.", "refused");
           const rest = (await openCards()).length;
-          return say(`Answered: ${option.label}.${rest ? ` ${rest === 1 ? "One card is" : `${rest} cards are`} left.` : " Nothing else needs you."}`, "done");
+          return say(`Answered: ${option.label}.${rest ? ` ${rest === 1 ? "One card is" : `${rest} cards are`} left.` : " No other card is waiting."}`, "done");
         }
         if (p.kind === "add-task") {
           await source.addTask(p.slug, p.text);
@@ -546,8 +569,8 @@ function Voice({ children }: { children: ReactNode }) {
         if (t.kind === "portfolio") {
           const stage = goOnStage({ name: "portfolio" }, "the portfolio");
           if (!stage) go({ name: "portfolio" });
-          const [p, list, order] = await Promise.all([source.portfolio(), openCards(), source.workPriority?.().catch(() => null)]);
-          return say(`${stage ? `Showing the portfolio on ${stage}.` : "Portfolio."} ${portfolioSummary(p, list, order?.ranked)}`);
+          const p = await source.portfolio();
+          return say(`${stage ? `Showing the portfolio on ${stage}.` : "Portfolio."} ${portfolioSummary(p, needsRef.current)}${focusFirst(needsRef.current) ? " Say read the card to hear it." : ""}`);
         }
         if (t.kind === "remote") {
           go({ name: "remote" });
@@ -841,5 +864,10 @@ function Voice({ children }: { children: ReactNode }) {
     },
     repliesOn
   };
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+  return (
+    <Ctx.Provider value={value}>
+      <Heed into={needsRef} />
+      {children}
+    </Ctx.Provider>
+  );
 }

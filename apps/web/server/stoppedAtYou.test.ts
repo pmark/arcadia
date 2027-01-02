@@ -15,6 +15,7 @@ import { createLoopSource } from "./loopSource.ts";
 import { inWorkOrder, needsYouCount, needsYouNow, portfolioSteps, stepsNeedingYou } from "../src/design/attention.ts";
 import { NeedsYou } from "../src/views/Portfolio.tsx";
 import { portfolioSummary } from "../src/voice/sentences.ts";
+import { frontsOf, needsOf } from "../src/views/one.ts";
 import { zenState } from "../src/views/zen.ts";
 import { LoopApi } from "../../../src/loop/api.ts";
 import { raiseCard } from "../../../src/loop/cards.ts";
@@ -127,9 +128,11 @@ describe("a plan stopped at the operator's own step", () => {
     expect(needsYouCount(open, portfolioSteps(portfolio))).toBe(3);
     expect(portfolio.projects.find((p) => p.slug === "garden")).toMatchObject({ health: "attention", yourSteps: [{ title: "Sign the payment form", plan: { title: "Plant the beds" } }] });
     expect(portfolio.projects.find((p) => p.slug === "shop")!.yourSteps).toEqual([]);
-    expect((await source.weather()).line).toBe("3 things wait for you.");
+    // The health mark says how Arcadia is doing, and leaves the number to the badge beside it.
+    expect((await source.weather()).line).not.toMatch(/for you|needs? you/);
     const brief = await source.brief!({ timeZone: "UTC" });
-    expect(brief.headline).toBe("Good afternoon. 3 things need you.");
+    // The count is the device's to say: what was put off is kept there.
+    expect(brief.headline).toBe("Good afternoon.");
     expect(brief.needYou).toHaveLength(3);
     // It says the plan stopped at the operator and names what waits on it, whichever line carries it.
     expect(brief.spoken).toMatch(/“Plant the beds”(?: in Garden)? has stopped at (?:your step “Sign the payment form”|it); “Ship the shop” and 1 more step wait on it\./);
@@ -143,7 +146,8 @@ describe("a plan stopped at the operator's own step", () => {
     const row = renderToStaticMarkup(createElement(NeedsYou, { cards: open.filter(needsYouNow), steps: stepsNeedingYou(open, portfolioSteps(portfolio)), portfolio, focusId: null }));
     expect(row).toContain("Needs you: 3 things.");
     expect(row).toContain(portfolio.projects.find((p) => p.slug === "garden")!.yourSteps![0].code);
-    expect(portfolioSummary(portfolio, open)).toMatch(/^3 things need you\./);
+    const { fronts } = frontsOf(open, await source.workPriority!(), { on: false, waiting: 0 });
+    expect(portfolioSummary(portfolio, needsOf(fronts, new Set(), true))).toMatch(/^3 things need you\. First, in /);
   });
 
   // Issue #3984: in record order the garden's plan comes first, but the shop's frees more, so the shared order leads with it.
@@ -166,7 +170,8 @@ describe("a plan stopped at the operator's own step", () => {
     expect(brief.needYou.map((row) => row.id)).toEqual([lead, other]);
     expect(brief.lines[1]).toMatch(/^First for you in Shop: your step “Sign the payment form”\. “Launch the shop” has stopped at it/);
     expect(brief.spoken).toContain("“Plant the beds” in Garden has stopped at your step");
-    expect(portfolioSummary(portfolio, [], order)).toContain("First, in Shop: “Launch the shop” waits on your step");
+    const { fronts } = frontsOf([], await source.workPriority!(), { on: false, waiting: 0 });
+    expect(portfolioSummary(portfolio, needsOf(fronts, new Set(), true))).toMatch(/^2 things need you\. First, in Shop: Sign the payment form\./);
     expect(zenState(portfolio, [], undefined, false, order).line).toMatch(/^Shop: /);
     const ordered = inWorkOrder(stepsNeedingYou([], portfolioSteps(portfolio)), order);
     const row = renderToStaticMarkup(createElement(NeedsYou, { cards: [], steps: ordered, portfolio, focusId: null }));

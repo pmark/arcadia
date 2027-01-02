@@ -9,7 +9,7 @@ import { useHomeReadRetry, useHomeReadsLive, useHostReachable } from "../client/
 import { usePrFlow } from "../client/prFlow.ts";
 import { useWorkPriority } from "../components/WorkPriority.tsx";
 import { useSitesWaiting } from "../client/siteWaiting.ts";
-import { frontsOf, needCount, withSites, withStopped } from "./one.ts";
+import { frontsOf, needsOf, NEEDS_UNKNOWN, withSites, withStopped, type Needs } from "./one.ts";
 
 /** The requests and what they were read from. It only reads; the home screens' retries are useOneFacts'. */
 function useFronts() {
@@ -41,9 +41,9 @@ export function useOneFacts() {
   return { ...facts, overHttp, connected, live };
 }
 
-/** The one count, for a screen that only shows the number. Null when it can't say: nothing read yet, or a zero it isn't sure of. */
-export function useNeedCount(): number | null {
-  const { ready, known, unsure, fronts } = useFronts();
+/** What needs the operator, for what only tells it: the header's number, the voice. */
+export function useNeeds(): Needs {
+  const { ready, known, unsure, fronts, held } = useFronts();
   const [later, setLater] = useState(() => loadLater().later);
   useEffect(() => {
     const again = () => setLater(loadLater().later);
@@ -51,9 +51,11 @@ export function useNeedCount(): number | null {
     laterWatchers.add(again);
     return () => void laterWatchers.delete(again);
   }, []);
-  const count = ready ? needCount(fronts, later) : 0;
-  return count > 0 || (known && !unsure) ? count : null;
+  return ready ? needsOf(fronts, later, known && !unsure, held) : NEEDS_UNKNOWN;
 }
+
+/** The one count. Null when it can't say: nothing read yet, or a zero it isn't sure of. */
+export const useNeedCount = (): number | null => useNeeds().count;
 
 const LATER_KEY = "arcadia.one.later";
 

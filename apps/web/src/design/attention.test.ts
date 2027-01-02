@@ -40,8 +40,8 @@ const AUDITED: Record<string, number> = {
   "src/views/Crew.tsx": 1,
   "src/views/One.tsx": 1,
   "src/views/crewGraph.ts": 1,
-  "server/loopSource.ts": 2,
-  "src/fixtures/source.ts": 2,
+  "server/loopSource.ts": 1,
+  "src/fixtures/source.ts": 1,
   "src/views/ambient.ts": 2,
   "src/fixtures/ambient.ts": 3
 };

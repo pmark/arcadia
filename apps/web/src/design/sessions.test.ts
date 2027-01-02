@@ -10,8 +10,8 @@ const titleOf = (slug: string) => view.projects.find((p) => p.slug === slug)?.ti
 
 describe("Sessions words and sums", () => {
   it("says the state in one sentence", () => {
-    expect(sessionsSummary(2, 3, 1)).toBe("2 agents are working, 3 things need you and 1 is stuck.");
-    expect(sessionsSummary(0, 0, 0)).toBe("No agent is working and nothing needs you.");
+    expect(sessionsSummary(2, 3, 1)).toBe("2 agents are working, 3 things here need you and 1 is stuck.");
+    expect(sessionsSummary(0, 0, 0)).toBe("No agent is working and nothing here needs you.");
   });
 
   it("rounds tokens and time without a jump at the edge", () => {

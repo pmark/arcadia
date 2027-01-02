@@ -11,9 +11,9 @@ description: Every place the operator app can draw amber (status `attention`, th
 - `needsYouNow`: a card with options and no answer. That covers a question, a permission, a given-up failure (Retry / Set aside) and a "Start it?" card.
 - `stepsNeedingYou`: a plan stopped at the operator's own step. The host lists them (`stoppedAtYou` in `src/loop/operatorSteps.ts`, on each `ProjectSummary` as `yourSteps`): the operator step whose turn has come in a started plan. Not counted: a step in a paused, held ("for now") or back-burner plan or a paused project, a later step, a step whose Focus Board row is parked or done, and a Focus Board step with no plan behind it. A step and an open card about the same task count once, as the card.
 
-The header's badge, Portfolio, Everything and the home screen now share `needCount` (`apps/web/src/views/one.ts`; see README §"One number").
+The header's badge, Portfolio, Everything, the spoken summary, the spoken brief, the voice menu and the home screen share `needCount` (`apps/web/src/views/one.ts`; see README §"One number").
 
-`needsYouCount(cards, steps)` is the number everywhere else. The weather, Zen, the brief and the voice summary count with it, so they say the same number. On Focus itself (issue 3990) the "Needs you" index, its listeners' line, each folded project's count and the since-you-were-away line say it too, and the index lists the stopped plans after the cards; Remote, the switcher and the companion still list cards only.
+`needsYouCount(cards, steps)` is the Focus Board's own number. The weather counts nothing: it says how Arcadia is doing, beside the badge. On Focus itself (issue 3990) the "Needs you" index, its listeners' line, each folded project's count and the since-you-were-away line say it too, and the index lists the stopped plans after the cards; Remote, the switcher and the companion still list cards only.
 
 **Kept by exception:** the merge button (`MergeDock`) is amber when pull requests wait on the operator's merge or archive. That is not a card, but only the operator may merge (agents never do), so it does need him now. Folding merge waits into a card, or dropping the amber, is the operator's call (see "Open" below).
 
@@ -47,8 +47,8 @@ Counts are occurrences of the literal `"attention"` in the file, as the test cou
 | `src/views/Crew.tsx` | 1 | A persona's count turns amber when one of its tasks is at `needs-you` | yes | keep |
 | `src/views/One.tsx` | 1 | The one warning beside the box while the operator writes: an urgent request that arrived meanwhile (triage level 1, or a consequence due within 12 hours) | yes: only an open request ranked urgent by the host | keep |
 | `src/views/crewGraph.ts` | 1 | Rollup order | — | keep (vocabulary) |
-| `server/loopSource.ts` | 2 | Weather and a project's health | yes: any open card or plan stopped at the operator (`needsYouCount`), so a given-up failure card counts too (was `needs-you` only, L6) and so does a plan waiting on the operator's step (L12) | keep |
-| `src/fixtures/source.ts` | 2 | The fixtures' weather and project health, same rule as the host | yes | keep |
+| `server/loopSource.ts` | 1 | A project's health | yes: any open card or plan stopped at the operator, so a given-up failure card counts too (was `needs-you` only, L6) and so does a plan waiting on the operator's step (L12) | keep |
+| `src/fixtures/source.ts` | 1 | The fixtures' project health, same rule as the host | yes | keep |
 | `src/views/ambient.ts` | 2 | The room display's urgent projects (a project's health from the host, so `needsYouCount`) and the ▲ beside its "need you" total | yes | keep |
 | `src/fixtures/ambient.ts` | 3 | The seeded room-display portfolio: the one urgent place's health, its one open card | yes | keep (fixture) |
 
