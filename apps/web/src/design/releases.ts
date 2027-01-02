@@ -36,8 +36,8 @@ export function releasesSentence(view: ReleasesView): string {
   return `${countWords(week.count)} this week${from.length > 0 ? `: ${from.join(", ")}` : ""}.`;
 }
 
-/** A build's own code ("3c9f250cc78b", "page-3c9f250cc78b") or a bare date, which tells an operator nothing the time doesn't. */
-const CODE = /^(?:page-)?(?=[0-9a-f]*[a-f])[0-9a-f]{6,40}$|^\d{4}-\d{2}-\d{2}/i;
+/** A build's own code ("3c9f250cc78b", "page-3c9f250cc78b") or a bare date or time, which tells an operator nothing the time doesn't. */
+const CODE = /^(?:page-)?(?=[0-9a-f]*[a-f])[0-9a-f]{6,40}$|^\d{4}-\d{2}-\d{2}[\dtz:._+-]*$/i;
 /** Words that only say a release happened: two codes, a bare date, a merge. */
 const EMPTY = [/^\S+ → \S+$/, /^Release \d{4}-\d{2}-\d{2}(?: \(\d+\))?$/, /^Merge (?:pull request|branch) /];
 

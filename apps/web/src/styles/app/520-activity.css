@@ -241,6 +241,23 @@ details.activity-item[open] > .activity-item-line .step-line {
   .activity-detail {
     padding-inline-start: var(--space-inset-control);
   }
+  .activity-day .step-row.compact .step-line {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    white-space: normal;
+  }
+  /* The title keeps the width; the time goes under it. */
+  .activity-day .step-row.compact .activity-time {
+    flex-basis: 100%;
+    margin-inline: calc(var(--size-target-min) / 2) 0;
+    text-align: start;
+  }
+  .activity-day .step-row.compact .step-title {
+    display: block;
+    flex: 1;
+    overflow: visible;
+    overflow-wrap: anywhere;
+  }
   /* History keeps what happened, where and by whom for a screen reader when the phone hides it from the eye. */
   .activity-day .step-row.compact .step-latest {
     display: inline;
@@ -437,12 +454,11 @@ details.activity-item[open] > .activity-item-line .step-line {
 .zen-composer-help {
   color: var(--color-ink-muted);
 }
-/* The quiet fact at a row's end gives way before the row's name does. */
+/* The quiet fact at a row's end wraps in its own space. */
 .row-note {
-  overflow: hidden;
+  min-width: 0;
   text-align: end;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .zen-composer[data-topic-page] .zen-composer-page {
