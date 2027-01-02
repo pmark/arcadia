@@ -73,9 +73,12 @@ export function permitEffects(asks: PermitAsk[]): Effect[] {
       : /\b(?:wrangler deploy|npm publish|vercel deploy|eas submit)\b/.test(command) || /__(?:deploy|publish)$/.test(ask.tool) ? "deploy"
       : /__(?:send_message|send_email|add_issue_comment|add_comment)$/.test(ask.tool) ? "message" : null;
     if (!kind) return [];
-    const target = ask.tool === "Bash" ? describeAsk(ask.tool, { command }).detail.slice(0, 1200) : `${ask.tool} request ${ask.id}`;
-    if (ask.answer?.behavior !== "allow") return [{ kind, target, status: "not done", evidence: `Permission ${ask.cardId ?? ask.id} did not allow the operation.` }];
-    return [{ kind, target, status: "uncertain", evidence: `Verify the destination for permission ${ask.cardId ?? ask.id}. Allow is not a completion receipt.` }];
+    const receipt = ask.cardId ?? ask.id;
+    const operation = ask.tool === "Bash" ? describeAsk(ask.tool, { command }).detail : ask.tool;
+    // A later request for the same command cannot settle an earlier request's effect.
+    const target = `Permission ${receipt} (request ${ask.id})\n${operation}`.slice(0, 1200);
+    if (ask.answer?.behavior !== "allow") return [{ kind, target, status: "not done", evidence: `Permission ${receipt} did not allow the operation.` }];
+    return [{ kind, target, status: "uncertain", evidence: `Verify the destination for permission ${receipt}. Allow is not a completion receipt.` }];
   });
 }
 

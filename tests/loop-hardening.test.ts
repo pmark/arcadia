@@ -381,7 +381,12 @@ describe("worker launcher", () => {
       { kind: "merge", target: "PR #8", status: "done", evidence: "GitHub recorded a merge commit." },
       { kind: "message", target: "channel/message-9", status: "not done", evidence: "Sending was refused." }
     ] };
-    const permit = permitEffects([{ id: "ask-1", tool: "Bash", input: { command: "wrangler deploy" }, cardId: "card-7", at: "2026-12-11", answer: { behavior: "allow", by: "operator" } }]);
+    const deploy = { tool: "Bash", input: { command: "wrangler deploy" }, at: "2026-12-11" };
+    const permit = permitEffects([
+      { ...deploy, id: "ask-1", cardId: "card-7", answer: { behavior: "allow", by: "operator" } },
+      { ...deploy, id: "ask-2", cardId: "card-7", answer: { behavior: "deny", by: "operator" } }
+    ]);
+    expect(permit.map(({ status }) => status)).toEqual(["uncertain", "not done"]);
     const brief = saveWorkerHandoff(file, cwd, input, [`ARCADIA_HANDOFF ${JSON.stringify(note)}`], permit);
     expect(brief).toMatch(/Before changing anything, reconcile each uncertain effect.*Skip confirmed effects/);
     expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ operatorWords: task.ask, checks: [{ criterion: "Page loads", proof: null }], decisions: [{ receipt: "card-7", answer: { note: "Preview only" } }],
