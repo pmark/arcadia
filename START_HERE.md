@@ -153,6 +153,10 @@ up when you need it.
   Deploys, anything that goes live, and steps that give an agent extra
   permissions wait for your press. To approve each one yourself, turn it off in
   Projects › Settings › Agents' steps.
+- **Testing message filing.** Open Projects › Settings › Message filing and press
+  Run the filing test. It lists what it sends before you confirm, checks for
+  extra cost, then shows how often a model would pick the right project and
+  thread. Messages are still filed by asking you, whatever the score.
 - **When a live product stops answering.** Focus puts a confirmed outage
   first with triage on. Open the request to see what customers encountered
   and when Arcadia first saw it. Arcadia compares saved health and release

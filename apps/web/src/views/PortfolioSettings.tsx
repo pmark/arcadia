@@ -22,6 +22,7 @@ import { Failed, Reading, Stale } from "../components/Reading.tsx";
 import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { fieldDomId, PORTFOLIO_FIELDS, PORTFOLIO_ROWS, portfolioSettingsHref, resolvePortfolioField, resolvePortfolioRow, rowDomId, type PortfolioRow } from "../design/settingsRows.ts";
 import { Chevron } from "../components/Chevron.tsx";
+import { FilingRow } from "./FilingTest.tsx";
 import { Confirm, readBack, RowForm, UNDO_MS, useRowSave, type Saved } from "./Settings.tsx";
 
 export const PORTFOLIO_LABEL: Record<PortfolioRow, string> = {
@@ -34,6 +35,7 @@ export const PORTFOLIO_LABEL: Record<PortfolioRow, string> = {
   push: "Push channels",
   pings: "What pings me",
   digest: "Ping at most",
+  filing: "Message filing",
   "app-link": "App address"
 };
 
@@ -130,6 +132,8 @@ export function portfolioLine(row: Exclude<PortfolioRow, "autopilot">, s: Portfo
       return { value: s.pings ? pingsLine(s.pings) : "Update the Arcadia checkout to choose", problem: null };
     case "digest":
       return { value: `${digestWords(s.digestEveryMinutes)}${s.quietNights ? ", quiet at night" : ""}`, problem: null };
+    case "filing":
+      return { value: "Asks you when the project isn't clear", problem: null };
     case "app-link":
       return s.appUrl ? { value: s.appUrl, problem: null } : { value: "Not set: pings carry no link", problem: null };
   }
@@ -280,6 +284,7 @@ function SharedSettings({ row, field }: { row: string | null; field: string | nu
                   {r === "push" && <PushRow settings={s} onSaved={(words, undo) => done(r, words, undo)} />}
                   {r === "pings" && s.pings && <PingsRow choices={s.pings} onSaved={(words, undo) => done(r, words, undo)} />}
                   {r === "digest" && <DigestRow settings={s} onSaved={(words, undo) => done(r, words, undo)} />}
+                  {r === "filing" && <FilingRow />}
                   {r === "app-link" && <AppLinkRow settings={s} onSaved={(words, undo) => done(r, words, undo)} />}
                   <a className="ref t-small settings-link" href={portfolioSettingsHref(r)}>
                     Link to this setting

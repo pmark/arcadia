@@ -40,7 +40,8 @@ import { LoopStore } from "../../../src/loop/store.ts";
 import { agentSettings, rowanChoice } from "../../../src/loop/agents.ts";
 import { WAIT_SAMPLE_MS } from "../../../src/loop/waitClock.ts";
 import { syncOutsideRelease } from "../../../src/loop/hostDeploy.ts";
-import { askRouterFromEnv, coordinatorFromEnv, learnedFromEnv, operatorAppHandler, reviewGateFor, sessionFromEnv } from "./host.ts";
+import { createFilingTest } from "./filingTest.ts";
+import { askRouterFromEnv, coordinatorFromEnv, filingModel, learnedFromEnv, operatorAppHandler, reviewGateFor, sessionFromEnv } from "./host.ts";
 import { pairBaseFor } from "./session.ts";
 import { selfProject } from "./learned.ts";
 import type { PluginChange, PluginStartRequest, PluginView } from "../src/contract/plugins.ts";
@@ -380,6 +381,9 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
   }
   const conversationLog = new ConversationStore(conversationsDir);
   const webState = join(opts.stateDir, "web");
+  // The same conditions as the router's own model (host.ts askRouterFromEnv): a host with no live coordinator has nothing to test.
+  const filing = filingModel(env) ? createFilingTest({ stateDir: opts.stateDir, file: join(webState, "filing-test.json"), model: filingModel(env)! }) : undefined;
+  if (filing) Object.assign(source, { filingTest: async () => filing.view(), startFilingTest: async () => filing.start() });
   // One review gate for the merge verb and the PR flow, so both see the same running reviews.
   const reviews = opts.prFlow || env.ARCADIA_COORDINATOR_ACTIONS === "1" ? reviewGateFor({ source, log: conversationLog, stateDir: webState, env }) : undefined;
   // Pictures pasted into the companion: held in memory, then kept in the workspace asset store when sent.
@@ -437,6 +441,7 @@ export async function serveOperatorApp(opts: ServeOptions): Promise<Served> {
     if (sites?.active()) out.push("a project's site");
     // A poll can be executing approved host commands and recording their receipts.
     if (pollingWorkers) out.push("the worker poll");
+    if (filing?.running()) out.push("the filing test");
     if ((coordinator?.turns?.() ?? 0) > 0) out.push(`${coordinatorName()}'s reply`);
     // A worker's open permission request holds nothing. Its question, its card and the operator's answer are files in the
     // shared state folder; the process that waits for the answer is the worker's own child (loop-permit-server.mjs, or the
