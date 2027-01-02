@@ -405,8 +405,10 @@ export class SessionsReader {
       } catch {
         continue;
       }
-      for (const [project, value] of Object.entries(held)) {
+      // Keyed <slug>|<thread> since each topic has its own session; older files are keyed by the Project alone.
+      for (const [key, value] of Object.entries(held)) {
         const session = typeof value === "string" ? value : (value as { session?: unknown } | null)?.session;
+        const project = key.includes("|") ? key.slice(0, key.indexOf("|")) : key;
         if (typeof session === "string") found.set(session, { project, agent: AGENT_NAMES[agent], now: true });
       }
     }

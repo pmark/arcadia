@@ -131,11 +131,12 @@ describe("asking about an item, over HTTP", () => {
     });
   });
 
-  it("lets only one turn run per Project, even while the item is being read", async () => {
-    await serve(async (base) => {
+  it("runs one turn per Project at a time, even while the item is being read: the second waits and is answered after", async () => {
+    await serve(async (base, { turns }) => {
       const body = { text: "hm", about: { kind: "step", code: "PPN-2" } };
-      const [a, b] = await Promise.all([stream(base, "ppn", body), stream(base, "ppn", body)]);
-      expect([a.status, b.status].sort()).toEqual([200, 409]);
+      const [a, b] = await Promise.all([stream(base, "ppn", body), stream(base, "ppn", { ...body, text: "and then" })]);
+      expect([a.status, b.status]).toEqual([200, 200]);
+      expect(turns.map((t) => t.text).sort()).toEqual(["and then", "hm"]);
     });
   });
 

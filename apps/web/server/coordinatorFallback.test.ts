@@ -150,8 +150,8 @@ describe("Rowan's agent fallback", () => {
     expect(readConversationHandoffs(s.stateDir)).toEqual([]);
     for (const text of ["3", "4", "5"]) await s.chat.ask!(SLUG, text);
     expect(readConversationHandoffs(s.stateDir)).toEqual([
-      { at: clock.now.toISOString(), project: SLUG, from: { agent: "Claude Code", session: "c-1" }, to: { agent: "Codex", session: "x-1" }, why: "unavailable" },
-      { at: clock.now.toISOString(), project: SLUG, from: { agent: "Codex", session: "x-1" }, to: { agent: "Codex", session: "x-2" }, why: "failed" }
+      { at: clock.now.toISOString(), project: SLUG, thread: "topic:general", from: { agent: "Claude Code", session: "c-1" }, to: { agent: "Codex", session: "x-1" }, why: "unavailable" },
+      { at: clock.now.toISOString(), project: SLUG, thread: "topic:general", from: { agent: "Codex", session: "x-1" }, to: { agent: "Codex", session: "x-2" }, why: "failed" }
     ]);
   });
 

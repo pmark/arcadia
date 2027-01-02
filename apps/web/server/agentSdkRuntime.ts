@@ -82,6 +82,8 @@ interface SdkMessage {
     type: string;
     content_block?: { type: string; name?: string };
     delta?: { type: string; text?: string };
+    /** On message_start: the request's input, fresh and cached, which is how full the session is. */
+    message?: { usage?: { input_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number } };
   };
   result?: string;
   total_cost_usd?: number;
@@ -210,6 +212,8 @@ export function createAgentSdkRuntime(opts: AgentSdkRuntimeOptions = {}): Coordi
       let text = "";
       let blockHadText = false;
       let apiError: string | undefined;
+      /** The last request's whole input (fresh and cached): how much room the session has used. */
+      let inputTokens = 0;
       // Pictures go in as image blocks, which only the streaming input form carries. The input stays open
       // until the turn's result, so the SDK's permission and tool callbacks keep their channel.
       const ended = deferred();
@@ -219,7 +223,11 @@ export function createAgentSdkRuntime(opts: AgentSdkRuntimeOptions = {}): Coordi
           if (msg.session_id && msg.type === "system" && msg.subtype === "init") yield { kind: "session", id: msg.session_id };
           if (msg.type === "stream_event" && msg.event && !msg.parent_tool_use_id) {
             const ev = msg.event;
-            if (ev.type === "message_start") blockHadText = false;
+            if (ev.type === "message_start") {
+              blockHadText = false;
+              const u = ev.message?.usage;
+              if (u) inputTokens = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+            }
             if (ev.type === "content_block_start" && ev.content_block?.type === "tool_use" && ev.content_block.name) {
               yield { kind: "tool", name: ev.content_block.name };
             }
@@ -257,6 +265,7 @@ export function createAgentSdkRuntime(opts: AgentSdkRuntimeOptions = {}): Coordi
         ended.resolve();
         input.signal.removeEventListener("abort", onAbort);
       }
+      if (inputTokens > 0) yield { kind: "usage", inputTokens };
       yield { kind: "done", text };
     }
   };
