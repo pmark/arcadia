@@ -174,6 +174,7 @@ export const COMMAND_CLASSIFICATION: Readonly<Record<string, CommandClassificati
   "loop releases pages": LOOP_STATE,
   "loop releases usage": LOOP_STATE,
   "loop releases counting": LOOP_STATE,
+  "loop week-of-use": exempt("Reads the loop's recorded week without refreshing sessions, writing a token cache or recording activity."),
   // Listing also refreshes the session registry on disk.
   "loop sessions list": LOOP_STATE,
   "loop sessions watch": LOOP_STATE,

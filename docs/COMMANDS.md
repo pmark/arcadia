@@ -2794,3 +2794,23 @@ the stall check and commit authors (Cody Atlas for Codex, Claudia Atlas for
 Claude Code) work the same way on both harnesses. For more detail, see
 [loop.md](loop.md) ("Auto mode") and
 [design/harness-adapters.md](design/harness-adapters.md).
+
+## Count A Week Of The One Conversation
+
+Run this once, seven days after the route proof passed
+(`apps/web/server/routeReplay.ts ... --json <file>` with `"passes": true`):
+
+```sh
+arcadia loop week-of-use --proof <replay.json>        # the week starts at the start of the replay's date, UTC
+arcadia loop week-of-use --proof-passed 2027-01-02T18:00:00Z --json
+```
+
+From Arcadia's own records only, it counts the operator's messages filed
+right, moved or asked (against the plan's 85% and 5% bars), starts in the wrong
+Project, ideas that started work, handoffs with how each went, failures and
+tokens. It then lists each time the operator had to resume a session, retry
+a failed handoff, open a session by hand or write about a session, with the
+smallest fix for each. It refuses before the week is over. It writes nothing,
+raises no card, sends nothing and calls no model, and its output names
+records, never the operator's words. What the records can't show is printed as
+`Gap:` lines. See `src/loop/weekOfUse.ts`.

@@ -186,6 +186,8 @@ export interface SessionsReaderOptions {
   env?: NodeJS.ProcessEnv;
   clock?: () => Date;
   budgetMs?: number;
+  /** Writes nothing: no token cache, no new look for watched sessions (a report's read, weekOfUse.ts). */
+  readOnly?: boolean;
 }
 
 export class SessionsReader {
@@ -194,6 +196,7 @@ export class SessionsReader {
   private readonly env: NodeJS.ProcessEnv;
   private readonly clock: () => Date;
   private readonly budgetMs: number;
+  private readonly readOnly: boolean;
   private readonly store: LoopStore;
   private readonly direct: DirectSessions;
   private known: LoopProject[] = [];
@@ -212,6 +215,7 @@ export class SessionsReader {
     this.env = opts.env ?? process.env;
     this.clock = opts.clock ?? (() => new Date());
     this.budgetMs = opts.budgetMs ?? COUNT_BUDGET_MS;
+    this.readOnly = opts.readOnly ?? false;
     this.store = new LoopStore(opts.stateDir);
     this.direct = new DirectSessions(this.store, () => this.known, this.clock, defaultFindPaths(this.env));
     this.counted = this.readCounted();
@@ -276,7 +280,7 @@ export class SessionsReader {
     this.known = projects;
     // Looks again only for agents the operator lets Arcadia watch, as Activity does.
     const watched = this.direct.read().watch;
-    if (SESSION_AGENTS.some((agent) => watched[agent] === "on")) {
+    if (!this.readOnly && SESSION_AGENTS.some((agent) => watched[agent] === "on")) {
       try {
         this.direct.refresh({ maxAgeMs: 15_000 });
       } catch {
@@ -611,7 +615,7 @@ export class SessionsReader {
       }
       if (tokens) row.tokens = tokens;
     }
-    if (added) this.saveCounted(new Set(all.map((row) => `${row.id}|${row.endedAt}`)));
+    if (added && !this.readOnly) this.saveCounted(new Set(all.map((row) => `${row.id}|${row.endedAt}`)));
     return left;
   }
 

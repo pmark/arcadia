@@ -118,3 +118,22 @@ Not run live: a running agent receiving the note. The installed hook is the main
 Sessions' **Handoffs** list shows each handoff with its project, task or conversation, when it happened, from and to (the coding agent on each side), why it happened, and whether it worked, was retried or failed. A context-line handoff and its retry are one entry, with reason `context`. Worker handoffs and conversation handoffs appear in the same list. The tokens come from the agents' own logs (`src/loop/sessionsView.ts`, `handoffTokens`). The save counts what the old worker used after Arcadia's save note. The restart counts all the input the new session's first request read. A conversation saves nothing first, because its new session reads the topic's record. The list only shows: it has no control and raises no ping or card.
 
 Proof: `pnpm exec vitest run tests/loop-sessions-view.test.ts` and `apps/web/src/design/sessions.test.ts`. On 2027-01-01 a 24-hour read of a copy of this host's records took 0.3 s the first time, against 0.27 s before the change, and about 70 ms after that. The copy had 175 sessions and 2 worker handoffs. No conversation handoff or context-line receipt had been recorded yet.
+
+## Built: a week of real use
+
+`arcadia loop week-of-use` (`src/loop/weekOfUse.ts`) is the one report for the week after the route proof passes. Run it once, seven days after, with the passing replay's JSON (`--proof <file>`) or the time it passed (`--proof-passed <time>`). It refuses before the week is over. The counts cover exactly those seven days, so a later run of the same week gives the same counts, apart from sessions still open.
+
+It uses only Arcadia's records: each Project's conversation (`conversations/<slug>.jsonl`), the operator's thread marks (`operators/operator/threads.jsonl`), the Project records, workers' notes folders, and what the Sessions screen reads (`SessionsReader` with `readOnly`, so no token cache is written). It asks the operator nothing, raises no card, sends no message and calls no model.
+
+| Count | From |
+| --- | --- |
+| Filed right, moved, asked, wrong but marked sure | Each operator message in the week. It is moved if it arrived by a Move between Projects or its last thread Move left its thread. It is asked if the room asked which thread (`route.sure` false). A message about an item the operator named is counted apart. The shares are set against the plan's bar (85% right, under 5% wrong but sure). |
+| Starts, and starts in the wrong Project | Tasks a reply's `started` part names, and tasks made by Start on an idea. A start is wrong when its task is in another Project or it started while the thread question was open. |
+| Ideas, and ideas that started work | Replies with a Start offer. Tasks a later Start made (`conversationIdea`) are the operator's. A start in the idea's own turn is counted as wrong. |
+| Handoffs, failures and tokens | The Sessions screen's handoffs in the week, by reason and outcome, with the save and restart tokens. Also failed worker sessions and every session's tokens. |
+| Times the operator had to choose a session or write a handoff | An operator Resume (`launchedBy` operator with `resumedFrom`). A new attempt after "Arcadia stopped the handoff.". A session opened by hand (watched sessions). An operator message or worker note whose words are about a session or handoff. Each comes with the smallest fix. |
+
+Gaps are printed, never counted as zero. The question of which Project a message is for is answered in the browser and never recorded, so it can't be counted as asked. Sessions opened by hand are seen only for agents the operator lets Arcadia watch.
+
+Proof: `pnpm exec vitest run tests/loop-week-of-use.test.ts`. On 2027-01-01 a read of this host's real records, with a made-up proof time of 2026-12-24, took 16 s and wrote nothing. It found 5 operator messages (4 filed right, 1 asked), 1 start, 18 worker handoffs (all worked, 806k restart tokens), 5 failed worker sessions and no time the operator had to manage a session. That week came before the one conversation shipped, so its counts only test the reader.
+
