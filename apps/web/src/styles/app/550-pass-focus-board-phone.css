@@ -83,7 +83,7 @@
     color: var(--color-ink-primary);
     font-weight: var(--type-heading-weight);
   }
-  /* A Project's room: its mark and name are the crumb, so the divider goes and a long name ends in an ellipsis. */
+  /* A Project's room: its mark and name are the crumb, so the divider goes and a long name takes a second line. */
   .places .place-sep:not(.crumb-remote) {
     display: none;
   }
@@ -92,9 +92,12 @@
     padding-inline: var(--space-gap-tight);
   }
   .places .place:not(.place-home) > span:last-child {
-    min-width: 0;
+    display: -webkit-box;
     overflow: hidden;
-    text-overflow: ellipsis;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-height: var(--type-title-line-height);
+    white-space: normal;
   }
   /* The resting mic is a quiet tool like the menu beside it, not a white tile. */
   .chrome-tools .mic[data-state="ready"] {

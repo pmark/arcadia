@@ -62,6 +62,8 @@ describe("the Releases view", () => {
 
   it("says what a release brought, without codes, pull request numbers or file counts", () => {
     const name = (version: string, changes: string | null) => releaseName({ version, changes });
+    expect(name("2026-12-19T09:30:00Z", null)).toBe("Updated");
+    expect(name("2026-12-19-hotfix", null)).toBe("Version 2026-12-19-hotfix");
     expect(name("8989a0b80700e8a9f1bd", "Family Unlock screen, plus Play Billing (#48) (7 of 18 files changed since c68064a are what visitors get, like site/a.js)")).toBe("Family Unlock screen, plus Play Billing");
     expect(name("5.9", "Version 5.9: Export and Mac fixes")).toBe("Version 5.9: Export and Mac fixes");
     expect(name("5.9", null)).toBe("Version 5.9");

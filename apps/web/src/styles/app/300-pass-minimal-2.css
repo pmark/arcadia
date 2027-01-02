@@ -133,12 +133,11 @@
   margin: 0;
   color: var(--color-ink-secondary);
 }
-/* One line, with the rest on hover and in the accessible text: crew purposes, doc descriptions. */
+/* A second line of quiet words, whole at every width: crew purposes, doc descriptions, plan titles. */
 .clip-line {
   display: block;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--color-ink-secondary);
 }
 .persona > .stack {

@@ -55,9 +55,8 @@
 .thread-title {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  padding-block: var(--space-gap-tight);
+  overflow-wrap: anywhere;
   font-weight: var(--type-body-weight);
 }
 .thread-row[data-unseen] .thread-title,
