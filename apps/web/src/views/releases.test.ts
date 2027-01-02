@@ -65,6 +65,8 @@ describe("the Releases view", () => {
     expect(name("8989a0b80700e8a9f1bd", "Family Unlock screen, plus Play Billing (#48) (7 of 18 files changed since c68064a are what visitors get, like site/a.js)")).toBe("Family Unlock screen, plus Play Billing");
     expect(name("5.9", "Version 5.9: Export and Mac fixes")).toBe("Version 5.9: Export and Mac fixes");
     expect(name("5.9", null)).toBe("Version 5.9");
+    expect(name("1234567", null)).toBe("Version 1234567");
+    expect(name("2026-12-19", null)).toBe("Updated");
     for (const empty of [null, "page-e8546c25fe14 → page-3c9f250cc78b", "Release 2026-12-19 (2) (#98)", "Merge pull request #80 from someone/main"]) expect(name("page-3c9f250cc78b", empty)).toBe("Updated");
   });
 
