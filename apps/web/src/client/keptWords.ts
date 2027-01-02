@@ -18,8 +18,8 @@ const PREFIX = "arcadia:kept:";
 const SENDING = "arcadia:kept-sending:";
 /** Where AskBox kept drafts before (this tab only); read once, then moved. */
 const OLD_SESSION = "arcadia:composer-draft:";
-/** Keys whose words moved to another key. */
-const MOVED: Record<string, string> = { one: "companion:auto" };
+/** Keys whose words moved to another key. The old Talk page also kept a draft per topic ("zen:talk:orchard:card/…"). */
+const MOVED: Record<string, (old: string) => boolean> = { one: (old) => old === "companion:auto" || old === "zen:talk" || old.startsWith("zen:talk:") };
 
 function store(): Storage | null {
   try {
@@ -57,10 +57,14 @@ function oldDraft(key: string): string {
   } catch {
     if (!MOVED[key]) return "";
   }
-  const moved = get(PREFIX + MOVED[key]);
-  if (moved) put(PREFIX + MOVED[key], "");
+  const names = movedFrom(PREFIX, key);
+  const moved = names.map(get).filter(Boolean).join("\n\n");
+  names.forEach((name) => put(name, ""));
   return moved;
 }
+
+/** The stored names, under `family`, of older keys whose words belong to `key` now. */
+const movedFrom = (family: string, key: string): string[] => storedStartingWith(family).filter((name) => MOVED[key]?.(name.slice(family.length)));
 
 /** This page's id: a send kept by another open tab is never taken over while that tab still beats. */
 const PAGE = Math.random().toString(36).slice(2, 10);
@@ -99,6 +103,12 @@ const underWay = new Set<string>();
 /** What the field should hold for `key`, and whether a send was cut off. A send still going, here or in another tab, is left alone. */
 export function recoverKept(key: string, now = Date.now()): { text: string; recovered: boolean } {
   const draft = get(PREFIX + key) || oldDraft(key);
+  // A send cut off under an older key is this key's now, and comes back with the same warning.
+  const cutOff = readSending(key) ? undefined : movedFrom(SENDING, key).find((name) => keptWait(name.slice(SENDING.length), now) === 0);
+  if (cutOff) {
+    put(SENDING + key, get(cutOff));
+    put(cutOff, "");
+  }
   const inFlight = readSending(key);
   const sending = inFlight && !underWay.has(key) && keptWait(key, now) === 0 ? inFlight.words : "";
   if (!sending) {
@@ -137,16 +147,16 @@ export function handWords(key: string, text: string): void {
   live.get(key)?.forEach((show) => show(text));
 }
 
-/** Read drafts from an older key family without moving or deleting them. */
-export function keptDraftsStartingWith(prefix: string): string[] {
+function storedStartingWith(prefix: string): string[] {
   try {
-    const storage = store();
-    if (!storage) return [];
-    return Object.keys(storage).filter((key) => key.startsWith(PREFIX + prefix)).sort().map(get).filter(Boolean);
+    return Object.keys(store() ?? {}).filter((key) => key.startsWith(prefix)).sort();
   } catch {
     return [];
   }
 }
+
+/** Read drafts from an older key family without moving or deleting them. */
+export const keptDraftsStartingWith = (prefix: string): string[] => storedStartingWith(PREFIX + prefix).map(get).filter(Boolean);
 
 /** A home screen can offer to resume without opening or migrating the draft. */
 export function hasKeptDraft(key: string): boolean {
@@ -175,6 +185,15 @@ export interface Kept {
 /** Composers on screen now, by key: one that has gone can still hand its words to the one in its place. */
 const live = new Map<string, Set<(text: string) => void>>();
 
+/** Keys whose words may not have been sent: the warning goes along when another composer takes over the same words. */
+const unsure = new Set<string>();
+function openKept(key: string): { text: string; recovered: boolean } {
+  const kept = recoverKept(key);
+  if (kept.recovered) unsure.add(key);
+  if (!kept.text) unsure.delete(key);
+  return { text: kept.text, recovered: unsure.has(key) };
+}
+
 /**
  * A text field's words, kept on this device under `key`. With no key it is a
  * plain useState, for composers that shouldn't keep anything.
@@ -182,7 +201,7 @@ const live = new Map<string, Set<(text: string) => void>>();
 
 export function useKeptText(key: string | undefined): Kept {
   const first = useRef<{ text: string; recovered: boolean } | null>(null);
-  if (first.current === null) first.current = key ? recoverKept(key) : { text: "", recovered: false };
+  if (first.current === null) first.current = key ? openKept(key) : { text: "", recovered: false };
   const [text, draw] = useState(first.current.text);
   // The words as of now: kept at once, never when React next draws, because the composer can be gone by then.
   const words = useRef(text);
@@ -196,7 +215,7 @@ export function useKeptText(key: string | undefined): Kept {
   useEffect(() => {
     if (keyNow.current === key) return;
     keyNow.current = key;
-    const next = key ? recoverKept(key) : { text: "", recovered: false };
+    const next = key ? openKept(key) : { text: "", recovered: false };
     setTextNow(next.text);
     setRecovered(next.recovered);
   }, [key]);
@@ -252,13 +271,16 @@ export function useKeptText(key: string | undefined): Kept {
     if (!wait) return;
     const timer = setTimeout(() => {
       if (keptWait(key) > 0 || beat.current) return;
-      const next = recoverKept(key);
+      const next = openKept(key);
       if (!next.recovered) return;
       setTextNow(next.text);
       setRecovered(true);
     }, wait + 50);
     return () => clearTimeout(timer);
   }, [key]);
-  const clearRecovered = useCallback(() => setRecovered(false), []);
+  const clearRecovered = useCallback(() => {
+    if (keyNow.current) unsure.delete(keyNow.current);
+    setRecovered(false);
+  }, []);
   return { text, setText, recovered, clearRecovered, sending, done };
 }

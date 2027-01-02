@@ -112,7 +112,7 @@ export function useVoice(): VoiceCtx | null {
 }
 
 const asking = needsYouNow;
-/** The remote and Zen's calm home draw no message box: say how to reach one instead of claiming it opened. */
+/** The remote and the diary draw no message box: say how to reach one instead of claiming it opened. */
 export const NO_MESSAGES = "There's no message box on this screen. Say go to, then a project's name, to talk to Rowan in its room.";
 
 /** How long a read-back waits for "yes" once it has been said; then it lapses and nothing changes. Tests shorten it. */

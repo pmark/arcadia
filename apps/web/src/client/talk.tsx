@@ -229,7 +229,7 @@ export interface CompanionAsk {
   label?: string;
 }
 
-/** How many companions are drawn: none on the remote or Zen's calm home (App.tsx). */
+/** How many companions are drawn: none on the remote or the diary (App.tsx). */
 let companions = 0;
 /** The companion counts itself while drawn, so a request it can't hear says so. */
 export function companionDrawn(): () => void {
@@ -244,7 +244,7 @@ export function companionDrawn(): () => void {
  * fold. Voice and the conversation use this. While a room or thread is on
  * screen the companion doesn't open: the chat's own composer takes focus
  * (client/composer.ts). Says which happened: "composer", "companion", or
- * "none" where neither is drawn (the remote, Zen's calm home), so no caller
+ * "none" where neither is drawn (the remote, the diary), so no caller
  * claims a panel opened that isn't there.
  */
 export function openCompanion(detail: CompanionAsk = { open: true }): "composer" | "companion" | "none" {

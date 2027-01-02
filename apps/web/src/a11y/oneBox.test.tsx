@@ -193,4 +193,33 @@ describe("one box, on the home screen and in the conversation", () => {
     await tap("Close the conversation");
     expect(dock().querySelector("textarea")!.value).toBe("");
   });
+
+  it("opens over the page Talk was asked from, and over home when nothing was there", async () => {
+    await go("#/projects");
+    await go("#/zen/talk");
+    expect(open()).toBe(true);
+    expect(window.location.hash).toBe("#/projects");
+    await tap("Close the conversation");
+    await go("#/p/ppn");
+    await go("#/zen/talk");
+    expect(open()).toBe(true);
+    expect(window.location.hash).toBe("#/");
+    expect(document.querySelectorAll("#companion-say")).toHaveLength(1);
+    // Back goes to what was there before, never round to Talk again.
+    expect(JSON.parse(sessionStorage.getItem("arcadia.trail")!).slice(-2)).toEqual(["#/p/ppn", "#/"]);
+  });
+
+  it("keeps what was being written on the old Talk page", async () => {
+    await act(async () => root!.unmount());
+    localStorage.setItem("arcadia:kept:zen:talk", "From Talk");
+    localStorage.setItem("arcadia:kept:zen:talk:ppn:card/icons", "About the icons");
+    localStorage.setItem("arcadia:kept:companion:automation", "For Automation alone");
+    localStorage.setItem("arcadia:kept-sending:zen:talk", JSON.stringify({ words: "Cut off", page: "gone", at: 0 }));
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => { root!.render(<SourceProvider source={createFixtureSource({ latencyMs: 0 })}><App labs={false} /></SourceProvider>); await settle(); });
+    await go("#/zen/talk");
+    expect(box().value).toBe("Cut off\n\nFrom Talk\n\nAbout the icons");
+    expect(where().textContent).toContain("This may not have been sent");
+    expect(localStorage.getItem("arcadia:kept:companion:automation")).toBe("For Automation alone");
+  });
 });

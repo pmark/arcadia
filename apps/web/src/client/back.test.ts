@@ -17,6 +17,12 @@ const walk = (...hashes: string[]) => hashes.reduce<string[]>((t, h) => arrive(t
 const portfolio = { projects: [{ slug: "ppn", title: "Private Practice Now" }] } as unknown as Portfolio;
 const room = "#/p/ppn";
 
+it("never goes back to Talk, which would only open the conversation again", () => {
+  expect(walk("#/everything", room, "#/zen/talk", "#/")).toEqual(["#/everything", room, "#/"]);
+  expect(walk("#/projects", "#/zen/talk", "#/projects")).toEqual(["#/projects"]);
+  expect(walk("#/zen/talk", "#/")).toEqual(["#/"]);
+});
+
 describe("Back shows on every place but the Portfolio (criterion 1)", () => {
   const places = ["#/", "#/board/PPN-1", "#/focus/PPN-1", "#/new", "#/remote", "#/learned", room, "#/p/ppn/docs", "#/p/ppn/crew", "#/p/ppn/history", "#/p/ppn/task/t1", "#/p/ppn/task/t1/session", "#/p/ppn/plan/p1", "#/p/ppn/proposal/x", "#/p/ppn/doc/README.md"];
   for (const h of places) it(h, () => expect(showsBack(parse(h))).toBe(true));

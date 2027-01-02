@@ -25,7 +25,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { ConversationMessage, Persona, PersonaId, Portfolio } from "../contract/operator.ts";
 import { useOverHttp, useRead } from "../client/data.tsx";
 import { useCoordinatorStatus } from "../client/coordinator.ts";
-import { href, usePlace } from "../client/router.ts";
+import { href, parse, usePlace } from "../client/router.ts";
 import { setUi, useTalkCovers, useUi } from "../client/ui.ts";
 import { sinceClock } from "../design/digest.ts";
 import { companionDrawn, useTalk, useTurn, type CompanionAsk } from "../client/talk.tsx";
@@ -297,7 +297,7 @@ export function Companion({ portfolio, button = true }: { portfolio: Portfolio |
       setAbout(null);
     }
     setPeek(null);
-    opener.current = document.activeElement;
+    if (!panel.current) opener.current = document.activeElement;
     setTalk(on);
   }, [button]);
   const fold = useCallback(() => {
@@ -326,10 +326,20 @@ export function Companion({ portfolio, button = true }: { portfolio: Portfolio |
   // Over the whole screen, a link out of the conversation closes it: what it opened is behind.
   const at = href(place);
   const was = useRef(at);
+  // "Talk with Arcadia" is this conversation, not a screen: it opens over the page it was asked from, or over home.
+  const asked = place.name === "zen-talk";
   useEffect(() => {
+    if (!asked) return;
+    // A room has its own composer, so from there it opens over home. Never history.back(): that could leave Operator.
+    if (was.current === at || parse(was.current).name === "project") was.current = href(parse("#/"));
+    show(true);
+    window.location.replace(was.current);
+  }, [asked, at, show]);
+  useEffect(() => {
+    if (asked) return;
     if (was.current !== at && covers) setTalk(false);
     was.current = at;
-  }, [at, covers]);
+  }, [asked, at, covers]);
 
   // Going into a room or thread folds the panel: the chat's own composer is the one on screen.
   useEffect(() => {

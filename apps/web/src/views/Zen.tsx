@@ -40,6 +40,7 @@ import {
 import { Markdown } from "../components/Markdown.tsx";
 import { needsYouNow } from "../design/attention.ts";
 import { hearBackAfterAnswer } from "./hearBack.ts";
+import { TalkDoor } from "../components/TalkDoor.tsx";
 import { hasKeptDraft, RECOVERED_WORDS, useKeptText } from "../client/keptWords.ts";
 import { heldRequestsLine, priorityHref, priorityRequests, PRIORITY_STALE, PRIORITY_UNAVAILABLE, ROTATION_UNAVAILABLE, useWorkPriority } from "../components/WorkPriority.tsx";
 
@@ -324,7 +325,7 @@ function ZenHome({
           <a className={`btn ${nextStep && asks.length > 0 ? "btn-quiet" : "btn-large"} zen-start${nextStep || amber || recommendation || sites.length > 0 ? "" : " btn-primary"}`} href={href({ name: "board", step: null, home: "start" })}>
             {hasKeptDraft(START_DRAFT) ? "Resume draft" : "Start something"}
           </a>
-          <a className="btn btn-quiet" href={href({ name: "zen-talk" })}>Talk with Arcadia</a>
+          <TalkDoor />
           <button type="button" className="btn btn-quiet zen-tell" onClick={tell}>Catch me up</button>
         </div>
         {said && <p className="t-small" role="status">{said}</p>}

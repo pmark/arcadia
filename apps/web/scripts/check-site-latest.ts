@@ -15,6 +15,7 @@ import { LoopApi } from "../../../src/loop/api.ts";
 import { createLoopSource } from "../server/loopSource.ts";
 import { createProjectSites } from "../server/publishing/projectSite.ts";
 import { OPERATOR_API_PREFIX } from "../src/contract/operator.ts";
+import { siteHref } from "../src/client/siteWaiting.ts";
 import { PROJECT_SITE_PATH, PROJECT_SITES_WAITING_PATH } from "../src/contract/projectSite.ts";
 import { matchRoute, ROUTES } from "../src/contract/routes.ts";
 import { launchCheckBrowser, SAMPLE_ORIGIN } from "./check-browser.mjs";
@@ -104,19 +105,13 @@ try {
         }
       });
       const fits = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      const said = "Arcade has 2 new changes ready to look at and publish.";
 
       await page.goto(`${SAMPLE_ORIGIN}/?world=0&one=0#/zen`);
       await expect(page.getByText("Arcade: 2 changes ready to publish")).toBeVisible({ timeout: 30_000 });
       await expect(page.locator(".zen .site-now").getByRole("button", { name: "Publish", exact: true })).toBeEnabled();
       await fits();
       await page.screenshot({ path: join(proof, `zen-${width}.png`), fullPage: true });
-      await page.goto(`${SAMPLE_ORIGIN}/?world=0&one=0#/zen/talk`);
-      const topic = page.getByRole("link", { name: said });
-      await expect(topic).toBeVisible({ timeout: 30_000 });
-      await fits();
-      await page.screenshot({ path: join(proof, `talk-${width}.png`) });
-      await topic.click();
+      await page.goto(`${SAMPLE_ORIGIN}/?world=0&one=0${siteHref("arcade")}`);
 
       const now = page.locator(".site-now");
       await expect(now.getByText("2 changes ready to publish")).toBeVisible({ timeout: 30_000 });
