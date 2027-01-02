@@ -131,6 +131,12 @@ export function keptDraft(key: string): string {
   return get(PREFIX + key);
 }
 
+/** Words moved here from another key: kept, and shown by any composer already open on it. */
+export function handWords(key: string, text: string): void {
+  keepDraft(key, text);
+  live.get(key)?.forEach((show) => show(text));
+}
+
 /** Read drafts from an older key family without moving or deleting them. */
 export function keptDraftsStartingWith(prefix: string): string[] {
   try {

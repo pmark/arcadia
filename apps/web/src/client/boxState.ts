@@ -27,11 +27,13 @@ export interface BoxState {
   /** The last message was only stored (no live coordinator): what to say, and its thread. */
   saved: { words: string; href: string } | null;
   announce: string;
+  /** The Project the last message from here went to: why it, or its reply, failed shows here too. */
+  sentTo: string | null;
 }
 
 export class Box {
   /** As of now, not the last render. */
-  now: BoxState = { tray: [], asking: null, routing: false, problem: null, went: null, saved: null, announce: "" };
+  now: BoxState = { tray: [], asking: null, routing: false, problem: null, went: null, saved: null, announce: "", sentTo: null };
   /** A send in flight: a second Enter or tap, here or in the box's other place, sends nothing. */
   inFlight = false;
   private listeners = new Set<() => void>();

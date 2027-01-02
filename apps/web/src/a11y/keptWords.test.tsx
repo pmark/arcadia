@@ -7,7 +7,7 @@ import "./dom.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { RECOVERED_WORDS, STALE_MS, keepSending, keptWait, recoverKept, sendDone, useKeptText, type Kept } from "../client/keptWords.ts";
+import { RECOVERED_WORDS, STALE_MS, handWords, keepSending, keptWait, recoverKept, sendDone, useKeptText, type Kept } from "../client/keptWords.ts";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -76,6 +76,14 @@ describe("kept words", () => {
     expect(next.recoverKept(key, later).recovered).toBe(false);
     expect(RECOVERED_WORDS).toMatch(/may not have been sent/);
     act(() => kept!.done());
+  });
+
+  it("shows words moved here from another composer, and never types over them", () => {
+    mount("thread:arcadia:t4");
+    act(() => handWords("thread:arcadia:t4", "second thought"));
+    expect(kept!.text).toBe("second thought");
+    act(() => kept!.setText((t) => `${t}, and more`));
+    expect(localStorage.getItem("arcadia:kept:thread:arcadia:t4")).toBe("second thought, and more");
   });
 
   it("shows a cut-off send in the field, and says so", () => {

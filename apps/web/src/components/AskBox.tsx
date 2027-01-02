@@ -226,6 +226,7 @@ export function AskBox({ slug, about, aboutLabel, onClearAbout, to, onSent, onSe
     // Words added while the Project was worked out aren't in the message: they stay for the next one.
     setText((t) => (t === said || t === was ? "" : t.startsWith(was) ? t.slice(was.length).trimStart() : t));
     setAsking(null);
+    box.set("sentTo", to);
     onSending?.(to);
     const sent = await send(to, words, { about: what ?? undefined, pictures: ready }).catch(() => false as const);
     if (!sent && !hostReachable() && ready.length === 0 && queueMessage({ slug: to, words, ...(what ? { about: what } : {}), from: slug ?? "*" })) {

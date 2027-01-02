@@ -32,7 +32,7 @@ import { StatusGlyph } from "../components/StatusGlyph.tsx";
 import { priorityHref } from "../components/WorkPriority.tsx";
 import { siteHref } from "../client/siteWaiting.ts";
 import type { Cause } from "../design/causes.ts";
-import { keepDraft, keptDraft } from "../client/keptWords.ts";
+import { keepDraft, handWords, keptDraft } from "../client/keptWords.ts";
 import { threadKey } from "../contract/threads.ts";
 import {
   arrivals,
@@ -167,7 +167,7 @@ function carryWords(from: Subject | null, to: Subject | null, words: string): vo
   const b = draftKeyOf(to);
   if (a === b || !words.trim()) return;
   const there = keptDraft(b);
-  keepDraft(b, there.trim() && there !== words ? `${there}\n\n${words}` : words);
+  handWords(b, there.trim() && there !== words ? `${there}\n\n${words}` : words);
   keepDraft(a, "");
 }
 
@@ -811,7 +811,7 @@ function Dock({
           // Runs once the reply is in: a newer subject, or a second message already begun about this one, stays.
           onSent={(to) => {
             onSent(to);
-            if (!field.current?.value.trim()) onClearAbout(about);
+            if (!(field.current?.value ?? keptDraft(draftKeyOf(about))).trim()) onClearAbout(about);
           }}
           name={name}
           projectTitle={slug ? titleOf(slug) : undefined}

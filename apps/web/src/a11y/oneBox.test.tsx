@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AskRoute } from "../contract/ask.ts";
 import { adoptOneScreenLink } from "../client/oneScreen.ts";
 
-const state = { route: true, sent: [] as string[], fails: false, answer: (_: AskRoute) => {} };
+const state = { route: true, sent: [] as string[], fails: false, stops: false, answer: (_: AskRoute) => {} };
 vi.mock("../client/coordinator.ts", async (real) => ({
   ...(await real<object>()),
   useCoordinatorStatus: () => ({ live: true, route: state.route, pictures: true, persona: "rowan", known: true }),
@@ -20,6 +20,7 @@ vi.mock("../client/coordinator.ts", async (real) => ({
     await Promise.resolve();
     if (state.fails) throw new Error("The host is busy.");
     yield { kind: "said", message: { id: `said-${state.sent.length}`, project: slug, from: { kind: "operator" }, parts: [{ kind: "text", text: input.text }], at: new Date().toISOString() } };
+    if (state.stops) throw new Error("The coordinator stopped.");
   }
 }));
 vi.mock("../client/ask.ts", async (real) => ({
@@ -56,7 +57,7 @@ const attach = () => act(async () => {
 beforeEach(async () => {
   localStorage.clear();
   sessionStorage.clear();
-  Object.assign(state, { route: true, sent: [], fails: false });
+  Object.assign(state, { route: true, sent: [], fails: false, stops: false });
   URL.createObjectURL = () => "blob:shot";
   URL.revokeObjectURL = () => undefined;
   adoptOneScreenLink("?world=1");
@@ -125,6 +126,16 @@ describe("one box, on the home screen and in the conversation", () => {
     await answer({ kind: "sure", slug: "arcadia", why: "" });
     expect(state.sent.at(-1)).toBe("arcadia: Make copying easier. [pic-1]");
     expect(where().querySelectorAll(".ask-pic")).toHaveLength(0);
+  });
+
+  it.each(["home", "the conversation"])("says so when a message from %s arrived and its reply failed", async (from) => {
+    state.stops = true;
+    if (from !== "home") await tap("Open the conversation");
+    await type("Make copying easier.");
+    await send();
+    await answer({ kind: "sure", slug: "arcadia", why: "" });
+    expect(state.sent).toEqual(["arcadia: Make copying easier."]);
+    expect(where().textContent).toContain("The coordinator stopped.");
   });
 
   it("carries a picture both ways", async () => {

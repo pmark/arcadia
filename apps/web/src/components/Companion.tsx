@@ -506,8 +506,8 @@ interface PanelProps {
 
 function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, canAuto, about, onClearAbout, onFold, covers, thread, all, seen, name, people, live, cardTitle }: PanelProps) {
   const { error, box } = useTalk();
-  // With any Project, a reason shows only beside the send it explains, never one left over from a room.
-  const { problem } = useSyncExternalStore(box.watch, box.get, box.get);
+  // With any Project, a failure shows when it is about the last message sent from this box, never one left over from a room.
+  const { sentTo } = useSyncExternalStore(box.watch, box.get, box.get);
   const turn = useTurn(slug, thread);
   // Seen marks move as soon as the panel opens; keep the "new" line where it was when it opened.
   const [newSince] = useState(seen);
@@ -634,7 +634,7 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, can
         shared={auto}
         draftKey={auto ? TALK_DRAFT : `companion:${slug}`}
       />
-      {error && (auto ? problem : error.slug === slug) && <Failed error={error.error} />}
+      {error && error.slug === (auto ? sentTo : slug) && <Failed error={error.error} />}
     </div>
   );
 }
