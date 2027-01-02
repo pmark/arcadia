@@ -170,6 +170,54 @@ describe("Move between Projects", () => {
     expect((await h.source.conversation("orchard")).map((m) => m.id)).toEqual([said.id, reply.id]);
   });
 
+  it("refuses an exchange whose card was announced beside the reply", async () => {
+    const h = host();
+    const said = h.put("orchard", { kind: "operator" }, "Which price should we test?");
+    h.log.append({ id: "n1", project: "orchard", at: h.now().toISOString(), from: { kind: "system" }, parts: [{ kind: "text", text: "Rowan asked: Which price?" }, { kind: "card", cardId: "c1" }] });
+    h.put("orchard", { kind: "persona", persona: "rowan" }, "I put the choice on a card.");
+    await expect(h.source.moveMessage!("orchard", said.id, { to: "meadow" })).rejects.toThrow(/raised a card in Orchard/);
+    expect(h.file("meadow")).toBe("");
+  });
+
+  it("Undo and a later Move look only at what was moved, not at the new Project's own work", async () => {
+    const h = host();
+    h.api.registerProject({ slug: "harbor", title: "Harbor", repoPath: h.dir });
+    const at = (offset: number) => new Date(h.clock.at + offset);
+    const said = h.put("orchard", { kind: "operator" }, "Draft an intro", at(0));
+    const reply = h.put("orchard", { kind: "persona", persona: "rowan" }, "Here is a draft.", at(3));
+    const theirs = h.put("meadow", { kind: "operator" }, "Fix the login page", at(1));
+    h.log.append({ id: "s1", project: "meadow", at: at(4).toISOString(), from: { kind: "persona", persona: "rowan" }, parts: [{ kind: "text", text: "Started." }, { kind: "started", tasks: ["t1"] }] });
+    h.log.append({ id: "s0", project: "meadow", at: at(0).toISOString(), from: { kind: "system" }, parts: [{ kind: "started", tasks: ["t0"] }] });
+
+    const moved = await h.source.moveMessage!("orchard", said.id, { to: "meadow" });
+    const back = await h.source.moveMessage!("meadow", said.id, { to: "orchard", key: moved.from.key });
+    expect(back.ids).toEqual([said.id, reply.id]);
+
+    await h.source.moveMessage!("orchard", said.id, { to: "meadow" });
+    const onward = await h.source.moveMessage!("meadow", said.id, { to: "harbor" });
+    expect(onward.ids).toEqual([said.id, reply.id]);
+    expect(h.log.read("harbor").map((m) => m.id)).toEqual([said.id, reply.id]);
+    expect(h.log.read("meadow").map((m) => m.id).sort()).toEqual(["s0", "s1", theirs.id].sort());
+  });
+
+  it("a retry after a crash finishes the same move and leaves a newer reply behind", async () => {
+    const h = host();
+    const said = h.put("orchard", { kind: "operator" }, "Draft an intro");
+    const reply = h.put("orchard", { kind: "persona", persona: "rowan" }, "Here is a draft.");
+    const before = h.log.read("orchard");
+    await h.source.moveMessage!("orchard", said.id, { to: "meadow" });
+    // The copy was written, but the source was never rewritten; then another reply came.
+    for (const m of before) h.log.append(m);
+    const newer = h.put("orchard", { kind: "persona", persona: "rowan" }, "One more thought.");
+
+    const again = await h.source.moveMessage!("orchard", said.id, { to: "meadow" });
+    expect(again.ids).toEqual([said.id, reply.id]);
+    expect(h.log.read("meadow").map((m) => m.id)).toEqual([said.id, reply.id]);
+    expect(h.log.read("orchard").map((m) => m.id)).toEqual([newer.id]);
+    const back = await h.source.moveMessage!("meadow", said.id, { to: "orchard", key: again.from.key });
+    expect(back.ids).toEqual([said.id, reply.id]);
+  });
+
   it("refuses work that already started in its Project, and Move within a Project stays a thread move", async () => {
     const h = host();
     const said = h.put("orchard", { kind: "operator" }, "Fix the login page");
