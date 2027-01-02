@@ -57,7 +57,7 @@ export function parseMergeAfter(repo: string, body: string | null | undefined): 
       return " ";
     });
     // A note in brackets is fine; any other words may name something this can't check.
-    if (/[^\s,;.&*<>[\]()]/.test(rest.replace(/\([^()]*\)/g, "").replace(/\band\b/gi, "")) || rest === said) unread ??= said.trim().slice(0, 160) || "nothing after the colon";
+    if (/[^\s,;.&*<>[\]()]/.test(rest.replace(/\[[^[\]]*\](?!\()/g, "").replace(/\([^()]*\)/g, "").replace(/\band\b/gi, "")) || rest === said) unread ??= said.trim().slice(0, 160) || "nothing after the colon";
   }
   return after.size > 0 || unread ? { after: [...after.values()], ...(unread ? { unread } : {}) } : null;
 }

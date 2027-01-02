@@ -38,10 +38,18 @@ export function checkMessageMove(body: unknown): MessageMoveInput {
   return { to: b.to, ...(typeof b.key === "string" ? { key: checkThreadKey(b.key) } : {}) };
 }
 
+/** What a message moved here came with. Its new Project's own messages can sit between them, so time order can't say. */
+function movedTogether(messages: ConversationMessage[], saidId: string): Set<string> | null {
+  const ids = messages.find((m) => m.id === saidId)?.projectMove?.ids;
+  return ids ? new Set(ids) : null;
+}
+
 /** The operator's message and what answered it in its thread, up to the operator's next message. */
 export function pairIds(messages: ConversationMessage[], saidId: string): string[] {
   const i = messages.findIndex((m) => m.id === saidId);
   if (i < 0) return [saidId];
+  const together = movedTogether(messages, saidId);
+  if (together) return [saidId, ...messages.filter((m) => m.id !== saidId && together.has(m.id)).map((m) => m.id)];
   const key = messages[i].thread?.key;
   const ids = [saidId];
   for (const m of messages.slice(i + 1)) {
@@ -51,10 +59,16 @@ export function pairIds(messages: ConversationMessage[], saidId: string): string
   return ids;
 }
 
-/** Everything that answered the operator's message, in any thread, up to their next message. */
+/**
+ * Everything that answered the operator's message, in any thread, up to their
+ * next message. For one moved here it is what came with it, and any
+ * instruction it sent since: the rest belongs to the Project it joined.
+ */
 export function answersTo(messages: ConversationMessage[], saidId: string): ConversationMessage[] {
   const i = messages.findIndex((m) => m.id === saidId);
   if (i < 0) return [];
+  const together = movedTogether(messages, saidId);
+  if (together) return messages.filter((m) => m.id !== saidId && (together.has(m.id) || m.workerInstruction?.messageId === saidId));
   const out: ConversationMessage[] = [];
   for (const m of messages.slice(i + 1)) {
     if (m.from.kind === "operator") break;
@@ -77,7 +91,9 @@ export function moveRefusal(pair: ConversationMessage[], ctx: Pick<ThreadContext
     return `This started work in ${title}. It stays there; say what should change in ${title}.`;
   }
   if (all.some((m) => m.workerInstruction?.messageId === pair[0]?.id) || pair.some((m) => m.workerInstruction)) return `This sent an instruction to work in ${title}. It stays there.`;
-  if (pair.some((m) => m.id.startsWith("schedule-") || m.parts.some((p) => p.kind === "card"))) return `This raised a card in ${title}. It stays there.`;
+  // The coordinator announces a card it raised as a system note beside its reply, not in it.
+  const carded = (m: ConversationMessage) => m.parts.some((p) => p.kind === "card");
+  if (pair.some((m) => m.id.startsWith("schedule-") || carded(m)) || answers.some((m) => m.from.kind === "system" && carded(m))) return `This raised a card in ${title}. It stays there.`;
   return null;
 }
 
@@ -103,7 +119,9 @@ export function messageMover(deps: {
     if (said.from.kind !== "operator") throw new OperatorError("invalid", "Move your own message; its reply goes with it.");
     const previous = said.projectMove;
     const undo = previous && previous.from.project === input.to && previous.from.key === input.key;
-    const ids = undo ? previous.ids : pairIds(placed, messageId);
+    // A move cut off halfway left its copy there: finish that one, so a reply that came since stays here.
+    const begun = there.messages.find((m) => m.id === messageId)?.projectMove;
+    const ids = undo ? previous.ids : begun?.from.project === slug ? begun.ids : pairIds(placed, messageId);
     const pair = ids.map((id) => here.messages.find((m) => m.id === id)).filter((m): m is ConversationMessage => !!m);
     if (undo && pair.length !== ids.length) throw new OperatorError("conflict", "Some messages from this move are no longer here.");
     const refused = moveRefusal(pair, here, fromTitle, answersTo(placed, messageId));

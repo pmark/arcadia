@@ -5,6 +5,11 @@ const parse = (body: string) => parseMergeAfter("Acme/Site", body);
 const ref = (repo: string, number: number) => ({ repo, number });
 
 describe("parseMergeAfter", () => {
+  it("takes a note in square brackets, but never a link it can't check", () => {
+    expect(parseMergeAfter("acme/site", "Merge after: #12 [reports change]")).toEqual({ after: [{ repo: "acme/site", number: 12 }] });
+    expect(parseMergeAfter("acme/site", "Merge after: #12 [the plan](https://example.com/plan)")?.unread).toBeTruthy();
+  });
+
   it("reads names, short numbers and addresses, several at once", () => {
     expect(parse("Counts visits.\n\nMerge after: acme/reports#13")).toEqual({ after: [ref("acme/reports", 13)] });
     expect(parse("- **Merge after:** #12, https://github.com/acme/reports/pull/13 and acme/reports#13 (the counting fix).\r\nmerge after: acme/app#4"))
