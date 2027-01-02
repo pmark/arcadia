@@ -53,20 +53,34 @@ function host(clock = { at: Date.parse("2027-01-01T18:00:00Z") }) {
 }
 
 describe("working out the Project from the words and the latest topic", () => {
-  it("files a follow-up where the latest exchange was, and asks when the words would act on it", async () => {
+  it("offers the latest Project first in ask mode and files a plain follow-up only in auto mode", async () => {
     const h = host();
     h.put("meadow", { kind: "operator" }, "Draft the spring newsletter", new Date(h.clock.at - 10 * 60_000));
     h.put("orchard", { kind: "operator" }, "Sketch the pricing page", new Date(h.clock.at - 3 * 60_000));
     h.put("orchard", { kind: "persona", persona: "rowan" }, "Here is a first sketch.", new Date(h.clock.at - 2 * 60_000));
-    const router = createAskRouter({ source: h.source, held: () => null, mode: "ask", now: h.now });
+    const opts = { source: h.source, held: () => null, now: h.now };
+    const router = createAskRouter({ ...opts, mode: "ask" });
+    const auto = createAskRouter({ ...opts, mode: "auto" });
+    const followUp = { text: "make it bigger", pictures: [] };
 
-    expect(await router.route({ text: "make it simpler", pictures: [] })).toMatchObject({ kind: "sure", slug: "orchard", why: "It follows your last message in Orchard." });
+    const asked = await router.route(followUp);
+    expect(asked.kind === "ask" && asked.choices[0]).toEqual({ slug: "orchard", label: "Orchard" });
+    expect(await auto.route(followUp)).toMatchObject({ kind: "sure", slug: "orchard", why: "It follows your last message in Orchard." });
     // Acting on "that" is never guessed: it asks, the latest topic first.
-    const publish = await router.route({ text: "publish that", pictures: [] });
-    expect(publish).toMatchObject({ kind: "ask" });
+    const publish = await auto.route({ text: "publish that", pictures: [] });
     expect(publish.kind === "ask" && publish.choices[0]).toMatchObject({ slug: "orchard" });
     // Words that stand on their own and name nothing are asked about.
     expect(await router.route({ text: "Change the headline", pictures: [] })).toMatchObject({ kind: "ask" });
+  });
+
+  it("asks before following the latest exchange even when there is just one Project", async () => {
+    const h = host();
+    h.put("orchard", { kind: "operator" }, "Sketch the pricing page");
+    const portfolio = await h.source.portfolio();
+    const source = { ...h.source, portfolio: async () => ({ ...portfolio, projects: portfolio.projects.filter((p) => p.slug === "orchard") }) };
+    const router = createAskRouter({ source, held: () => null, now: h.now });
+
+    expect(await router.route({ text: "make it bigger", pictures: [] })).toMatchObject({ kind: "ask", choices: [{ slug: "orchard" }] });
   });
 
   it("asks when the latest exchange is old", async () => {
@@ -77,8 +91,17 @@ describe("working out the Project from the words and the latest topic", () => {
     expect(await router.route({ text: "make it simpler", pictures: [] })).toMatchObject({ kind: "ask" });
   });
 
-  it("an unsure message starts nothing: no message, no task and no turn until the operator picks", async () => {
+  it("ignores exchanges with invalid timestamps", async () => {
     const h = host();
+    const message = h.put("orchard", { kind: "operator" }, "Sketch the pricing page");
+    h.log.append({ ...message, id: "bad-time", project: "meadow", at: "unknown" });
+    expect(await latestExchange(h.source, ["meadow", "orchard"], h.clock.at)).toBe("orchard");
+  });
+
+  it("a default-mode follow-up starts nothing before the operator picks", async () => {
+    const h = host();
+    h.put("orchard", { kind: "operator" }, "Sketch the pricing page");
+    const history = h.file("orchard");
     const turns: CoordinatorTurnInput[] = [];
     const coordinator = createCoordinatorChat({
       source: h.source, log: h.log, now: h.now,
@@ -89,9 +112,12 @@ describe("working out the Project from the words and the latest topic", () => {
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     try {
       const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`;
-      const res = await fetch(`${base}/ask/route`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "Start the redesign" }) });
-      expect(await res.json()).toMatchObject({ kind: "ask", question: "Which Project is this about?" });
-      expect(h.file("orchard") + h.file("meadow")).toBe("");
+      const res = await fetch(`${base}/ask/route`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "make it bigger" }) });
+      const route = await res.json();
+      expect(route).toMatchObject({ kind: "ask", question: "Which Project is this about?" });
+      expect(route.choices[0]).toMatchObject({ slug: "orchard" });
+      expect(h.file("orchard")).toBe(history);
+      expect(h.file("meadow")).toBe("");
       expect(h.api.getProject("orchard").tasks).toEqual([]);
       expect(h.api.getProject("meadow").tasks).toEqual([]);
       expect(turns).toHaveLength(0);
@@ -119,12 +145,29 @@ describe("Move between Projects", () => {
     expect(meadow.map((m) => [m.id, m.project, m.thread?.key])).toEqual([[said.id, "meadow", moved.key], [reply.id, "meadow", moved.key]]);
     // A retry after the move finished changes nothing and copies nothing.
     await expect(h.source.moveMessage!("orchard", said.id, { to: "meadow" })).rejects.toThrow(/No such message/);
-    expect(h.file("meadow").split(said.id)).toHaveLength(2);
+    expect(h.log.read("meadow").map((m) => m.id)).toEqual([said.id, reply.id]);
 
     const back = await h.source.moveMessage!("meadow", said.id, { to: moved.from.project, key: moved.from.key });
     expect(back).toMatchObject({ project: "orchard", key: "topic:general", title: "General" });
     expect(h.file("meadow")).not.toContain(said.id);
     expect((await h.source.conversation("orchard")).map((m) => m.id).sort()).toEqual([said.id, reply.id, other.id].sort());
+  });
+
+  it("Undo moves only the original exchange when target messages split it in time order", async () => {
+    const h = host();
+    const at = (offset: number) => new Date(h.clock.at + offset);
+    const said = h.put("orchard", { kind: "operator" }, "Draft an intro", at(0));
+    const reply = h.put("orchard", { kind: "persona", persona: "rowan" }, "Here is a draft.", at(2));
+    const interleaved = h.put("meadow", { kind: "operator" }, "How is the newsletter?", at(1));
+    const otherReply = h.put("meadow", { kind: "persona", persona: "rowan" }, "Ready to read.", at(3));
+
+    const moved = await h.source.moveMessage!("orchard", said.id, { to: "meadow", key: "topic:general" });
+    expect((await h.source.conversation("meadow")).map((m) => m.id)).toEqual([said.id, interleaved.id, reply.id, otherReply.id]);
+
+    const back = await h.source.moveMessage!("meadow", said.id, { to: moved.from.project, key: moved.from.key });
+    expect(back.ids).toEqual([said.id, reply.id]);
+    expect((await h.source.conversation("meadow")).map((m) => m.id)).toEqual([interleaved.id, otherReply.id]);
+    expect((await h.source.conversation("orchard")).map((m) => m.id)).toEqual([said.id, reply.id]);
   });
 
   it("refuses work that already started in its Project, and Move within a Project stays a thread move", async () => {

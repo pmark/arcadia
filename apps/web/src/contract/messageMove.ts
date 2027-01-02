@@ -101,8 +101,11 @@ export function messageMover(deps: {
     const said = placed.find((m) => m.id === messageId);
     if (!said) throw new OperatorError("not_found", "No such message in this Project.");
     if (said.from.kind !== "operator") throw new OperatorError("invalid", "Move your own message; its reply goes with it.");
-    const ids = pairIds(placed, messageId);
+    const previous = said.projectMove;
+    const undo = previous && previous.from.project === input.to && previous.from.key === input.key;
+    const ids = undo ? previous.ids : pairIds(placed, messageId);
     const pair = ids.map((id) => here.messages.find((m) => m.id === id)).filter((m): m is ConversationMessage => !!m);
+    if (undo && pair.length !== ids.length) throw new OperatorError("conflict", "Some messages from this move are no longer here.");
     const refused = moveRefusal(pair, here, fromTitle, answersTo(placed, messageId));
     if (refused) throw new OperatorError("conflict", refused);
 
@@ -116,11 +119,13 @@ export function messageMover(deps: {
       deps.append({ kind: "topic", at: deps.now(), project: input.to, key, title });
     }
     const about = parseThreadKey(key)!;
+    const from = { project: slug, key: said.thread?.key ?? key };
     // The words go as they were; what pointed into the old Project (its item, its routing question) does not.
     const moved = pair.map(({ route: _route, thread: _thread, ...m }): ConversationMessage => ({
       ...m,
       project: input.to,
       about,
+      ...(m.id === messageId ? { projectMove: { from, ids } } : {}),
       parts: m.parts.filter((p) => p.kind !== "about")
     }));
     deps.transfer(slug, input.to, moved);
@@ -128,6 +133,6 @@ export function messageMover(deps: {
     for (const id of ids) deps.append({ kind: "move", at: deps.now(), project: input.to, messageId: id, to: key });
     const after = await deps.read(input.to);
     const title = withThreads(after.messages, { ...after, marks: foldMarks(deps.events(), input.to) }).find((m) => m.id === messageId)?.thread?.title ?? key;
-    return { project: input.to, key, title, ids, from: { project: slug, key: said.thread?.key ?? key } };
+    return { project: input.to, key, title, ids, from };
   };
 }

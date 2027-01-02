@@ -1389,6 +1389,8 @@ export interface ConversationMessage {
   thread?: { key: string; title: string };
   /** How the room filed an operator's message sent with no thread named (server/threadRoute.ts); absent when the operator named it. */
   route?: MessageRoute;
+  /** On a moved operator message, the original location and exact messages transferred with it. */
+  projectMove?: Pick<MessageMoved, "from" | "ids">;
   /** Receipt on a coordinator action note, tying a worker instruction to its originating message. */
   workerInstruction?: { messageId: string; taskId: string; attemptId: string; noteId: string };
 }
