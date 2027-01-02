@@ -232,6 +232,8 @@ const REQUIRED = [
   "## You are a loop worker",
   "Everything else in those files still binds you: coding, testing, safety and secrecy rules.",
   "Never merge or message anyone.",
+  "an existing project helper or pattern, a standard-library or platform feature, an installed dependency, then new code",
+  "add one focused regression test or self-check that would catch a specific failure",
   "Acceptance criteria (prove each one):",
   "## How to finish",
   "Attempt id: "
@@ -474,6 +476,10 @@ describe("starts, resumes and routing (criterion 4)", () => {
       // The coordinator leaves the persona to the loop's routing here.
       await api.startConversationTask("ppn", { ...ASK, persona: undefined }, deps);
       await api.startConversationTask("ppn", { title: "Investigate why reminder emails arrive late", acceptance: ["The cause of the late reminder emails is named with evidence"], ask: "Why are reminders late?" }, deps);
+      const investigation = launcher.started[1].brief;
+      expect(investigation).toContain("Do not change code or push.");
+      expect(investigation).not.toContain("When changing code, read the affected code and its callers first.");
+      expect(investigation).not.toContain("add one focused regression test or self-check");
       const plan = api.addPlan("ppn", { title: "Queue", outcome: "Queued work." });
       api.addTask("ppn", { planId: plan.id, title: "Tidy the email template folder", acceptance: ["The email template folder has one file per template"], persona: "ellis" });
       api.setPlanStatus("ppn", plan.id, "approved");

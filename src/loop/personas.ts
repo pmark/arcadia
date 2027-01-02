@@ -228,6 +228,10 @@ export function buildPersonaBrief(input: BriefInput): string {
     "- launch reviewers or helpers;",
     "- hand off.",
     "Everything else in those files still binds you: coding, testing, safety and secrecy rules.",
+    ...(persona.mutates ? [
+      "When changing code, read the affected code and its callers first. Check which additions the task needs. Consider an existing project helper or pattern, a standard-library or platform feature, an installed dependency, then new code. Use the first option that meets the criteria and fits the project. Keep new code small and readable.",
+      "When existing tests miss a risk in new or changed logic such as a branch, parser, state transition, payment, or security check, add one focused regression test or self-check that would catch a specific failure. Preserve validation, error handling that prevents data loss, security, and accessibility."
+    ] : []),
     "If your change only takes effect once it is deployed (a Worker's or server's config, a site, an app build) and deploying isn't in your criteria, say so in your outcome's summary: \"Merging doesn't deploy this; to ship it: <the exact deploy command and environment>\".",
     "Your commit identity is already set: GIT_AUTHOR_* and GIT_COMMITTER_* in your environment name the agent you are. Commit with them as they are; don't change Git config or set other names.",
     "Use your file-editing tools (Edit and Write in Claude Code) for changes that need more than a simple text substitution. Auto mode can approve a single sed substitution in regular files in your copy. General shell scripts need permission. Run one thing per command where you can.",
