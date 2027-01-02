@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { href } from "../client/router.ts";
 import type { RankedWork, WorkPriority } from "../contract/operator.ts";
 import { dueWords, plainReason, effortWords, consequenceWords, controlWords, type SharedView, waitWords, whyFirst } from "../design/sharedNext.ts";
-import { plainTitle } from "../views/one.ts";
+import { leadTitle } from "../views/one.ts";
 import { withoutCode } from "../design/titles.ts";
 import { StatusGlyph } from "./StatusGlyph.tsx";
 import { TapFold, TapRow } from "./TapRow.tsx";
@@ -87,7 +87,7 @@ function Around({ view, stale }: { view: SharedView; stale: boolean }) {
 /** The step, why it is here in one line, and its press. The record behind it is one row away. */
 function Top({ top, view, now }: { top: RankedWork; view: SharedView; now: number }) {
   const { status } = view;
-  const title = plainTitle(top.title);
+  const title = leadTitle(top);
   const effort = effortWords(top);
   const why = [view.why ?? plainReason(top.explanation), view.why ? null : dueWords(top, now)].filter(Boolean).join(" ");
   return (

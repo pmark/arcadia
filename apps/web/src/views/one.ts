@@ -29,10 +29,16 @@ export function plainTitle(title: string): string {
   return bare || title;
 }
 
+const stuckTitle = (title: string): string => `This is stuck: ${plainTitle(title).replace(/[.?!]*$/, "")}`;
+
+/** The one step a page leads with. A request about stopped work says it is stuck, as the home screen does: its bare name reads as a job for the operator. */
+export const leadTitle = ({ title, target }: Pick<RankedWork, "title" | "target">): string =>
+  target.kind === "card" && /^(?:Failed|Blocked|Stuck):/i.test(title) ? stuckTitle(title) : plainTitle(title);
+
 /** A stopped task's request, titled by the work instead of the loop's prefixes. Its options and its answer are unchanged. */
 export function askedPlainly(card: DecisionCard): DecisionCard {
   if (card.kind !== "failed") return card;
-  return { ...card, title: `This is stuck: ${plainTitle(card.title).replace(/[.?!]*$/, "")}` };
+  return { ...card, title: stuckTitle(card.title) };
 }
 
 /**

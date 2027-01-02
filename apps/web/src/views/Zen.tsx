@@ -34,8 +34,10 @@ import {
   zenState,
   zenWords,
   type ZenChoice,
-  ZEN_UNCHECKED
+  ZEN_UNCHECKED,
+  bodyRest
 } from "./zen.ts";
+import { Markdown } from "../components/Markdown.tsx";
 import { needsYouNow } from "../design/attention.ts";
 import { hearBackAfterAnswer } from "./hearBack.ts";
 import { hasKeptDraft, RECOVERED_WORDS, useKeptText } from "../client/keptWords.ts";
@@ -579,6 +581,10 @@ export function ZenAsk({
   // By itself, a request has room to say what the suggested answer does.
   const suggested = onWhole ? view.big.find((choice) => choice.suggested) : undefined;
   const does = suggested ? zenWords(suggested.consequence, projects) : null;
+  // A stopped task's first line only names its buttons: what the suggested one does says more.
+  const line = card.kind === "failed" && does ? does : view.line;
+  // A first line too long or too technical to show above is in here too.
+  const rest = onWhole && !view.exact ? (view.line ? bodyRest(card.body) : card.body.trim()) : "";
   const othersButton = (
     <button type="button" className="btn btn-quiet zen-others" aria-expanded={others} onClick={() => setOthers(!others)}>
       {others ? "‹ The suggested choices" : "Other choices"}
@@ -593,7 +599,7 @@ export function ZenAsk({
           <h1 id="zen-ask-sentence" className="t-title" ref={heading} tabIndex={-1}>
             {view.sentence}
           </h1>
-          {view.line && <p className="zen-line">{view.line}</p>}
+          {line && <p className="zen-line">{line}</p>}
           {view.facts.length > 0 && (
             <dl className="plain-facts t-small">
               {view.facts.map((fact) => (
@@ -615,11 +621,11 @@ export function ZenAsk({
                 {/* One run of words, so a long answer wraps as a sentence does. */}
                 <span>
                   {choice.label}
-                  {choice.suggested && !suggested && <span className="zen-suggests"> · Arcadia suggests this</span>}
+                  {choice.suggested && !does && <span className="zen-suggests"> · Arcadia suggests this</span>}
                 </span>
               </button>
             ))}
-            {suggested && !others && <p className="t-small zen-does">Arcadia suggests “{suggested.label}”.{does && ` ${does}`}</p>}
+            {suggested && does && does !== line && !others && <p className="t-small zen-does">Arcadia suggests “{suggested.label}”. {does}</p>}
             {view.lookCloser && (
               <button type="button" className={`btn btn-large${view.big.length === 0 ? " btn-primary" : ""}`} onClick={lookCloser}>
                 Look closer
@@ -644,6 +650,12 @@ export function ZenAsk({
                 Not now
               </button>
             </div>
+          )}
+          {rest && (
+            <details className="record zen-rest">
+              <summary className="t-small">Details</summary>
+              <Markdown text={rest} compact />
+            </details>
           )}
           {view.exact && (
             <details className="record zen-exact">
