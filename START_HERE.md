@@ -40,12 +40,10 @@ up when you need it.
   went, and which sessions took over from which. The List finds, sorts and
   groups sessions; the Map draws them by the work they share. There is nothing
   to manage there. See [every agent session](docs/loop.md#every-agent-session).
-- **Talking with Arcadia in the calm view.** Open **Talk with Arcadia** in the calm view or
-  **Something else → Talk with Arcadia** from the rovers. The calm view shows waiting
-  questions ahead of routine work and keeps a spot for any pull requests
-  ready for your merge. Choose a question to talk about it, or use **Open this
-  item** to see the choices and answer. The pull request topic opens the
-  review sheet. You can also speak or type about something else.
+- **Talking with Arcadia.** Press the speech bubble beside **Say anything** on the home
+  screen, or **Talk with Arcadia** where the calm view offers it. Both open the one
+  conversation across all your projects, over the page you are on. What needs you is on
+  the home screen and under **Everything**; open a request there to read and answer it.
 - **Publishing a project's site.** Set the site up once in the project's
   **Site** view. After that, each merge builds a fresh preview by itself, and
   The calm view shows a card when it is ready. Press **Look at it**, then **Publish**.

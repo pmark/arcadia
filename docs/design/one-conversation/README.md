@@ -58,7 +58,8 @@ The `v2-talk`, `v2-idea`, `v2-unclear` and `v2-stuck` pictures show the required
 - **Move between Projects.** `contract/messageMove.ts` and `POST /projects/:slug/messages/:id/move`. The operator's message and its reply are written to the new Project under a new topic, or the thread given, and the source file is rewritten without them. Undo is the same verb back to the thread they left. An exchange that started work, raised a card or sent a worker an instruction is refused, and the panel offers no Move on it.
 - **Privacy.** Each Project's coordinator reads only its own conversation. The router hands on a Project's name, never its words. Words reach another Project only by the operator's Move (`server/oneConversation.test.ts`).
 - **The layout.** Under 1,200 px wide the conversation fills the screen, and the page behind it is out of reach until Close. From 1,200 px it is a column beside the page, which narrows and stays in use. On the home screen the message box opens it, by its button or by sending, and steps aside while it is open, so there is one composer. The words being written go along both ways (`client/keptWords.ts`). What needs the operator is no longer listed here: the home screen and Everything count and hold it, and a message that raised a request links to that request.
-- **Not built yet.** **No project**, Find across topics, and Talk (`ZenTalk.tsx`) opening the same list.
+- **Talk.** "Talk with Arcadia" and its address, `#/zen/talk`, open this conversation over the page they were used from, or over the home screen. The separate Talk page is gone: the list it opened with is the home screen's own. Words left unsent there are in the conversation's box.
+- **Not built yet.** **No project** and Find across topics.
 
 `node apps/web/scripts/check-one-conversation.mjs` checks the panel at 390 and 1440 px on sample data and times it opening. Medians of 9 opens on sample data: before 128–168 ms, after 103–167 ms, within run-to-run noise.
 

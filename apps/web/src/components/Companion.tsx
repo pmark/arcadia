@@ -330,13 +330,10 @@ export function Companion({ portfolio, button = true }: { portfolio: Portfolio |
   const asked = place.name === "zen-talk";
   useEffect(() => {
     if (!asked) return;
-    const home = href(parse("#/"));
-    const from = parse(was.current);
-    const stays = was.current !== at && from.name !== "project";
-    if (!stays) was.current = home;
+    // A room has its own composer, so from there it opens over home. Never history.back(): that could leave Operator.
+    if (was.current === at || parse(was.current).name === "project") was.current = href(parse("#/"));
     show(true);
-    if (stays) window.history.back();
-    else window.location.replace(home);
+    window.location.replace(was.current);
   }, [asked, at, show]);
   useEffect(() => {
     if (asked) return;
