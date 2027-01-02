@@ -290,6 +290,51 @@ describe("worker launcher", () => {
     return result.stdout.trim();
   }
 
+  it("fences a context replacement to the original process and scope, and adopts a duplicate launch", async () => {
+    const state = tempDir();
+    const repo = tempDir();
+    git(repo, "init", "-qb", "main");
+    git(repo, "commit", "-qm", "base", "--allow-empty");
+    const api = new LoopApi(state);
+    api.registerProject({ slug: "sample", title: "Sample", repoPath: repo });
+    const { task } = api.addQuickTask("sample", "Keep the draft -- Draft preserved");
+    const project = api.getProject("sample");
+    const plan = project.plans[0];
+    const runsDir = path.join(state, "runs");
+    // Stand in for the harness process. The native receipt hooks are exercised separately.
+    const { claudeHarness } = await import("../src/loop/harness/claude.js");
+    const harness = { ...claudeHarness, launch: () => ({ argv: ["sleep", "60"], guard: true, asks: false, notes: false }) };
+    const launcher = new CliWorkerLauncher({ runsDir, identity: null, harness, env: { ...process.env, ARCADIA_WORKER_NOTES: "1" } });
+    const start = { project, plan, task, brief: "Keep the draft" };
+    const first = await launcher.start({ ...start, attemptId: "att_original" });
+    const cwd = launcher.worktreeOf(first.id)!;
+    writeFileSync(path.join(cwd, "draft.txt"), "saved draft");
+    const transfer = { ...start, attemptId: "att_replacement", handoff: { workerId: first.id, brief: "Keep draft.txt", context: true as const } };
+    const pid = path.join(runsDir, first.id, "pid");
+    let replacement: WorkerHandle | undefined;
+    try {
+      await vi.waitFor(() => expect(readFileSync(pid, "utf8").trim()).toMatch(/^\d+$/));
+      await expect(launcher.start(transfer)).rejects.toThrow("predecessor has not stopped");
+      expect(await launcher.stop(first)).toBe(true);
+      await expect(launcher.start({ ...transfer, task: { ...task, allowTools: ["Bash(*)"] } })).rejects.toThrow(" permissions changed");
+      replacement = await launcher.start(transfer);
+      expect(await launcher.start(transfer)).toEqual(replacement);
+      expect(replacement.sessionId).not.toBe(first.sessionId);
+      expect(launcher.worktreeOf(replacement.id)).toBe(cwd);
+      expect(readFileSync(path.join(cwd, "draft.txt"), "utf8")).toBe("saved draft");
+      const dir = path.join(runsDir, replacement.id);
+      expect(readFileSync(path.join(dir, "brief.md"), "utf8")).toMatch(/confirm it by calling the shell.*ARCADIA_RECEIVED_/);
+      await vi.waitFor(() => expect(readFileSync(path.join(dir, "pid"), "utf8").trim()).toMatch(/^\d+$/));
+      const file = path.join(dir, "meta.json");
+      const meta = JSON.parse(readFileSync(file, "utf8"));
+      writeFileSync(file, JSON.stringify({ ...meta, confirmBy: Date.now() - 1000 }));
+      expect(await launcher.poll(replacement)).toMatchObject({ handoffUnconfirmed: true });
+    } finally {
+      await launcher.stop(first);
+      if (replacement) await launcher.stop(replacement);
+    }
+  }, 12_000);
+
   it("stops a real worker and finishes in the same worktree with tracked and untracked edits intact", async () => {
     const state = tempDir();
     const repo = tempDir();
@@ -392,7 +437,7 @@ describe("worker launcher", () => {
       { ...deploy, id: "ask-2", cardId: "card-7", answer: { behavior: "deny", by: "operator" } }
     ]);
     expect(permit.map(({ status }) => status)).toEqual(["uncertain", "not done"]);
-    const brief = saveWorkerHandoff(file, cwd, input, [`ARCADIA_HANDOFF ${JSON.stringify(note)}`], permit);
+    const { brief } = saveWorkerHandoff(file, cwd, input, [`ARCADIA_HANDOFF ${JSON.stringify(note)}`], permit);
     expect(brief).toMatch(/Before changing anything, reconcile each uncertain effect.*Skip confirmed effects/);
     expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ operatorWords: task.ask, checks: [{ criterion: "Page loads", proof: null }], decisions: [{ receipt: "card-7", answer: { note: "Preview only" } }],
       limits: { maxStartsPerDay: 10 }, finished: { note: note.finished }, unproven: { note: note.unproven }, next: note.next, effects: [...permit, ...note.effects] });

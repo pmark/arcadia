@@ -56,6 +56,11 @@ import type { CardsFile, LoopStore } from "./store.js";
 import type { CardBatch, DecisionCard, LoopPlan, LoopProject, LoopTask, ModelChoice, TaskAttempt, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
 import type { VisionCheckpoints } from "./visionCheckpoint.js";
 import { beginDispatch } from "./startupTelemetry.js";
+import { harnessById } from "./harness/index.js";
+import { resolveChoice } from "./harness/models.js";
+import { agentSettings } from "./agents.js";
+
+const CHECKPOINT_GRACE_MS = 120_000;
 
 export interface TickDeps {
   /** Host-only inputs for one locked startup benchmark launch. */
@@ -285,13 +290,41 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
       }
     }
     if (!attempt || attempt.workerId === null) {
-      outcome = { kind: "failed", summary: "The running task had no worker handle.", retryable: true };
+      outcome = { kind: "failed", summary: attempt?.summary ?? "The running task had no worker handle.", retryable: true };
     } else {
       try {
         outcome = await deps.launcher.poll({ id: attempt.workerId });
       } catch (error) {
         outcome = { kind: "failed", summary: `Polling the worker failed: ${(error as Error).message}`, retryable: true };
       }
+    }
+    const handle = attempt?.workerId ? { id: attempt.workerId } : null;
+    const request = handle && deps.launcher.contextRequest?.(handle);
+    if (attempt && request && (!outcome || outcome.handoffStopped) && attempt.launchedBy !== "help" && !sampleAttempt(attempt)) {
+      if (!attempt.contextHandoff) {
+        deps.store.updateProject(slug, (fresh) => {
+          const current = fresh.tasks.find((item) => item.id === task.id)?.attempts.at(-1);
+          if (current?.id !== attempt?.id || !current) return;
+          current.contextHandoff = { reason: request.reason };
+          current.contextFailures = 0;
+          current.handoffRequired = true;
+        }, now());
+      }
+      if (!outcome && now().getTime() < Math.min(Date.parse(request.at) + CHECKPOINT_GRACE_MS, contextDeadline(project, task, attempt))) continue;
+    }
+    if (attempt && (attempt.contextHandoff || (request && (!outcome || outcome.handoffStopped) && attempt.launchedBy !== "help" && !sampleAttempt(attempt))) &&
+        (!outcome || (outcome.kind === "failed" && (outcome.handoffStopped || outcome.retryable !== false)))) {
+      // Even a poll error cannot prove the process is gone. A restarted host rechecks this fence.
+      if (!handle || !(await deps.launcher.stop?.(handle).catch(() => false))) continue;
+      serviceAsks(deps, slug, task, handle.id, true, now());
+      await continueAtContextLine(deps, slug, task.id, attempt.id, outcome ?? {
+        kind: "failed", summary: "The worker was stopped at the context line.", ...deps.launcher.handoffOutcome?.(handle)
+      }, now());
+      continue;
+    }
+    if (attempt?.contextFrom && outcome && (!handle || outcome.handoffUnconfirmed)) {
+      await continueAtContextLine(deps, slug, task.id, attempt.id, outcome, now());
+      continue;
     }
     let stalled = false;
     let stoppedByWatch = false;
@@ -302,7 +335,7 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
       const quietSince = Math.max(lastSeen?.getTime() ?? 0, Date.parse(attempt.startedAt), watchingSince.getTime());
       const quiet = lastSeen !== null && stallMinutes > 0 ? (now().getTime() - quietSince) / 60_000 : 0;
       // The backstop counts wall time, so it waits out the first stallMinutes after a sleep like the stall check does.
-      const overdue = minutesSince(attempt.startedAt, now()) > maxRunMinutes && minutesSince(watchingSince.toISOString(), now()) > stallMinutes;
+      const overdue = now().getTime() > contextDeadline(project, task, attempt) && minutesSince(watchingSince.toISOString(), now()) > stallMinutes;
       if (quiet > stallMinutes || overdue) {
         // Persist the intent first, so a host exit after stopping cannot turn a handoff into a clean retry.
         if (deps.launcher.saveHandoff) markHandoffRequired(deps.store, slug, task.id, attempt.id, now());
@@ -362,6 +395,105 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
       outcome = { ...outcome, services: (await checkDetected(outcome.services, { check: deps.checkAddress, hostKnown: repoHostKnown(project.repoPath) })) as unknown[] };
     }
     finishAttempt(deps, slug, task.id, outcome, now());
+  }
+}
+
+/** A context transfer uses the same wall-clock allowance as the first session in its chain. */
+function contextDeadline(project: LoopProject, task: LoopTask, attempt: TaskAttempt): number {
+  let source = attempt;
+  for (let hops = 0; source.contextFrom && hops < task.attempts.length; hops += 1) {
+    const previous = task.attempts.find((item) => item.id === source.contextFrom);
+    if (!previous) break;
+    source = previous;
+  }
+  return Date.parse(source.startedAt) + project.settings.maxRunMinutes * 60_000;
+}
+
+/** The tick lock serializes claims. Context failures are counted on the active attempt. */
+async function continueAtContextLine(deps: TickDeps, slug: string, taskId: string, activeId: string, outcome: WorkerOutcome, at: Date): Promise<void> {
+  const project = deps.store.requireProject(slug);
+  const task = project.tasks.find((item) => item.id === taskId);
+  const active = task?.attempts.at(-1);
+  if (!task || task.status !== "running" || active?.id !== activeId) return;
+  const source = active.contextHandoff ? active : task.attempts.find((item) => item.id === active.contextFrom);
+  const failures = active.contextFailures ?? 0;
+  const final = (reason: string) => finishAttempt(deps, slug, task.id, {
+    kind: "failed", retryable: false, handoffFailed: true, usage: outcome.usage, ranOn: outcome.ranOn,
+    summary: `Arcadia stopped the handoff. ${reason}\nThe original working copy is reserved for this task.\nSteps without proof and external operations may need checking before work resumes.\nChoose Try again to continue from the saved work or Skip it to set the task aside.`
+  }, at);
+  if (!source?.workerId || !source.contextHandoff) return final("The stopped session's record could not be found.");
+  if (!active.contextHandoff && failures >= 1) return final(outcome.summary);
+
+  // A failed, unconfirmed replacement cannot have used tools. Always retry from the original predecessor.
+  const plan = requirePlan(project, task.planId);
+  const replacement = !active.contextHandoff;
+  const deadline = contextDeadline(project, task, source);
+  try {
+    if (task.withdrawn) throw new Error("The task was withdrawn from its plan.");
+    const handoff = saveHandoff(deps, project, task, source, source.contextHandoff.reason);
+    if (!handoff) throw new Error("The stopped worker's working copy could not be verified.");
+    if (deps.store.isKilled()) throw new Error("The loop's OFF switch is set.");
+    if (project.settings.paused) throw new Error("The project is paused.");
+    if (task.scheduleId && scheduledHeld(deps, at)) throw new Error("Scheduled work is paused.");
+    if (at.getTime() >= deadline) throw new Error("The task reached its original run deadline.");
+    const day = localDay(at, project.settings.timeZone);
+    if ((project.startsByDay[day] ?? 0) >= project.settings.maxStartsPerDay) throw new Error("The daily start limit is reached.");
+
+    const earlier = task.attempts.slice(0, task.attempts.indexOf(source));
+    const lastReset = earlier.filter((item) => item.resetByOperator).at(-1);
+    const prior = earlier.slice(lastReset ? earlier.indexOf(lastReset) + 1 : 0).filter((item) => item.contextHandoff?.streak !== undefined);
+    const seen = new Set(prior.flatMap((item) => item.contextHandoff?.finished ?? []));
+    const finished = (handoff.finished ?? []).filter((step) => !seen.has(step));
+    const streak = finished.length > 0 ? 1 : (prior.at(-1)?.contextHandoff?.streak ?? 0) + 1;
+    if (streak >= 3) return final("The task reached the context line three times without a finished step between them.");
+
+    const agent = deps.launcher.agentOf?.({ id: source.workerId });
+    if (agent !== "codex" && agent !== "claude") throw new Error("The original worker's coding agent is unknown or cannot confirm a handoff.");
+    if (deps.launcher.agents && !agentSettings(deps.store, deps.env).order.includes(agent)) throw new Error("The original coding agent is turned off.");
+    const harness = harnessById(agent);
+    const fixed = resolveChoice(harness, task.modelChoice);
+    if (!deps.launcher.agents && !fixed.ok) throw new Error(fixed.reason);
+    const pick = chooseAgent({ ...deps, provider: harness.spendProvider, model: fixed.ok ? fixed.choice.model ?? undefined : undefined }, at, agent, undefined, task.modelChoice);
+    if (!pick.ok) throw new Error(pick.reason);
+
+    const id = newId("att");
+    const dispatch = beginDispatch();
+    const chosen = briefFor(deps, project, plan, task, id);
+    deps.store.updateProject(slug, (fresh) => {
+      const item = fresh.tasks.find((entry) => entry.id === taskId);
+      const last = item?.attempts.at(-1);
+      const original = item?.attempts.find((entry) => entry.id === source.id);
+      if (!item || item.status !== "running" || item.withdrawn || !last || last.id !== activeId || !original?.contextHandoff) throw new Error("The task changed during the handoff.");
+      if (deps.store.isKilled() || fresh.settings.paused || (fresh.startsByDay[day] ?? 0) >= fresh.settings.maxStartsPerDay) throw new Error("A start limit changed during the handoff.");
+      if (item.updatedAt !== task.updatedAt || !isDeepStrictEqual(fresh.settings, project.settings) || !isDeepStrictEqual(requirePlan(fresh, task.planId), plan)) {
+        throw new Error("The approved work or its settings changed during the handoff.");
+      }
+      Object.assign(original.contextHandoff, { finished, streak });
+      closeAttempt(last, { ...outcome, kind: "failed", summary: replacement ? outcome.summary : original.contextHandoff.reason }, at);
+      item.attempts.push({ id, workerId: null, persona: item.persona, launchedBy: source.launchedBy, recovery: source.recovery,
+        startedAt: at.toISOString(), endedAt: null, outcome: null, summary: null, links: [],
+        continuedFrom: source.id, contextFrom: source.id, contextFailures: replacement ? 1 : failures });
+      item.updatedAt = at.toISOString();
+      fresh.startsByDay = { [day]: (fresh.startsByDay[day] ?? 0) + 1 };
+    }, at);
+    try {
+      const started = await deps.launcher.start({ agent, project, plan, task, attemptId: id, brief: chosen.brief,
+        handoff: { ...handoff, context: true, deadline }, startup: dispatch.end(null, task, "loop", chosen), fallback: chosen.fallback });
+      recordHandle(deps.store, slug, task.id, id, started, at);
+    } catch (error) {
+      // Leave the durable claim in place. The next poll adopts a process if it started, otherwise it retries.
+      deps.store.updateProject(slug, (fresh) => {
+        const last = fresh.tasks.find((item) => item.id === taskId)?.attempts.at(-1);
+        if (last?.id === id) last.summary = `The replacement failed to start: ${(error as Error).message}`;
+      }, at);
+    }
+  } catch (error) {
+    const reason = (error as Error).message;
+    if (replacement || failures >= 1) return final(reason);
+    deps.store.updateProject(slug, (fresh) => {
+      const last = fresh.tasks.find((item) => item.id === taskId)?.attempts.at(-1);
+      if (last?.id === activeId) last.contextFailures = 1;
+    }, at);
   }
 }
 
@@ -1032,7 +1164,7 @@ export function applyOutcome(store: LoopStore, slug: string, taskId: string, out
     }
   } else if (task.withdrawn || (usageLimited && !byOperator && !byHelp && !capReached)) {
     nextStatus = "ready";
-  } else if (schedule && schedule.time.cadence !== "once" && !usageLimited) {
+  } else if (schedule && schedule.time.cadence !== "once" && !usageLimited && !outcome.handoffFailed) {
     // End this occurrence. Only the next scheduled time may start another.
     nextStatus = "skipped";
   } else {

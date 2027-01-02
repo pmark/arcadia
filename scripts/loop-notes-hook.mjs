@@ -10,6 +10,7 @@
  */
 import { appendFileSync, readdirSync, readFileSync, renameSync } from "node:fs";
 import path from "node:path";
+import { handoffGate } from "./loop-handoff-receipt.mjs";
 
 const NOTE = /^\d{15}-[0-9a-f]{8}\.md$/;
 /** Arcadia's own notes (src/loop/contextWatch.ts): the same folder, their own names, their own label. */
@@ -66,7 +67,7 @@ export function hookOutput(event, notes, arcadia = []) {
       ...arcadia,
       ""
     ] : []),
-    "Take it into account now. It doesn't change how you finish: end with exactly one JSON outcome line, as your brief says."
+    "Take it into account now. Follow Arcadia's save-and-stop instruction if it applies. Otherwise finish as your brief says."
   ].join("\n");
   if (event === "Stop" || event === "SubagentStop") return { decision: "block", reason: text };
   return { hookSpecificOutput: { hookEventName: event || "PostToolUse", additionalContext: text } };
@@ -118,6 +119,18 @@ export function toolLogLine(input, at = new Date()) {
 const isMain = process.argv[1] && path.basename(process.argv[1]).startsWith("loop-notes-hook") && process.argv.length >= 3;
 if (isMain) {
   const input = readStdin();
+  if (process.argv[2] === "--handoff") {
+    try {
+      const receipt = JSON.parse(readFileSync(process.argv[3], "utf8"));
+      if (!receipt?.file || !receipt.command || !Number.isFinite(receipt.by)) throw new Error("Invalid receipt rules.");
+      const output = handoffGate(receipt, input);
+      if (output) process.stdout.write(`${JSON.stringify(output)}\n`);
+      process.exit(0);
+    } catch {
+      process.stderr.write("Arcadia could not read the handoff rules.\n");
+      process.exit(2);
+    }
+  }
   const log = process.argv[3];
   if (log && String(input.hook_event_name ?? "") === "PostToolUse") {
     try {

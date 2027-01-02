@@ -121,10 +121,11 @@ export const claudeHarness: HarnessAdapter = {
     let notes = false;
     try {
       // The operator's notes reach the worker while it runs (notes.ts), and deploys always ask (DEFAULT_WORKER_ASK).
-      const settings = workerSettingsFlags(context.runDir, DEFAULT_WORKER_ASK, context.env);
+      const settings = workerSettingsFlags(context.runDir, DEFAULT_WORKER_ASK, context.env, context.nodePath, context.receipt);
       extra = [...extra, ...settings];
       notes = settings.length > 0 && hasNotesHooks(context.runDir);
     } catch {
+      if (context.receipt) throw new Error("Claude Code could not install the handoff receipt guard.");
       // Couldn't write the settings: the worker still runs, notes are refused, and the always-ask commands join the one deny list.
       alsoDeny = DEFAULT_WORKER_ASK;
     }
