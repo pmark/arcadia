@@ -15,6 +15,7 @@ import { dryRunLoop, type SimulatedOutcome } from "../loop/dryRun.js";
 import { isPersona, taskSize } from "../loop/model.js";
 import { parsePlanWakeArg, planWakeWords } from "../loop/planBurner.js";
 import { SESSION_AGENTS, type DirectSessionsView } from "../loop/directSessions.js";
+import { weekOfUse, weekOfUseLines } from "../loop/weekOfUse.js";
 import type { VisionScope, VisionView } from "../loop/visions.js";
 import { ledgerSurface, type LedgerInput } from "../loop/visionTrace.js";
 import { ARCADIA_VISION_SOURCES, recoverVision, type VisionRecovery } from "../ask/visionRecovery.js";
@@ -283,6 +284,25 @@ export function resolveLoopStateDir(explicit: string | undefined, env: NodeJS.Pr
 
 type Opts = { state?: string; json?: boolean };
 
+/** The week of use starts when the route proof passed: given as a time, or read from the passing replay's report. */
+function proofPassedAt(options: { proofPassed?: string; proof?: string }): Date {
+  if (!!options.proofPassed === !!options.proof) throw new Error("Give one of --proof-passed <time> or --proof <replay.json>.");
+  if (options.proofPassed) {
+    const at = new Date(options.proofPassed);
+    if (Number.isNaN(at.getTime())) throw new Error("--proof-passed must be a time, e.g. 2027-01-02T18:00:00Z.");
+    return at;
+  }
+  let replay: { passes?: unknown; date?: unknown };
+  try {
+    replay = JSON.parse(readFileSync(options.proof!, "utf8")) as typeof replay;
+  } catch {
+    throw new Error("The route replay's report can't be read.");
+  }
+  if (replay.passes !== true) throw new Error("That route replay didn't pass, so the week hasn't started.");
+  if (typeof replay.date !== "string" || !/^\d{4}-\d\d-\d\d$/.test(replay.date)) throw new Error("The route replay's report has no date.");
+  return new Date(`${replay.date}T00:00:00Z`);
+}
+
 function api(options: Opts): LoopApi {
   return new LoopApi(resolveLoopStateDir(options.state));
 }
@@ -474,6 +494,14 @@ export function registerLoopCommands(program: Command): void {
       ...d.completed.map((c) => `  ${c.project}/${c.taskId} ${c.title}: ${c.points === null ? "unsized" : `${c.points} points`}, ${hours(c.leadMs)} from request, ${c.attempts} attempt(s), ${c.tokens === null ? "usage unmeasured" : `${c.tokens} tokens`}`)
     ];
   }
+
+  common(loop.command("week-of-use").description("Once, seven days after the route proof passed: the week's real use of the one conversation, counted from Arcadia's records (read-only; asks nothing, sends nothing)")
+    .option("--proof-passed <time>", "When the route proof passed (ISO time)")
+    .option("--proof <file>", "The passing route replay's JSON (apps/web/server/routeReplay.ts --json); the week starts at the start of its date, UTC"))
+    .action((options: Opts & { proofPassed?: string; proof?: string }) => run(() => {
+      const report = weekOfUse({ stateDir: resolveLoopStateDir(options.state), proofPassedAt: proofPassedAt(options) });
+      print(options, report, () => weekOfUseLines(report));
+    })());
 
   const sessions = loop.command("sessions").description("Sessions opened directly in Claude Code, Codex or OpenCode: a record for Activity that grants no execution rights");
   const sessionLines = (view: DirectSessionsView) => [
