@@ -335,6 +335,7 @@ async function pollRunning(deps: TickDeps, slug: string, report: ProjectTickRepo
       try {
         handoff = saveHandoff(deps, project, task, attempt, outcome.summary) ?? undefined;
       } catch (error) {
+        if (stalled) markStalled(deps.store, slug, task.id, now());
         finishAttempt(deps, slug, task.id, { kind: "failed", summary: `${outcome.summary} Handoff blocked: ${(error as Error).message}`, retryable: false }, now());
         continue;
       }

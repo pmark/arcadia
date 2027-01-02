@@ -76,6 +76,8 @@ class BuildLauncher extends CliWorkerLauncher {
     super({
       runsDir: runs,
       identity: null,
+      // This fixture starts only a synthetic process tree and has no Git checkout to hand over.
+      worktree: false,
       env,
       readProcesses: () => [
         { pid: 4242, ppid: 1, cpu: 3 },
