@@ -8,6 +8,7 @@ describe("parseMergeAfter", () => {
   it("takes a note in square brackets, but never a link it can't check", () => {
     expect(parseMergeAfter("acme/site", "Merge after: #12 [reports change]")).toEqual({ after: [{ repo: "acme/site", number: 12 }] });
     expect(parseMergeAfter("acme/site", "Merge after: #12 [the plan](https://example.com/plan)")?.unread).toBeTruthy();
+    expect(parseMergeAfter("acme/site", "Merge after: #12 [the plan] (https://example.com/plan)")?.unread).toBeTruthy();
   });
 
   it("reads names, short numbers and addresses, several at once", () => {

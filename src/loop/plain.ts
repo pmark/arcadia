@@ -1603,7 +1603,7 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   // "test -d node_modules": whether something is there, never what it holds.
   if (name === "test" && args.length === 2 && /^-[defsx]$/.test(args[0]) && !secretFile(args[1]) && (insideWord(args[1]) && ownPath(args[1], where) || scratchPlace(args[1], where))) return { kind: "look", routine: true };
   // Which programs run, by name only: a full command line (args, command, or -f) can carry a key.
-  if (name === "ps" && args.length === 2 && args[0] === "-axo" && /^((pid|ppid|state|stat|etime|time|%cpu|%mem|pcpu|pmem|comm)(,(?!$)|$)){1,9}$/.test(args[1])) return { kind: "look", routine: true };
+  if (name === "ps" && args.length === 2 && /^-(axo|Ao|eo)$/.test(args[0]) && /^((pid|ppid|state|stat|etime|time|%cpu|%mem|pcpu|pmem|comm)(,(?!$)|$)){1,9}$/.test(args[1])) return { kind: "look", routine: true };
   if (name === "ps" && args.length === 4 && args[0] === "-o" && /^(pid|ppid|pgid|state|stat|etime|time|comm)=?$/.test(args[1]) && args[2] === "-p" && /^\d{1,9}$/.test(args[3])) return { kind: "look", routine: true };
   // How long the computer has been on, and how busy it is.
   if (name === "uptime" && args.length === 0) return { kind: "look", routine: true };
@@ -1617,6 +1617,10 @@ function classifyProgram(name: string, args: string[], where: Where): Piece {
   // What kind of computer this is, never its name.
   if ((name === "uname" && args.every((arg) => /^-[smrpv]{1,5}$/.test(arg))) || (name === "arch" && args.length === 0)) return { kind: "look", routine: true };
   if ((name === "echo" || name === "basename" || name === "dirname") && args.every((arg) => !/[$`]/.test(arg))) return { kind: "look", routine: true };
+  // "printf 'ready\n'": words of its own. "-v" would set a shell variable instead.
+  if (name === "printf" && args.length > 0 && args[0] !== "-v" && args.every((arg) => !/[$`]/.test(arg))) return { kind: "look", routine: true };
+  // "… | fold -w 200": wraps what comes in, and opens nothing.
+  if (name === "fold" && args.length > 0 && args.every((arg) => /^-[bs]{0,2}(w\d{0,4})?$|^\d{1,4}$/.test(arg))) return { kind: "look", routine: true };
   if (name === "type" && args.length > 0 && args.every((arg) => /^-[aftpP]{1,3}$|^[A-Za-z0-9][\w.-]{0,60}$/.test(arg))) return { kind: "look", routine: true };
   // "command -v gh" says where a program is, and runs nothing.
   if (name === "command" && args[0] === "-v" && args.length > 1 && args.slice(1).every((arg) => /^[A-Za-z0-9][\w.-]{0,60}$/.test(arg))) return { kind: "look", routine: true };
@@ -1934,6 +1938,10 @@ function arcadiaRead(args: string[], where: Where): boolean {
     if (args[1] === "list") return name === undefined || /^[\w][\w./-]{0,200}$/.test(name);
     return Boolean(where.slug) && (name ?? "").startsWith(`asset:${where.slug}/`) && /^asset:[\w./-]{1,300}$/.test(name);
   }
+  // Its own Project's cards, waiting or answered: a look never answers one.
+  if (args[0] === "loop" && args[1] === "cards" && args.includes("--project")) {
+    return withoutOwnProject(args.slice(2), where)?.every((arg) => arg === "--all" || arg === "--json") ?? false;
+  }
   if (args[0] === "loop" && args[1] === "draft") {
     const showing = args[2] === "show";
     const shown = showing ? args.slice(3) : args.slice(2);
@@ -1983,7 +1991,9 @@ function sedPiece(args: string[], where: Where): Piece {
   const bsdInPlace = mode === "-i" && rest[0] === "" && rest[1] === "-e";
   const gnuInPlace = mode === "--in-place";
   const expression = bsdInPlace ? rest.slice(1) : rest;
-  const [script, ...files] = expression[0] === "-e" ? expression.slice(1) : expression;
+  const [typed, ...files] = expression[0] === "-e" ? expression.slice(1) : expression;
+  // "1,/^---$/{p;}" is "1,/^---$/p" with braces.
+  const script = mode === "-n" ? typed?.replace(/\{ ?p ?;? ?\}$/, "p") : typed;
   // "… | sed -n '5,9p'": prints lines of what comes in, and reads no file.
   if (mode === "-n" && script && files.length === 0 && script.split(";").every((part) => SED_PRINT.test(part))) return { kind: "look", routine: true };
   // "… | sed 's@docs/@@g'": swaps words in what comes in, and reads or writes no file.
@@ -2158,7 +2168,8 @@ function settingsPlain(file: string, depth = 0): boolean {
 }
 
 function gitPiece(args: string[], where: Where): Piece {
-  const [verb, ...rest] = args;
+  // It only keeps a look from taking Git's lock.
+  const [verb, ...rest] = args[0] === "--no-optional-locks" ? args.slice(1) : args;
   const flags = rest.filter((arg) => arg.startsWith("-"));
   // Flags that run a program, write a file or page output, whatever the verb.
   if (flags.some((flag) => /^(-O|--open-files-in-pager|--output|--ext-diff|--textconv|--exec|--upload-pack|--receive-pack|--config|--template|--paginate|--no-verify|--git-dir|--work-tree)/.test(flag))) return { kind: "unknown" };
@@ -3012,7 +3023,7 @@ export function routineTemplate(raw: string[]): boolean {
   if (program === "npm" || program === "pnpm" || program === "yarn") return packageTemplate(program, args);
   if (program === "npx") return toolTemplate(args);
   if (program === "git") {
-    const [verb, ...rest] = args;
+    const [verb, ...rest] = args[0] === "--no-optional-locks" ? args.slice(1) : args;
     return verb !== undefined && Object.hasOwn(GIT_TEMPLATES, verb) && wordsInside(matchTemplate(rest, GIT_TEMPLATES[verb]));
   }
   if (Object.hasOwn(READ_TEMPLATES, program)) {
