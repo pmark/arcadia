@@ -234,7 +234,10 @@ export function useKeptText(key: string | undefined): Kept {
   const setText = useCallback((next: string | ((t: string) => string)) => {
     if (gone.current) {
       if (!keyNow.current) return;
-      const v = typeof next === "function" ? next(keptDraft(keyNow.current)) : next;
+      const now = keptDraft(keyNow.current);
+      // A late "sent, so clear it" takes only the words this composer left, never ones typed since.
+      if (next === "" && now !== words.current) return;
+      const v = typeof next === "function" ? next(now) : next;
       keepDraft(keyNow.current, v);
       live.get(keyNow.current)?.forEach((show) => show(v));
       return;

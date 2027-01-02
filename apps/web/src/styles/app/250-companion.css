@@ -113,6 +113,8 @@
   position: fixed;
   z-index: var(--elevation-overlay-z);
   inset: 0;
+  /* Clear of a phone's cutout on its side; the background still reaches the edge. */
+  --talk-left: env(safe-area-inset-left, 0px);
   /* Header and composer stay put; what's between scrolls. */
   display: flex;
   flex-direction: column;
@@ -148,6 +150,7 @@ html:has(.companion-panel) .companion-fab {
     --corner-right: calc(var(--talk-room) + max(var(--space-gap-group), env(safe-area-inset-right)));
   }
   .companion-panel {
+    --talk-left: 0px;
     inset-inline-start: auto;
     width: var(--talk-room);
     border-inline-start: 1px solid var(--color-line-subtle);
@@ -174,7 +177,7 @@ html:has(.companion-panel) .companion-fab {
   display: flex;
   align-items: center;
   gap: var(--space-gap-related);
-  padding: max(var(--space-gap-tight), env(safe-area-inset-top)) var(--space-gap-related) var(--space-gap-tight) var(--space-inset-card);
+  padding: max(var(--space-gap-tight), env(safe-area-inset-top)) max(var(--space-gap-related), env(safe-area-inset-right)) var(--space-gap-tight) max(var(--space-inset-card), var(--talk-left));
   border-bottom: 1px solid var(--color-line-subtle);
 }
 .companion-who {
@@ -199,7 +202,7 @@ html:has(.companion-panel) .companion-fab {
   flex-direction: column;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: var(--space-gap-group) var(--space-inset-card);
+  padding: var(--space-gap-group) max(var(--space-inset-card), env(safe-area-inset-right)) var(--space-gap-group) max(var(--space-inset-card), var(--talk-left));
 }
 /* A short conversation sits just above the words being written. */
 .companion-body > .companion-thread {
@@ -207,7 +210,7 @@ html:has(.companion-panel) .companion-fab {
 }
 .companion-panel > .ask-box {
   flex: none;
-  padding: var(--space-gap-related) var(--space-inset-control) max(var(--space-inset-control), env(safe-area-inset-bottom));
+  padding: var(--space-gap-related) max(var(--space-inset-control), env(safe-area-inset-right)) max(var(--space-inset-control), env(safe-area-inset-bottom)) max(var(--space-inset-control), var(--talk-left));
 }
 .companion-composer {
   flex: none;

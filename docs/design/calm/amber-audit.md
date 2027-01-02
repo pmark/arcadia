@@ -64,7 +64,7 @@ Counts are occurrences of the literal `"attention"` in the file, as the test cou
 | L8 | `Focus.tsx` `ProjectSection` folded count | Amber when a step had only *failed* | Amber only when a step is at `needs-you` or the project has an open card; a failed-only count is quiet. Since issue 3990 the count is the project's share of the one number (its open cards and stopped plans) and is drawn only then; failed and working are said in words |
 | L9 | `Closeout.tsx` "Partly met" check | amber | `waiting` (the word carries the meaning) |
 | L10 | `TaskSession.tsx` transcript line "Asked you a question" | amber, even long after it was answered | `waiting`: it is history; the card it raised carries the amber while open |
-| L11 | `zen.ts`, `Zen.tsx`, `Remote.tsx`, `Portfolio.tsx`, `voice/sentences.ts`, `voice/VoiceProvider.tsx`, `Companion.tsx` | Each counted "needs you" by card kind | All use `needsYouNow`: one number everywhere |
+| L11 | `zen.ts`, `Zen.tsx`, `Remote.tsx`, `Portfolio.tsx`, `voice/sentences.ts`, `voice/VoiceProvider.tsx`, `Companion.tsx` | Each counted "needs you" by card kind | All use `needsYouNow`: one number everywhere. The one conversation in `Companion.tsx` has no count since PR 4113 |
 | L12 | `App.tsx` badge, weather, `zen.ts`/`Zen.tsx`, `Portfolio.tsx`, `brief.ts`, `voice/sentences.ts` | A plan stopped at the operator's own step counted nowhere: the badge and the brief said nothing while the plan waited | Counted with the open cards (`needsYouCount(cards, steps)`), named with what waits on it, one tap from Portfolio, Zen and the brief |
 
 (L7, the stage's wording when nothing is open, is slice 2's calm stage, not amber.)

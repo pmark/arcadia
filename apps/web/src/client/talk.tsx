@@ -18,7 +18,7 @@ import { replyReadBack } from "../voice/sentences.ts";
 import { useHoldReload } from "./reloadHolds.ts";
 import { useVoice } from "../voice/VoiceProvider.tsx";
 import { focusComposer } from "./composer.ts";
-import { Box } from "./boxState.ts";
+import { Boxes } from "./boxState.ts";
 
 export interface Pending {
   /** The operator's stored message, once the host confirms it. */
@@ -63,8 +63,8 @@ interface TalkCtx {
   error: { slug: string; error: Error } | null;
   /** The refetched thread now carries the turn: stop drawing it separately. */
   settle: (slug: string) => void;
-  /** The one conversation's composer, on the home screen and in the conversation itself. */
-  box: Box;
+  /** The home box's and the conversation's state beside their words, by draft key. */
+  boxes: Boxes;
 }
 
 const Ctx = createContext<TalkCtx | null>(null);
@@ -76,7 +76,7 @@ export function TalkProvider({ children }: { children: ReactNode }) {
   const overHttp = useOverHttp();
   const coordinator = useCoordinatorStatus(overHttp);
   const [pending, setPending] = useState<Record<string, Pending | undefined>>({});
-  const [box] = useState(() => new Box());
+  const [boxes] = useState(() => new Boxes());
   const [failedSlug, setFailedSlug] = useState<string | null>(null);
   // A turn on its way would be cut off by a reload, and the coordinator's reply with it.
   useHoldReload("talk", busy || Object.values(pending).some(Boolean));
@@ -190,7 +190,7 @@ export function TalkProvider({ children }: { children: ReactNode }) {
     [overHttp, coordinator.known, coordinator.live, run, patch, settle, announceReply, announcer]
   );
 
-  return <Ctx.Provider value={{ pending, send, busy, error: error && failedSlug ? { slug: failedSlug, error } : null, settle, box }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ pending, send, busy, error: error && failedSlug ? { slug: failedSlug, error } : null, settle, boxes }}>{children}</Ctx.Provider>;
 }
 
 export function useTalk(): TalkCtx {
@@ -227,6 +227,8 @@ export interface CompanionAsk {
   about?: About;
   /** Its chip's words, e.g. "Card: Pick the icon". */
   label?: string;
+  /** Set by the companion when a sheet has the floor and nothing opened. */
+  blocked?: boolean;
 }
 
 /** How many companions are drawn: none on the remote or the diary (App.tsx). */
@@ -244,13 +246,15 @@ export function companionDrawn(): () => void {
  * fold. Voice and the conversation use this. While a room or thread is on
  * screen the companion doesn't open: the chat's own composer takes focus
  * (client/composer.ts). Says which happened: "composer", "companion", or
- * "none" where neither is drawn (the remote, the diary), so no caller
+ * "none" where neither is drawn (the remote, the diary) or a sheet has the floor, so no caller
  * claims a panel opened that isn't there.
  */
 export function openCompanion(detail: CompanionAsk = { open: true }): "composer" | "companion" | "none" {
   if (detail.open !== false && focusComposer({ slug: detail.slug, about: detail.about, label: detail.label })) return "composer";
   if (companions === 0) return "none";
   // The companion cancels the event when the chat's composer took the ask.
-  const opened = window.dispatchEvent(new CustomEvent("arcadia:companion", { detail, cancelable: true }));
+  const asked = { ...detail };
+  const opened = window.dispatchEvent(new CustomEvent("arcadia:companion", { detail: asked, cancelable: true }));
+  if (asked.blocked) return "none";
   return opened ? "companion" : "composer";
 }

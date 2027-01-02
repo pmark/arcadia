@@ -28,6 +28,7 @@ import { useCoordinatorStatus } from "../client/coordinator.ts";
 import { href, parse, usePlace } from "../client/router.ts";
 import { setUi, useTalkCovers, useUi } from "../client/ui.ts";
 import { sinceClock } from "../design/digest.ts";
+import { TALK_DRAFT } from "../client/boxState.ts";
 import { companionDrawn, useTalk, useTurn, type CompanionAsk } from "../client/talk.tsx";
 import type { About } from "../contract/operator.ts";
 import { AskBox } from "./AskBox.tsx";
@@ -186,7 +187,7 @@ export function useMessageAnnouncements(portfolio: Portfolio | null): void {
 }
 
 /** The home message box's words, kept under the same key, so they go along when the conversation opens. */
-export const TALK_DRAFT = "one";
+export { TALK_DRAFT };
 
 export function Companion({ portfolio, button = true }: { portfolio: Portfolio | null; /** The round button: not where the page has its own message box, or shows one thing at a time. */ button?: boolean }) {
   const place = usePlace();
@@ -223,14 +224,24 @@ export function Companion({ portfolio, button = true }: { portfolio: Portfolio |
   /** What had the focus when it opened. */
   const opener = useRef<Element | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  /** The page behind left its Project while this was open. */
+  const leftOpen = useRef(false);
 
   // Where the operator is, the companion talks to that Project.
   useEffect(() => {
     if (here) {
       setTarget(here);
       setAuto(false);
-    } else setAuto(true);
+      leftOpen.current = false;
+    } else if (open) leftOpen.current = true;
+    else setAuto(true);
   }, [here]);
+  // Left open, it keeps the Project its words are for until it closes.
+  useEffect(() => {
+    if (open || !leftOpen.current) return;
+    leftOpen.current = false;
+    setAuto(true);
+  }, [open]);
   const slug = target && slugs.includes(target) ? target : (here ?? slugs[0] ?? null);
   useEffect(() => {
     if (!slug) return;
@@ -363,6 +374,10 @@ export function Companion({ portfolio, button = true }: { portfolio: Portfolio |
         e.preventDefault();
         setPeek(null);
         setTalk(false);
+      } else if ([...document.querySelectorAll('[aria-modal="true"]:not(.zen-composer)')].some((m) => !m.contains(panel.current))) {
+        // A sheet has the floor, and the conversation would open unseen behind it: nothing opens.
+        // The box's own full screen is no sheet: it gives way to the conversation.
+        d.blocked = true;
       } else {
         show(true, d?.slug);
         setAbout(d?.about ? { about: d.about, label: d.label ?? "this" } : null);
@@ -515,7 +530,8 @@ interface PanelProps {
 }
 
 function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, canAuto, about, onClearAbout, onFold, covers, thread, all, seen, name, people, live, cardTitle }: PanelProps) {
-  const { error, box } = useTalk();
+  const { error, boxes } = useTalk();
+  const box = boxes.of(TALK_DRAFT);
   // With any Project, a failure shows when it is about the last message sent from this box, never one left over from a room.
   const { sentTo } = useSyncExternalStore(box.watch, box.get, box.get);
   const turn = useTurn(slug, thread);
