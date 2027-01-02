@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DecisionCard, Portfolio, WorkPriority } from "../contract/operator.ts";
-import { arrivals, frontsOf, frontUrgent, heldRows, inPlainWords, pickFront, plainTitle, requestKeys, restWords, shortSince, urgentWords, urgentWork, waitingWords } from "./one.ts";
+import { arrivals, frontsOf, frontUrgent, heldRows, inPlainWords, leadTitle, pickFront, plainTitle, requestKeys, restWords, shortSince, urgentWords, urgentWork, waitingWords } from "./one.ts";
 
 const off = { on: false, waiting: 0 };
 const card = (id: string, extra: Partial<DecisionCard> = {}): DecisionCard => ({
@@ -164,5 +164,14 @@ describe("while the operator writes", () => {
     expect(waitingWords(3)).toBe("3 new requests");
     expect(urgentWords("Is the booking page down?")).toBe("Urgent: Is the booking page down?");
     expect(urgentWords("The booking page is down")).toBe("Urgent: The booking page is down.");
+  });
+});
+
+describe("the step a page leads with", () => {
+  const lead = (title: string, kind: string) => leadTitle({ title, target: { kind, id: "x" } } as Parameters<typeof leadTitle>[0]);
+  it("says when a request is about stuck work, and leaves everything else by its plain name", () => {
+    expect(lead("Blocked: Check the gains.", "card")).toBe("This is stuck: Check the gains");
+    expect(lead("Pick the icons", "card")).toBe("Pick the icons");
+    expect(lead("Blocked: Check the gains", "task")).toBe("Check the gains");
   });
 });

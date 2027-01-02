@@ -215,6 +215,11 @@
   margin: 0;
   color: var(--color-ink-secondary);
 }
+.ask-page .plain-fact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-tight);
+}
 .ask-short {
   align-self: center;
 }
