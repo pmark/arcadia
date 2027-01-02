@@ -31,7 +31,7 @@ import { resolveChoice, type ResolvedChoice } from "./harness/models.js";
 import { cleanAllowTools } from "./harness/policy.js";
 import type { HarnessAdapter } from "./harness/types.js";
 import type { AgentRouter } from "./agents.js";
-import { CLAUDE_FIXED_SHELL_DIRECTORY, notesDirOf } from "./notes.js";
+import { CLAUDE_FIXED_SHELL_DIRECTORY, listNotes, notesDirOf } from "./notes.js";
 import { launchFallback, type BriefFallback } from "./briefScope.js";
 import { activePlugins, connectionsFor, type PluginHost, WORKER_RUN_ENV } from "./plugins.js";
 import { asksDirOf, readAsks, workerAutoMode } from "./permit.js";
@@ -167,7 +167,11 @@ export class CliWorkerLauncher implements WorkerLauncher {
         // The saved record names the missing supplement and starts with reconciliation.
       }
     }
-    const brief = saveWorkerHandoff(path.join(path.dirname(cwd), "handoff.json"), cwd, input, messages, permitEffects(readAsks(asksDirOf(dir))));
+    const operatorNotes = input.task.attempts.flatMap((attempt) => {
+      if (!attempt.workerId || !/^[A-Za-z0-9_-]+$/.test(attempt.workerId)) return [];
+      return listNotes(notesDirOf(path.join(this.options.runsDir, attempt.workerId))).map((note) => ({ ...note, attemptId: attempt.id }));
+    }).sort((a, b) => a.id.localeCompare(b.id));
+    const brief = saveWorkerHandoff(path.join(path.dirname(cwd), "handoff.json"), cwd, { ...input, operatorNotes }, messages, permitEffects(readAsks(asksDirOf(dir))));
     return { workerId, brief };
   }
 

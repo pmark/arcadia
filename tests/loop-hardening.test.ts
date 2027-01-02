@@ -8,6 +8,7 @@ import { LoopStore, withFileLock } from "../src/loop/store.js";
 import { STALL_RESUME_NOTE } from "../src/loop/tick.js";
 import { CliWorkerLauncher, continuationNote, priorWork } from "../src/loop/workers.js";
 import { neededWorktrees } from "../src/loop/keepWorktrees.js";
+import { notesDirOf, writeNote } from "../src/loop/notes.js";
 import { permitEffects, saveWorkerHandoff } from "../src/loop/workerHandoff.js";
 import type { WorkerHandle, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "../src/loop/types.js";
 
@@ -327,6 +328,9 @@ describe("worker launcher", () => {
     const cwd = launcher.worktreeOf(before.workerId!)!;
     try {
       await vi.waitFor(() => expect(readFileSync(path.join(cwd, "untracked.txt"), "utf8")).toBe("saved"));
+      const notes = notesDirOf(path.join(runsDir, before.workerId!));
+      mkdirSync(notes);
+      writeNote(notes, "Keep the existing intake labels.", now);
       const asks = path.join(runsDir, before.workerId!, "asks");
       mkdirSync(asks);
       writeFileSync(path.join(asks, "preview.json"), JSON.stringify({ tool: "Bash", input: { command: "wrangler deploy --env preview" } }));
@@ -343,6 +347,7 @@ describe("worker launcher", () => {
       const file = path.join(runsDir, before.workerId!, "handoff.json");
       expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({
         checks: [{ criterion: "Both files are present", proof: null }],
+        operatorNotes: [{ text: "Keep the existing intake labels.", attemptId: before.id }],
         worktree: { branch: git(cwd, "branch", "--show-current"), commit: git(cwd, "rev-parse", "HEAD"), hasUncommittedChanges: true },
         effects: [{ kind: "deploy", status: "uncertain" }],
         gaps: expect.arrayContaining(["The stopped session has no readable progress note."])

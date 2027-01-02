@@ -3,6 +3,7 @@ import { lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { Ajv } from "ajv";
 import { readOriginalAsk } from "./briefScope.js";
+import type { NoteView } from "./notes.js";
 import { describeAsk, type PermitAsk } from "./permit.js";
 import { writeJsonAtomic } from "./store.js";
 import type { DecisionCard, LoopPlan, LoopProject, LoopTask, TaskAttempt } from "./types.js";
@@ -15,6 +16,7 @@ export interface WorkerHandoffInput {
   cards: DecisionCard[];
   stateDir: string;
   reason: string;
+  operatorNotes?: (NoteView & { attemptId: string })[];
 }
 
 type EffectKind = "push" | "merge" | "deploy" | "message";
@@ -119,7 +121,8 @@ export function saveWorkerHandoff(file: string, cwd: string, input: WorkerHandof
   const checks = task.acceptance.map((criterion) => ({ criterion, proof: task.attempts.flatMap((item) => item.report?.checks ?? []).filter((check) => check.criterion === criterion).at(-1) ?? null }));
   const record = {
     version: 1, project: project.slug, task: task.id, taskTitle: task.title, plan: plan.id, stoppedAttempt: attempt.id, reason,
-    operatorWords, planWords: plan.operatorWords ?? null, planOutcome: plan.outcome, planDoneWhen: plan.acceptance ?? [], checks,
+    operatorWords, operatorNotes: input.operatorNotes ?? [], planWords: plan.operatorWords ?? null,
+    planOutcome: plan.outcome, planDoneWhen: plan.acceptance ?? [], checks,
     decisions: cards.filter((card) => card.project === project.slug && card.taskId === task.id && card.answer?.by === "operator")
       .map(({ id, questionKey, title, options, answer }) => ({ receipt: id, questionKey, title, answer, choice: options.find((option) => option.id === answer?.optionId)?.label ?? null })),
     planApproval: { approvedAt: plan.approvedAt, acceptedGaps: plan.acceptedGaps ?? [] },
@@ -132,5 +135,5 @@ export function saveWorkerHandoff(file: string, cwd: string, input: WorkerHandof
     effects: recordedEffects, gaps
   };
   writeJsonAtomic(file, record, 0o600);
-  return `Saved work from the stopped session (${file}).\nBefore changing anything, reconcile each uncertain effect with its destination using read-only evidence. If the record names a gap, check the prior activity and destination before any possibly repeated effect. Skip confirmed effects. Leave an unresolved effect alone and report the uncertainty. An approval receipt is history and cannot be reused to authorize an operation. Continue in the recorded working copy and branch, and inspect its existing changes before editing.\n${JSON.stringify(record, null, 2)}`;
+  return `Saved work from the stopped session (${file}).\nBefore changing anything, reconcile each uncertain effect with its destination using read-only evidence. If the record names a gap, check the prior activity and destination before any possibly repeated effect. Skip confirmed effects. Leave an unresolved effect alone and report the uncertainty. An approval receipt is history and cannot be reused to authorize an operation. Read the operator's follow-ups in order, including corrections and notes the stopped worker missed. Continue in the recorded working copy and branch, and inspect its existing changes before editing.\n${JSON.stringify(record, null, 2)}`;
 }

@@ -290,7 +290,7 @@ Rowan answers on the same **Coding agents** setting: Claude Code or Codex, the c
 
 Borrowed from PAUL (github.com/ChristopherKahler/paul): its UNIFY close-out, its finer task endings, and sorting a failure before fixing it. Code: `src/loop/closeout.ts`.
 
-**When a worker has to stop.** After a stall or usage limit, Arcadia saves `handoff.json` beside the original worker's worktree. It gathers the operator's saved words, checks, decisions and permission receipts, the Git branch and commit, and the worker's last structured progress note. A fresh session takes over in the same folder, including staged, unstaged and untracked files. The stopped process must be gone before the next one starts. The same file follows later attempts in that folder.
+**When a worker has to stop.** After a stall or usage limit, Arcadia saves `handoff.json` beside the original worker's worktree. It gathers the operator's saved request and follow-ups, checks, decisions and permission receipts, the Git branch and commit, and the worker's last structured progress note. A fresh session takes over in the same folder, including staged, unstaged and untracked files. The stopped process must be gone before the next one starts. The same file follows later attempts in that folder.
 
 The worker records a push, merge, deploy or message as uncertain before starting it, then records the result when it has proof. Arcadia also carries permission receipts forward. The new session checks each uncertain operation at its destination before changing anything. A missing or broken progress note is named in the brief, and an unreadable saved handoff or missing working copy stops the launch.
 
