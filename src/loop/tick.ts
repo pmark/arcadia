@@ -53,7 +53,7 @@ import { KEPT_IN_APP, pingChoices, pingsFor } from "./pingKinds.js";
 import { quietNow } from "./quietNights.js";
 import { operatorPort } from "./serveLock.js";
 import type { CardsFile, LoopStore } from "./store.js";
-import type { CardBatch, DecisionCard, LoopPlan, LoopProject, LoopTask, ModelChoice, TaskAttempt, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
+import type { CardBatch, DecisionCard, LoopPlan, LoopProject, LoopTask, ModelChoice, StoppedHandoff, TaskAttempt, WorkerLauncher, WorkerOutcome, WorkerStartRequest } from "./types.js";
 import type { VisionCheckpoints } from "./visionCheckpoint.js";
 import { beginDispatch } from "./startupTelemetry.js";
 import { harnessById } from "./harness/index.js";
@@ -409,6 +409,26 @@ function contextDeadline(project: LoopProject, task: LoopTask, attempt: TaskAtte
   return Date.parse(source.startedAt) + project.settings.maxRunMinutes * 60_000;
 }
 
+/** What the stopped session's record says is safe and what isn't known. Saving again only refreshes that record. */
+function stoppedHandoff(deps: TickDeps, project: LoopProject, task: LoopTask, source: TaskAttempt | undefined): StoppedHandoff {
+  const unread: StoppedHandoff = { saved: [], uncertain: ["What was saved: the stopped session's working copy couldn't be read"] };
+  if (!source?.workerId || !source.contextHandoff) return unread;
+  try {
+    return saveHandoff(deps, project, task, source, source.contextHandoff.reason)?.stopped ?? unread;
+  } catch {
+    return unread;
+  }
+}
+
+function stoppedSummary(reason: string, { saved, uncertain }: StoppedHandoff): string {
+  const list = (items: string[]) => items.map((item) => `- ${item}`).join("\n");
+  return [
+    `This work stopped partway, and Arcadia couldn't carry it on by itself. ${reason}`,
+    ...(saved.length ? [`**Saved**\n${list(saved)}`] : []),
+    `**Uncertain**\n${uncertain.length ? list(uncertain) : "- Nothing that Arcadia knows of"}`
+  ].join("\n\n");
+}
+
 /** The tick lock serializes claims. Context failures are counted on the active attempt. */
 async function continueAtContextLine(deps: TickDeps, slug: string, taskId: string, activeId: string, outcome: WorkerOutcome, at: Date): Promise<void> {
   const project = deps.store.requireProject(slug);
@@ -417,10 +437,12 @@ async function continueAtContextLine(deps: TickDeps, slug: string, taskId: strin
   if (!task || task.status !== "running" || active?.id !== activeId) return;
   const source = active.contextHandoff ? active : task.attempts.find((item) => item.id === active.contextFrom);
   const failures = active.contextFailures ?? 0;
-  const final = (reason: string) => finishAttempt(deps, slug, task.id, {
-    kind: "failed", retryable: false, handoffFailed: true, usage: outcome.usage, ranOn: outcome.ranOn,
-    summary: `Arcadia stopped the handoff. ${reason}\nThe original working copy is reserved for this task.\nSteps without proof and external operations may need checking before work resumes.\nChoose Try again to continue from the saved work or Skip it to set the task aside.`
-  }, at);
+  const final = (reason: string) => {
+    const handoffFailed = stoppedHandoff(deps, project, task, source);
+    return finishAttempt(deps, slug, task.id, {
+      kind: "failed", retryable: false, handoffFailed, usage: outcome.usage, ranOn: outcome.ranOn, summary: stoppedSummary(reason, handoffFailed)
+    }, at);
+  };
   if (!source?.workerId || !source.contextHandoff) return final("The stopped session's record could not be found.");
   if (!active.contextHandoff && failures >= 1) return final(outcome.summary);
 
@@ -1356,6 +1378,7 @@ function closeAttempt(attempt: TaskAttempt, outcome: WorkerOutcome, at: Date): v
   if (outcome.kind === "failed" && outcome.cause) attempt.cause = outcome.cause;
   if (outcome.kind === "failed" && outcome.retryable === false) attempt.final = true;
   if (outcome.kind === "failed" && outcome.usageLimited) attempt.usageLimited = true;
+  if (outcome.handoffFailed) attempt.handoffFailed = outcome.handoffFailed;
   if (outcome.usage) attempt.usage = outcome.usage;
   if (outcome.ranOn) attempt.ranOn = outcome.ranOn;
 }
@@ -1365,7 +1388,7 @@ export function failureKey(task: LoopTask): string {
 }
 
 export function failureCard(store: LoopStore, slug: string, task: LoopTask, failure: {
-  summary: string; links?: string[]; cause?: TaskAttempt["cause"]; retryable?: boolean;
+  summary: string; links?: string[]; cause?: TaskAttempt["cause"]; retryable?: boolean; handoffFailed?: StoppedHandoff;
 }, at: Date, env: NodeJS.ProcessEnv = process.env): DecisionCard {
   const questionKey = failureKey(task);
   const blocked = failure.cause === "blocked";
@@ -1381,11 +1404,14 @@ export function failureCard(store: LoopStore, slug: string, task: LoopTask, fail
     return raiseCard(file, {
       project: slug, taskId: task.id, kind: "failed", questionKey,
       title: words.title, body: words.line ? `${words.line}\n${failure.summary}` : failure.summary, links: failure.links,
-      options: blocked ? blockedOptions(resume, recoveryOn(env)) : [
+      options: failure.handoffFailed ? [
+        { id: "retry", label: "Check and continue", consequence: "A fresh worker checks what is uncertain first, then carries on from the saved work." },
+        { id: "later", label: "Leave it for now", consequence: "The saved work stays as it is, and nothing starts until you start it.", hold: true }
+      ] : blocked ? blockedOptions(resume, recoveryOn(env)) : [
         { id: "retry", label: "Try again", consequence: resume },
         { id: "skip", label: "Skip it", consequence: "The task is set aside and the plan moves on without it." }
       ],
-      recommended: blocked ? "escalate" : pick
+      recommended: failure.handoffFailed ? "retry" : blocked ? "escalate" : pick
     }, at).card;
   });
 }
@@ -1406,7 +1432,7 @@ function recoverFailureCards(store: LoopStore, project: LoopProject, at: Date, e
     // An answered card includes explicit retries and escalations that deliberately leave the task failed.
     if (existing?.answer || (existing && task.status === "needs-you" && task.openCardId === existing.id)) continue;
     const card = existing ?? failureCard(store, project.slug, task, {
-      summary: attempt.summary ?? "The worker failed.", links: attempt.links, cause: attempt.cause
+      summary: attempt.summary ?? "The worker failed.", links: attempt.links, cause: attempt.cause, handoffFailed: attempt.handoffFailed
     }, at, env);
     store.updateProject(project.slug, (fresh) => {
       const target = fresh.tasks.find((item) => item.id === task.id);

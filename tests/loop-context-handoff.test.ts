@@ -42,7 +42,8 @@ function fixture() {
   const stop = vi.fn(async ({ id }: WorkerHandle) => { alive.delete(id); return true; });
   const save = vi.fn<NonNullable<WorkerLauncher["saveHandoff"]>>(({ attempt }) => {
     expect(alive.size).toBe(0);
-    return { workerId: attempt.workerId!, brief: "A preserved working copy", finished };
+    return { workerId: attempt.workerId!, brief: "A preserved working copy", finished,
+      stopped: { saved: ["The working copy, with everything committed"], uncertain: ["Whether this push happened: git push origin form"] } };
   });
   const start = vi.fn(async (input: WorkerStartRequest) => {
     expect(alive.size).toBe(0);
@@ -137,9 +138,39 @@ describe("context transfer in the loop", () => {
     await f.tick();
     await f.tick();
     expect(f.cards()).toHaveLength(1);
-    expect(f.cards()[0].body).toMatch(/working copy is reserved.*\nSteps without proof.*\nChoose Try again/);
-    expect(f.cards()[0].options.map((item) => item.id)).toEqual(["retry", "skip"]);
+    expect(f.cards()[0].body).toMatch(/Receipt missing\n\n\*\*Saved\*\*\n- The working copy.*\n\n\*\*Uncertain\*\*\n- Whether this push happened: git push origin form$/);
+    expect(f.cards()[0].options.map((item) => item.label)).toEqual(["Check and continue", "Leave it for now"]);
+    expect(f.task().attempts.at(-1)?.handoffFailed?.uncertain).toHaveLength(1);
     expect(f.started).toHaveLength(2);
+  });
+
+  it.each(["retry", "later"])("does what the operator chose after a stopped handoff: %s", async (choice) => {
+    const f = fixture();
+    await f.tick();
+    await f.cross("w1");
+    for (const id of ["w2", "w3"]) {
+      f.stopWith(id, { kind: "failed", summary: "Receipt missing", handoffUnconfirmed: true });
+      await f.tick();
+    }
+    expect(f.cards()).toHaveLength(1);
+    f.api.answerCard(f.cards()[0].id, { optionId: choice });
+    await f.tick();
+    await f.tick();
+    expect(f.started).toHaveLength(choice === "retry" ? 4 : 3);
+    if (choice === "retry") expect(f.started[3].handoff?.brief).toBe("A preserved working copy");
+    else expect(f.task()).toMatchObject({ status: "ready", onHold: { choice: "Leave it for now" } });
+    expect(f.cards()).toHaveLength(1);
+  });
+
+  it("leaves a handoff whose replacement never started to the operator, with no third try of its own", async () => {
+    const f = fixture();
+    await f.tick();
+    f.start.mockRejectedValue(new Error("No room to start"));
+    await f.cross("w1");
+    for (let i = 0; i < 4; i += 1) { await f.tick(); f.advance(); }
+    expect(f.start).toHaveBeenCalledTimes(3);
+    expect(f.task().status).toBe("needs-you");
+    expect(f.cards().filter((card) => !card.answer)).toHaveLength(1);
   });
 
   it("recovers a missing receipt with one fresh retry and keeps the operator's room quiet", async () => {

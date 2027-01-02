@@ -169,7 +169,7 @@ The remote and Zen's calm home draw no message box. On the remote a card's **Ask
 
 Paste, drop or attach up to four pictures (PNG, JPEG, WebP or GIF, 8 MB each). The host holds each one in memory until you send, then keeps it in the Project's workspace asset store at `asset:<project>/chat/<date>/<hash>.<ext>` (docs/assets.md), never in git. The coordinator sees the pictures themselves (image blocks to the Agent SDK). Pictures need the live coordinator and `loop serve`'s workspace asset store.
 
-In the companion with no Project page open, "any Project (works it out)" is the default. The host looks for a step code (PPN-2) or a Project name. If neither is present, a no-tools classifier can use the message and its pictures (`ARCADIA_ROUTE_MODEL`, default haiku). In ask mode, Project name matches and classifier guesses are offered first in a question with up to four choices. The message waits for your pick.
+In the companion with no Project page open, "any Project (works it out)" is the default. The host looks for a step code (PPN-2) or a Project name. A name can be said in passing, so it never decides by itself. Without a step code, a no-tools classifier can use the message and its pictures (`ARCADIA_ROUTE_MODEL`, default haiku). In ask mode, Project name matches and classifier guesses are offered first in a question with up to four choices. The message waits for your pick.
 
 ## Every room message lives in its thread
 

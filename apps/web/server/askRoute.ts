@@ -47,16 +47,16 @@ export function createAskRouter(opts: { source: OperatorSource; held: (id: strin
       const slugs = new Set(projects.map((p) => p.slug));
       const steps = (board?.steps ?? []).filter((s) => slugs.has(s.project));
       const plain = readPlainly(text, projects, steps);
-      if (plain) {
-        // A Project mentioned in passing can be unrelated to where the work belongs.
-        if (mode === "ask" && plain.kind === "sure" && !plain.about) return question(projects, steps, [plain.slug]);
-        return plain;
-      }
+      // A Project mentioned in passing can be unrelated to where the work belongs, so a name alone is never sure:
+      // the classifier decides in auto mode, and otherwise the operator does, with the named Project first.
+      const named = plain?.kind === "sure" && !plain.about ? plain.slug : null;
+      if (plain && !named) return plain;
+      if (named && (mode === "ask" || !opts.classify)) return question(projects, steps, [named], { confirm: true });
 
       // The latest topic: words that point back at what was just said belong where it was said.
       // Only the Project's name leaves here; no Project's words reach another.
       // "This" beside a picture means the picture, which the classifier reads.
-      const back = pictures.length ? null : pointsBackIn(text);
+      const back = pictures.length || named ? null : pointsBackIn(text);
       const latest = back ? await latestExchange(opts.source, projects.map((p) => p.slug), (opts.now?.() ?? new Date()).getTime()) : null;
       if (back && latest) {
         const title = projects.find((p) => p.slug === latest)?.title ?? latest;
@@ -79,7 +79,7 @@ export function createAskRouter(opts: { source: OperatorSource; held: (id: strin
         const title = projects.find((p) => p.slug === slug)?.title ?? slug;
         return { kind: "sure", slug, ...(step ? { about: stepAbout(step) } : {}), why: step ? `It looks like ${step.code}, “${step.title}”.` : `It looks like ${title}.` };
       }
-      return question(projects, steps, [...(step ? [step.code] : slug ? [slug] : []), ...(guess?.maybe ?? [])]);
+      return question(projects, steps, [...(step ? [step.code] : slug ? [slug] : []), ...(named ? [named] : []), ...(guess?.maybe ?? [])], { confirm: !!named });
     }
   };
 }

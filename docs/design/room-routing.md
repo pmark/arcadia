@@ -16,6 +16,9 @@ matches, as well as when the classifier guesses. An explicit Focus Board
 step code can still resolve the Project. The replay tried that change once
 on the same messages. Project routing filed 2 of 62 right (3.2%), marked zero
 wrong routes sure and asked on 60 (96.8%). The thread totals stayed the same.
+The router now works that way. A Project's name alone never decides: the model does, and
+without one the operator is asked. Before this change the four sure misses were 6.5% by themselves, over the 5%
+bar, so no model-backed replay could have passed.
 The model-backed result and cost are pending a host replay with a cleared
 spend check. A larger sample of operator-confirmed placements is needed to
 judge thread accuracy.
