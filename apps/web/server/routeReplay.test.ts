@@ -87,12 +87,13 @@ describe("route replay", () => {
     expect(result.passes).toBe(false);
   });
 
-  it("tries confirming a Project name that may have been mentioned in passing", async () => {
+  it("never counts a Project name mentioned in passing as sure, and lets the model decide", async () => {
     const data = fixture(1);
     data.messages[0].parts = [{ kind: "text", text: "Follow up about the box from Meadow" }];
     const result = await replayRoutes(data);
-    expect(result.projects).toMatchObject({ wrongButSure: 1, asked: 0, modelCalls: 0 });
-    expect(result.fixTrial?.projects).toMatchObject({ wrongButSure: 0, asked: 1 });
+    expect(result.projects).toMatchObject({ wrongButSure: 0, asked: 1, modelCalls: 0 });
+    const withModel = await replayRoutes({ ...data, model: "haiku", projectClassifier: () => async () => ({ slug: "orchard", code: null, sure: true }) });
+    expect(withModel.projects).toMatchObject({ right: 1, wrongButSure: 0, modelCalls: 1 });
   });
 
   it("leaves the input directory and ledger untouched and removes the snapshot", () => {

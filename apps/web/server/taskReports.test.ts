@@ -117,6 +117,26 @@ describe("reporting finished work", () => {
     expect(reports).toHaveLength(4);
   });
 
+  it("says nothing when a fresh session takes over, and one exact message, in any plan, when none can", async () => {
+    const ended = { persona: "ellis", startedAt: "x", endedAt: "2026-12-11T17:30:00Z", outcome: "failed", links: [] };
+    const first = { ...ended, id: "a1", summary: "Reached the context line." };
+    const tried = { ...ended, id: "a2", contextFrom: "a1", summary: "Receipt missing" };
+    const talk = task({ attempts: [first, tried, { ...ended, id: "a3", contextFrom: "a1", endedAt: null, outcome: null, summary: null }] as LoopTask["attempts"] });
+    const stopped = { ...ended, id: "g3", contextFrom: "g1", summary: "This work stopped partway.", handoffFailed: { saved: [], uncertain: [] } };
+    const planned = task({ id: "g", planId: "gov", title: "Build the form", status: "needs-you", openCardId: "c1", attempts: [{ ...first, id: "g1" }, { ...tried, id: "g2", contextFrom: "g1" }, stopped] as LoopTask["attempts"] });
+    const card = { id: "c1", kind: "failed", title: "Failed", answer: null, options: [{ id: "later", label: "Leave it for now", consequence: "Nothing starts." }] } as unknown as DecisionCard;
+    const file = join(mkdtempSync(join(tmpdir(), "reports-")), "task-reports.json");
+    writeFileSync(file, JSON.stringify({ since: "2026-12-11T17:00:00Z", reported: [], closed: [] }));
+    const reports: CoordinatorReport[] = [];
+    const reporter = createTaskReporter({ source: fakeSource(project([talk, planned]), [card]), chat: { report: async (_s, r) => (reports.push(r), "reported") }, file });
+    await reporter.check();
+    await reporter.check();
+    expect(reports).toEqual([{
+      text: "", exact: true, fallback: "“Build the form”: This work stopped partway.\n\n**Leave it for now**: Nothing starts.",
+      parts: [{ kind: "ref", ref: { kind: "task", id: "g" } }, { kind: "card", cardId: "c1" }], about: { kind: "task", id: "g" }
+    }]);
+  });
+
   it("treats plans closed before an older ledger knew close-outs as old news", async () => {
     const p = project([]);
     p.plans.push({ id: "old", title: "Old", status: "done", source: { kind: "coordinator" }, closeout: { closedAt: "2026-12-11T18:00:00Z", headline: "1 of 1 step done; no concerns.", checks: [], steps: [], concerns: [], decisions: [], deferred: [], proposalIds: [] } } as unknown as LoopProject["plans"][number]);
@@ -206,5 +226,11 @@ describe("the coordinator's report turn", () => {
     });
     expect(await c.report("ppn", report)).toBe("fallback");
     expect(log.at(-1)).toMatchObject({ from: { kind: "system" }, parts: [{ kind: "text", text: report.fallback }, report.parts![0]] });
+  });
+
+  it("says an exact report word for word, with no coordinator turn", async () => {
+    const { c, log } = chat({ async *turn() { throw new Error("No turn should run"); yield { kind: "done", text: "" }; } });
+    expect(await c.report("ppn", { ...report, exact: true })).toBe("reported");
+    expect(log).toMatchObject([{ from: { kind: "system" }, parts: [{ kind: "text", text: report.fallback }, report.parts![0]] }]);
   });
 });

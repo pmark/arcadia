@@ -9,6 +9,9 @@
  * raise a card (raise_card) and nothing else. When it can't answer, a plain
  * sentence goes in its place, so an ending is never silent.
  *
+ * Work that stopped because no fresh session could take it over is told
+ * the same way in every plan, in Arcadia's own fixed words (no model turn).
+ *
  * Endings are remembered in one small JSON file, so a restart never repeats
  * a report; the first run only takes note of what had already ended.
  */
@@ -123,13 +126,21 @@ export function createTaskReporter(opts: TaskReporterOptions): TaskReporter {
 
 type Attempt = LoopTask["attempts"][number];
 
-/** Ended attempts of the tasks the conversation draws (asked for there, or launched from the Focus Board), oldest first. */
+/**
+ * Ended attempts of the tasks the conversation draws (asked for there, or launched from the Focus Board), oldest first,
+ * and every stopped handoff. An attempt that a fresh session took over didn't end the work, so it isn't one.
+ */
 export function endedAttempts(project: Pick<LoopProject, "plans" | "tasks">): { task: LoopTask; attempt: Attempt }[] {
   const plans = new Set(project.plans.filter((p) => p.source?.kind === "conversation" || p.source?.kind === "board").map((p) => p.id));
   return project.tasks
-    .filter((t) => plans.has(t.planId) && !t.scheduleId)
-    .flatMap((task) => task.attempts.filter((a) => a.endedAt !== null).map((attempt) => ({ task, attempt })))
+    .flatMap((task) => task.attempts.filter((a, i) => a.endedAt !== null && (a.handoffFailed || (plans.has(task.planId) && !task.scheduleId && !handedOver(task, i)))).map((attempt) => ({ task, attempt })))
     .sort((a, b) => (a.attempt.endedAt ?? "").localeCompare(b.attempt.endedAt ?? ""));
+}
+
+/** A later try of the same transfer exists: the old session's end, or a try that was tried again. */
+function handedOver(task: LoopTask, i: number): boolean {
+  const from = task.attempts[i].contextFrom ?? task.attempts[i].id;
+  return task.attempts.slice(i + 1).some((later) => later.contextFrom === from);
 }
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
@@ -139,6 +150,12 @@ const pullOf = (links: string[]) => links.filter((l) => /\/pull\/\d+/.test(l)).a
 export function endingReport(task: LoopTask, attempt: Attempt, cards: DecisionCard[], people: Persona[], project: string): CoordinatorReport {
   const who = people.find((p) => p.id === attempt.persona)?.name ?? attempt.persona;
   const card = task.openCardId ? cards.find((c) => c.id === task.openCardId && !c.answer) : undefined;
+  if (attempt.handoffFailed) {
+    return {
+      text: "", exact: true, fallback: `“${task.title}”: ${attempt.summary ?? "This work stopped partway."}${card ? `\n\n${card.options.map((o) => `**${o.label}**: ${o.consequence}`).join("\n\n")}` : ""}`,
+      parts: [{ kind: "ref", ref: { kind: "task", id: task.id } }, ...(card ? [{ kind: "card" as const, cardId: card.id }] : [])], about: { kind: "task", id: task.id }
+    };
+  }
   const pr = pullOf(attempt.links);
   const summary = clip((attempt.summary ?? "").trim(), 600);
   const doubts = attempt.outcome === "done" && hasDoubts(attempt.report);

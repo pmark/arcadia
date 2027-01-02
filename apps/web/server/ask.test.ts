@@ -171,10 +171,10 @@ describe("working out the Project", () => {
     expect(seen).toEqual([]);
   });
 
-  it("takes one named Project", async () => {
+  it("asks about one named Project, that one first, since a name can be said in passing", async () => {
     const source = createFixtureSource();
     const title = (await source.portfolio()).projects.find((p) => p.slug === "numbertrek")!.title;
-    expect(await router().route({ text: `the ${title} page is blank`, pictures: [] })).toMatchObject({ kind: "sure", slug: "numbertrek" });
+    expect(await router().route({ text: `the ${title} page is blank`, pictures: [] })).toMatchObject({ kind: "ask", choices: [{ slug: "numbertrek" }, {}, {}, {}] });
   });
 
   it("asks one short question when nothing names it and there is no model", async () => {
