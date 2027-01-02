@@ -6,6 +6,7 @@
  */
 import type { ConversationMessage, OperatorSource } from "../contract/operator.ts";
 import { topicTitle, type ThreadKey } from "../contract/threads.ts";
+import { pairIds } from "../contract/messageMove.ts";
 
 /** Shown for this long after the message is filed, then only on long-press. */
 export const ROUTED_MORE_MS = 8_000;
@@ -25,18 +26,7 @@ export function routedFold(s: { replied: boolean; left: boolean; holding: boolea
 
 export const wordsOf =(m: ConversationMessage) => m.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join(" ").replace(/\s+/g, " ").trim();
 
-/** The operator's message and what answered it in its thread, up to the operator's next message. */
-export function pairIds(messages: ConversationMessage[], saidId: string): string[] {
-  const i = messages.findIndex((m) => m.id === saidId);
-  if (i < 0) return [saidId];
-  const key = messages[i].thread?.key;
-  const ids = [saidId];
-  for (const m of messages.slice(i + 1)) {
-    if (m.from.kind === "operator") break;
-    if (m.from.kind === "persona" && (!key || !m.thread || m.thread.key === key)) ids.push(m.id);
-  }
-  return ids;
-}
+export { pairIds };
 
 /** The newest message the operator sent from the room with no thread named (the one voice's move and new act on). */
 export function lastRouted(messages: ConversationMessage[]): ConversationMessage | null {

@@ -311,3 +311,24 @@
 .shell:has([aria-modal="true"]) :is(.companion-fab, .companion-peek, .companion-panel) {
   display: none;
 }
+/* The one conversation: each message's Project and thread, and Move between Projects. */
+.companion-mark {
+  color: var(--color-ink-secondary);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.companion-mark:hover,
+.companion-mark:focus-visible {
+  text-decoration: underline;
+}
+.companion-body .companion-earlier {
+  align-self: center;
+  min-height: var(--size-target-min);
+}
+.companion-move {
+  flex-wrap: wrap;
+}
+.companion-move .companion-move-choice {
+  min-height: var(--size-target-min);
+  min-width: var(--size-target-min);
+}

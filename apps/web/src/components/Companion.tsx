@@ -41,11 +41,21 @@ import { StartIdea } from "./StartIdea.tsx";
 import { useAnnouncer } from "../client/announcer.tsx";
 import { focusComposer } from "../client/composer.ts";
 import { withNames } from "../contract/personaNames.ts";
+import { MoveToProject } from "./MoveToProject.tsx";
+import { oneConversation } from "../client/oneConversation.ts";
+import { answersTo, moveRefusal, pairIds } from "../contract/messageMove.ts";
+
+/** Move shows only on an exchange the host would move: one that started no work and raised no card. */
+function movable(messages: ConversationMessage[], id: string): boolean {
+  const pair = pairIds(messages, id).flatMap((x) => messages.filter((m) => m.id === x));
+  return moveRefusal(pair, { tasks: [] }, "", answersTo(messages, id)) === null;
+}
 
 const SEEN_KEY = "arcadia.companion.seen";
 const LAST_KEY = "arcadia.companion.project";
-/** How many recent messages the panel shows; the whole thread is one link away. */
-const RECENT = 4;
+/** How many recent messages the panel shows at first; Show earlier adds EARLIER more each time. */
+const RECENT = 12;
+const EARLIER = 20;
 /** How long a peek stays: DESIGN.md's arrival, about five seconds. */
 const PEEK_MS = 5000;
 
@@ -382,6 +392,7 @@ export function Companion({ portfolio }: { portfolio: Portfolio | null }) {
           onClearAbout={() => setAbout(null)}
           onFold={fold}
           thread={data?.[slug]}
+          all={data}
           seenAt={seen[slug]}
           unread={unread.filter((u) => u.slug !== slug)}
           asks={asks}
@@ -448,6 +459,8 @@ interface PanelProps {
   onClearAbout: () => void;
   onFold: () => void;
   thread: ConversationMessage[] | undefined;
+  /** Every Project's messages: the one conversation, in time order. */
+  all: Record<string, ConversationMessage[]> | undefined;
   seenAt: string | undefined;
   unread: { slug: string; message: ConversationMessage }[];
   asks: DecisionCard[];
@@ -460,7 +473,7 @@ interface PanelProps {
   cardTitle: (id: string) => string | undefined;
 }
 
-function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, canAuto, about, onClearAbout, onFold, thread, seenAt, unread, asks, here, persona, name, people, live, actions, cardTitle }: PanelProps) {
+function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, canAuto, about, onClearAbout, onFold, thread, all, seenAt, unread, asks, here, persona, name, people, live, actions, cardTitle }: PanelProps) {
   const { error } = useTalk();
   const turn = useTurn(slug, thread);
   // Seen marks move as soon as the panel opens; keep the "new" line where it was when it opened.
@@ -475,9 +488,12 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, can
     if (el) el.scrollTop = el.scrollHeight;
   }, [tail]);
 
-  // The panel opens only where no room or thread is on screen (client/composer.ts), so it always carries its thread.
-  const shown = (thread ?? []).filter((m) => m.id !== turn?.said?.id && m.id !== turn?.reply?.id).slice(-RECENT);
-  const firstNew = shown.find((m) => m.from.kind === "persona" && newSince && m.at > newSince)?.id;
+  // One conversation: every Project's messages in time order, each labelled with its Project and thread.
+  // They stay stored with their own Project (client/oneConversation.ts), so rooms and links keep working.
+  const [earlier, setEarlier] = useState(0);
+  const feed = oneConversation(all ?? { [slug]: thread ?? [] }).filter(({ message: m }) => m.id !== turn?.said?.id && m.id !== turn?.reply?.id);
+  const shown = feed.slice(-(RECENT + earlier));
+  const firstNew = shown.find(({ slug: s, message: m }) => s === slug && m.from.kind === "persona" && newSince && m.at > newSince)?.message.id;
   const talkHref = href({ name: "project", slug, tab: "map", sheet: null });
   const placeholder = about ? `What about it?` : auto ? `Ask ${name} anything…` : actions ? `Ask ${name}…` : live ? `Talk to ${name}…` : `Talk to ${titleOf(slug)}…`;
 
@@ -547,13 +563,18 @@ function Panel({ ref, field, slug, slugs, titleOf, onTarget, onRouted, auto, can
           </section>
         )}
 
-        <ol className="companion-thread" aria-label={`Latest in ${titleOf(slug)}`}>
+        {feed.length > shown.length && (
+          <button type="button" className="btn btn-quiet companion-earlier" onClick={() => setEarlier((n) => n + EARLIER)}>
+            Show earlier messages
+          </button>
+        )}
+        <ol className="companion-thread" aria-label="The conversation, every Project">
           {shown.length === 0 && !turn && <li className="t-small">Nothing here yet. Say what you need.</li>}
-          {shown.map((m) => (
-            <Line key={m.id} message={m} people={people} fresh={m.id === firstNew} cardTitle={cardTitle} />
+          {shown.map(({ slug: s, message: m }) => (
+            <Line key={m.id} message={m} people={people} fresh={m.id === firstNew} cardTitle={cardTitle} mark={markOf(s, m, titleOf)} move={m.from.kind === "operator" && movable(all?.[s] ?? [], m.id) ? { slugs, titleOf } : undefined} />
           ))}
-          {turn?.said && <Line message={turn.said} people={people} cardTitle={cardTitle} />}
-          {turn?.reply && <Line message={turn.reply} people={people} cardTitle={cardTitle} />}
+          {turn?.said && <Line message={turn.said} people={people} cardTitle={cardTitle} mark={markOf(slug, turn.said, titleOf)} />}
+          {turn?.reply && <Line message={turn.reply} people={people} cardTitle={cardTitle} mark={markOf(slug, turn.reply, titleOf)} />}
           {turn && !turn.reply && (
             <li className="companion-line" data-from="persona" aria-busy="true">
               {turn.text && (
@@ -696,19 +717,41 @@ function latestPer(unread: { slug: string; message: ConversationMessage }[]) {
   return [...by.values()].reverse();
 }
 
-/** One message as a compact bubble. */
-export function Line({ message, people, fresh = false, cardTitle }: { message: ConversationMessage; people: Persona[]; fresh?: boolean; cardTitle: (id: string) => string | undefined }) {
+/** Where a message lives, for its label: "Orchard · Pricing page", linking to that thread in its room. */
+export interface LineMark {
+  project: string;
+  thread: string;
+  href: string;
+}
+
+function markOf(slug: string, m: ConversationMessage, titleOf: (slug: string) => string): LineMark {
+  const key = m.thread?.key;
+  return {
+    project: titleOf(slug),
+    thread: withoutCode(m.thread?.title ?? "General"),
+    href: href({ name: "project", slug, tab: "map", sheet: key ? { kind: "thread", id: key } : null })
+  };
+}
+
+/** One message as a compact bubble. In the one conversation it carries its Project and thread, and the operator's own can Move. */
+export function Line({ message, people, fresh = false, cardTitle, mark, move }: { message: ConversationMessage; people: Persona[]; fresh?: boolean; cardTitle: (id: string) => string | undefined; mark?: LineMark; move?: { slugs: string[]; titleOf: (slug: string) => string } }) {
   const from = message.from;
   const who = from.kind === "persona" ? (people.find((p) => p.id === from.persona)?.name ?? from.persona) : from.kind === "operator" ? "You" : "Arcadia";
   return (
     <li className="companion-line" data-from={from.kind} data-fresh={fresh ? "" : undefined}>
       {fresh && <span className="companion-new t-label">New</span>}
+      {mark && (
+        <a className="companion-mark t-label" href={mark.href}>
+          {mark.project} · {mark.thread}
+        </a>
+      )}
       <span className="sr-only">{who}: </span>
       <BubbleWords message={message} cardTitle={cardTitle} />
       {message.parts.map((part, i) => part.kind === "started" && part.assignments
         ? <StartedThreads key={i} slug={message.project} part={part} tasks={[]} people={people} />
         : part.kind === "start-idea" ? <StartIdea key={i} slug={message.project} messageId={part.messageId} /> : null)}
       <PictureStrip pictures={picturesOf(message.parts)} size="sm" />
+      {move && <MoveToProject message={message} slugs={move.slugs} titleOf={move.titleOf} />}
     </li>
   );
 }

@@ -161,7 +161,7 @@ describe("the turn body", () => {
 });
 
 describe("working out the Project", () => {
-  const router = (classify?: RouteClassifier) => createAskRouter({ source: createFixtureSource(), held: () => null, classify });
+  const router = (classify?: RouteClassifier) => createAskRouter({ source: createFixtureSource(), held: () => null, classify, mode: "auto" });
 
   it("takes a step code in the words without a model", async () => {
     const seen: string[] = [];

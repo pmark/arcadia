@@ -554,6 +554,12 @@ export function createOperatorHandler(source: OperatorSource, opts: OperatorHand
       if (hit.name === "addThread" && typeof (body as { messageId?: unknown } | null)?.messageId === "string" && opts.coordinator?.answering?.(hit.params.slug)) {
         throw new OperatorError("conflict", "Wait for the coordinator’s reply, then move the message.");
       }
+      if (hit.name === "moveMessage") {
+        const to = (body as { to?: unknown } | null)?.to;
+        if (opts.coordinator?.answering?.(hit.params.slug) || (typeof to === "string" && opts.coordinator?.answering?.(to))) {
+          throw new OperatorError("conflict", "Wait for the coordinator’s reply, then move the message.");
+        }
+      }
       const result = await ROUTES[hit.name].call(source, hit.params, url.searchParams, body);
       send(res, 200, result);
     } catch (error) {

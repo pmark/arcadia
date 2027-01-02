@@ -12,14 +12,15 @@ const state = vi.hoisted(() => ({
   status: null as Record<string, unknown> | null,
   onWords: null as ((text: string) => void) | null,
   onKept: null as ((text: string) => void) | null,
-  send: null as unknown as ReturnType<typeof vi.fn>
+  send: null as unknown as ReturnType<typeof vi.fn>,
+  route: null as import("../contract/ask.ts").AskRoute | null
 }));
 vi.mock("../client/coordinator.ts", () => ({ useCoordinatorStatus: () => state.status }));
 vi.mock("../client/data.tsx", () => ({ useOverHttp: () => false, useSource: () => ({ portfolio: () => Promise.resolve({ projects: [] }) }) }));
 vi.mock("../client/talk.tsx", () => ({ useTalk: () => ({ send: state.send, busy: false, pending: {} }) }));
 vi.mock("../client/ask.ts", async (original) => ({
   ...(await original<typeof import("../client/ask.ts")>()),
-  routeAsk: () => Promise.reject(new Error("The host couldn't work out the Project."))
+  routeAsk: () => (state.route ? Promise.resolve(state.route) : Promise.reject(new Error("The host couldn't work out the Project.")))
 }));
 vi.mock("../voice/holdToTalk.ts", () => ({
   useHoldToTalk: (onWords: (text: string) => void, _onProblem: unknown, onKept: (text: string) => void) => {
@@ -33,6 +34,7 @@ const { AskBox } = await import("../components/AskBox.tsx");
 
 let root: Root | null = null;
 afterEach(() => {
+  state.route = null;
   act(() => root?.unmount());
   root = null;
   document.body.innerHTML = "";
@@ -65,6 +67,20 @@ describe("push-to-talk with the Project worked out", () => {
     expect(alert()).toContain("couldn't work out the Project");
     expect(field().value).toBe("Add a task for the invoices");
     expect(state.send).not.toHaveBeenCalled();
+  });
+
+  it("when the Project isn't sure, it asks which one and starts nothing until the operator picks", async () => {
+    state.status = { live: true, persona: "rowan", route: true };
+    state.route = { kind: "ask", question: "Which Project is this about?", choices: [{ slug: "ppn", label: "PPN" }, { slug: "shop", label: "Shop" }] };
+    await mount();
+    await speak("Change the headline");
+    expect(state.send).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Which Project is this about?");
+    expect(field().value).toBe("Change the headline");
+    const shop = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Shop")!;
+    await act(async () => shop.click());
+    expect(state.send).toHaveBeenCalledTimes(1);
+    expect(state.send.mock.calls[0]?.[0]).toBe("shop");
   });
 
   it("when the mic fails mid-turn, what was heard waits in the field and nothing is sent", async () => {

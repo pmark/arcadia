@@ -56,6 +56,7 @@ import { asideAsks, asideGroups, asideKey, asideLabel, asideMembers, asideStepsO
 import { keepMessages, missingAction, missingDetails, nextCheckedAt, prepareInstruction, ticksAfterRewrite } from "../../../../src/loop/instructions.ts";
 import { withCards } from "../contract/conversation.ts";
 import { checkThreadKey, foldMarks, threadVerbs, withThreads, type ThreadEvent } from "../contract/threads.ts";
+import { messageMover, type MessageMoveInput } from "../contract/messageMove.ts";
 import {
   BRANDS,
   FIXTURE_CHECKLIST,
@@ -534,7 +535,24 @@ export function createFixtureSource(opts: FixtureSourceOptions = {}): OperatorSo
         threads: (slug: string, o?: Parameters<typeof verbs.threads>[1]) => verbs.threads(slug, o).then(wait),
         markThreadSeen: (slug: string, key: string, input?: Parameters<typeof verbs.markThreadSeen>[2]) => verbs.markThreadSeen(slug, key, input).then(wait),
         unmarkThreadSeen: (slug: string, key: string) => verbs.unmarkThreadSeen(slug, key).then(wait),
-        addThread: (slug: string, input: Parameters<typeof verbs.addThread>[1]) => verbs.addThread(slug, input).then(wait)
+        addThread: (slug: string, input: Parameters<typeof verbs.addThread>[1]) => verbs.addThread(slug, input).then(wait),
+        moveMessage: (slug: string, messageId: string, input: MessageMoveInput) => messageMover({
+          read: (s) => Promise.resolve().then(() => {
+            const own = cards.filter((c) => c.project === s);
+            return { messages: withCards(convo(s), own, s), tasks: get(s).tasks, cards: own, steps: board.steps.filter((x) => x.project === s).map(stepView) };
+          }),
+          title: (s) => Promise.resolve().then(() => get(s).title),
+          events: () => threadEvents,
+          append: (event) => void threadEvents.push(event),
+          now,
+          transfer: (from, to, moved) => {
+            const ids = new Set(moved.map((m) => m.id));
+            const there = convo(to);
+            for (const m of moved) if (!there.some((x) => x.id === m.id)) there.push(m);
+            there.sort((a, b) => a.at.localeCompare(b.at));
+            conversations.set(from, convo(from).filter((m) => !ids.has(m.id)));
+          }
+        })(slug, messageId, input).then(wait)
       };
     })(),
     say: (slug, text) => {
