@@ -63,7 +63,6 @@ beforeEach(() => {
 const { App } = await import("../App.tsx");
 const { SourceProvider } = await import("../client/data.tsx");
 const { createFixtureSource } = await import("../fixtures/source.ts");
-const { NO_MESSAGES } = await import("../voice/VoiceProvider.tsx");
 
 let root: Root | null = null;
 afterEach(() => {
@@ -114,7 +113,7 @@ describe("Zen's calm home has no dead message controls", () => {
     { name: "on a desk", narrow: false },
     { name: "on a phone", narrow: true }
   ]) {
-    it(`${device.name}: no companion is drawn, and voice says how to reach Rowan`, async () => {
+    it(`${device.name}: nothing floats over it, and voice opens the conversation`, async () => {
       viewport.phone = device.narrow;
       window.location.hash = "#/";
       document.body.innerHTML = '<div id="root"></div>';
@@ -130,8 +129,9 @@ describe("Zen's calm home has no dead message controls", () => {
       expect(document.querySelector(".companion-fab"), "no companion on the calm home").toBeNull();
       expect(document.querySelectorAll("[data-composer] textarea, #companion-say").length, "no message box").toBe(0);
       expect(document.querySelector("[data-ask-about]"), "no Ask about this without a box to take it").toBeNull();
-      expect(await speak("open messages")).toBe(NO_MESSAGES);
-      expect(await speak("ask about this")).toBe(NO_MESSAGES);
+      expect(await speak("open messages")).toMatch(/^Messages open\./);
+      expect(document.querySelectorAll("#companion-say"), "the conversation is really there").toHaveLength(1);
+      expect(document.querySelector(".companion-fab"), "still nothing floating").toBeNull();
     }, 60_000);
   }
 });
